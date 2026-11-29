@@ -165,3 +165,24 @@ it('rejects invalid maintenance inputs without deleting data', () => {
   expect(() => runMaintenance(db, new Date('2026-09-24T00:00:00.000Z'), 0)).toThrow(/positive integer/)
   expect(db.prepare('SELECT run_id FROM runs').all()).toEqual([{ run_id: 'old' }])
 })
+
+it('retains publication records and their parent runs while pruning unrelated expired runs', () => {
+  const db = database()
+  const old = '2026-01-01T00:00:00.000Z'
+  insertRun(db, 'published-artifact', 'published', old)
+  insertRun(db, 'recoverable-artifact', 'completed', old)
+  insertRun(db, 'unrelated', 'failed', old)
+  const insert = db.prepare(`
+    INSERT INTO artifact_publications (
+      run_id, snapshot_id, catalog_fingerprint, artifact_sha256, state, byte_size, prepared_at
+    ) VALUES (?, ?, 'fingerprint', 'sha', ?, 10, ?)
+  `)
+  insert.run('published-artifact', 'snapshot-1', 'uploaded', old)
+  insert.run('recoverable-artifact', 'snapshot-2', 'prepared', old)
+  expect(runMaintenance(db, new Date('2026-09-24T00:00:00.000Z'))).toMatchObject({ runsDeleted: 1 })
+  expect(db.prepare('SELECT run_id FROM runs ORDER BY run_id').all()).toEqual([
+    { run_id: 'published-artifact' },
+    { run_id: 'recoverable-artifact' },
+  ])
+  expect(db.pragma('foreign_key_check')).toEqual([])
+})
