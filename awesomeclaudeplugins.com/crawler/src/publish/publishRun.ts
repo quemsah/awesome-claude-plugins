@@ -24,8 +24,8 @@ import {
   setPendingCommit,
 } from '../storage/runs.js'
 import {
-  type ArtifactPublicationRow,
   ArtifactPublicationError,
+  type ArtifactPublicationRow,
   type CatalogReleasePointer,
   ensureReleasePointerFile,
   getArtifactPublication,
@@ -55,10 +55,24 @@ export type PublicationCategory =
 export type SnapshotDiagnostic = { stage: string; code: string }
 
 const SAFE_SNAPSHOT_CODES = new Set([
-  'ENOSPC', 'EDQUOT', 'EACCES', 'EPERM', 'ENOENT', 'EIO', 'EROFS',
-  'SQLITE_FULL', 'SQLITE_IOERR', 'SQLITE_CANTOPEN', 'SQLITE_CORRUPT', 'SQLITE_BUSY',
-  'POINTER_MISMATCH', 'PUBLICATION_MISSING', 'STATS_MISMATCH',
-  'ALREADY_UPLOADED_CONFLICT', 'RECOVERY_FAILED', 'RUN_NOT_FOUND',
+  'ENOSPC',
+  'EDQUOT',
+  'EACCES',
+  'EPERM',
+  'ENOENT',
+  'EIO',
+  'EROFS',
+  'SQLITE_FULL',
+  'SQLITE_IOERR',
+  'SQLITE_CANTOPEN',
+  'SQLITE_CORRUPT',
+  'SQLITE_BUSY',
+  'POINTER_MISMATCH',
+  'PUBLICATION_MISSING',
+  'STATS_MISMATCH',
+  'ALREADY_UPLOADED_CONFLICT',
+  'RECOVERY_FAILED',
+  'RUN_NOT_FOUND',
 ])
 
 export function snapshotDiagnostic(stage: string, error: unknown): SnapshotDiagnostic {
@@ -83,6 +97,14 @@ export class PublicationError extends Error {
   ) {
     super(`Publication refused: ${category}`)
     this.name = 'PublicationError'
+  }
+}
+
+function recordArtifactFailure(db: Database.Database, runId: string, code: string): void {
+  try {
+    markArtifactFailed(db, runId, code)
+  } catch {
+    // A full or unavailable database must not mask the original publication diagnostic.
   }
 }
 
@@ -434,7 +456,7 @@ function attachArtifactToDraft(
     }
   } catch (error) {
     const diagnostic = snapshotDiagnostic('prepare_artifact', error)
-    markArtifactFailed(db, runId, diagnostic.code)
+    recordArtifactFailure(db, runId, diagnostic.code)
     throw new PublicationError('snapshot_invalid', undefined, diagnostic)
   }
 }
@@ -751,7 +773,7 @@ async function uploadPublicationAsset(
   now: () => Date,
 ): Promise<void> {
   if (!git.uploadReleaseAsset) {
-    markArtifactFailed(db, runId, 'release_asset_uploader_missing')
+    recordArtifactFailure(db, runId, 'release_asset_uploader_missing')
     throw new PublicationError('snapshot_invalid', undefined, { stage: 'upload_asset', code: 'UPLOADER_MISSING' })
   }
   const tagName = `catalog-${publication.snapshot_id}`
@@ -797,7 +819,7 @@ async function uploadPublicationAsset(
     })
   } catch (error) {
     const diagnostic = snapshotDiagnostic('upload_asset', error)
-    markArtifactFailed(db, runId, diagnostic.code)
+    recordArtifactFailure(db, runId, diagnostic.code)
     throw new PublicationError('snapshot_invalid', undefined, diagnostic)
   }
 }
@@ -837,7 +859,7 @@ function ensurePreparedPublication(
     return { publication: preparedArtifact.publication, manifest: preparedArtifact.manifest }
   } catch (error) {
     const diagnostic = snapshotDiagnostic('recover_artifact', error)
-    markArtifactFailed(db, runId, diagnostic.code)
+    recordArtifactFailure(db, runId, diagnostic.code)
     throw new PublicationError('snapshot_invalid', undefined, diagnostic)
   }
 }
