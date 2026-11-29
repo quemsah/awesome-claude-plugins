@@ -1436,3 +1436,19 @@ it('handles two sequential publications with templated {runId} paths without col
   expect(paths1?.outputPath).not.toEqual(paths2?.outputPath)
   expect(paths1?.pointerPath).not.toEqual(paths2?.pointerPath)
 })
+
+it('reports an uploaded asset checksum mismatch without publishing a commit', async () => {
+  const db = fixture()
+  const git = new Branch()
+  const directory = mkdtempSync(join(import.meta.dirname, '.artifact-checksum-'))
+  directories.push(directory)
+  const artifactOutputPath = join(directory, 'catalog.sqlite')
+  const releasePointerPath = join(directory, 'catalog-release.json')
+  prepareDraft(db, 'r1', timestamp, { artifactOutputPath, releasePointerPath })
+  git.uploadReleaseAsset = async () => ({ downloadUrl: 'https://github.com/example/repo/releases/download/tag/catalog.sqlite', sha256: 'wrong' })
+  await expect(publishRun(db, git, 'r1', { writeEnabled: true, artifactOutputPath, releasePointerPath })).rejects.toMatchObject({
+    category: 'snapshot_invalid',
+    diagnostic: { stage: 'upload_asset', code: 'ASSET_SHA_MISMATCH' },
+  })
+  expect(git.patches).toBe(0)
+})
