@@ -819,6 +819,29 @@ it('fails publication if release asset upload fails, marking artifact failed and
   expect(artifactRow.diagnostic_code).toBe('UNKNOWN')
 })
 
+it('preserves upload diagnostics when recording the artifact failure also fails', async () => {
+  const db = fixture()
+  const git = new Branch()
+  const directory = mkdtempSync(join(import.meta.dirname, '.artifact-diagnostic-'))
+  directories.push(directory)
+  const artifactOutputPath = join(directory, 'catalog.sqlite')
+  const releasePointerPath = join(directory, 'catalog-release.json')
+  prepareDraft(db, 'r1', timestamp, { artifactOutputPath, releasePointerPath })
+
+  db.exec(`
+    CREATE TRIGGER reject_failure_record BEFORE UPDATE ON artifact_publications
+    WHEN NEW.state = 'failed'
+    BEGIN SELECT RAISE(ABORT, 'simulated failure-record write error'); END;
+  `)
+  git.uploadFailure = 'no space left on device'
+
+  await expect(publishRun(db, git, 'r1', { writeEnabled: true, artifactOutputPath, releasePointerPath })).rejects.toMatchObject({
+    category: 'snapshot_invalid',
+    diagnostic: { stage: 'upload_asset', code: 'DISK_FULL' },
+  })
+  expect(git.patches).toBe(0)
+})
+
 it('resets a failed publication to prepared and completes publication on retry', async () => {
   const db = fixture()
   const git = new Branch()
