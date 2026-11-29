@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import Database from 'better-sqlite3'
@@ -57,12 +57,67 @@ it('retains the newest three confirmed artifacts and never deletes unconfirmed o
     rmSync(linked)
     symlinkSync(outside, linked)
 
+    const missing = insert('missing', '2026-11-05')
+    rmSync(missing)
     expect(cleanupPublishedArtifacts(db, root)).toMatchObject({ removed: 1, bytesFreed: 8, errors: 0 })
     expect(existsSync(oldest)).toBe(false)
     for (const path of [...recent, pending, uploadedOnly, failed, leased, noProof, outside, linked, db.name]) {
       expect(existsSync(path)).toBe(true)
     }
     expect(cleanupPublishedArtifacts(db, root).removed).toBe(0)
+  } finally {
+    db.close()
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+it('cleans only stale temporary files belonging to terminal runs without active owners', () => {
+  const directory = realpathSync(mkdtempSync(join(tmpdir(), 'artifact-staging-')))
+  const root = join(directory, 'catalog-artifacts')
+  const db = new Database(join(directory, 'crawler.sqlite'))
+  const now = new Date('2026-11-29T12:00:00Z')
+  const old = new Date('2026-11-26T12:00:00Z')
+  try {
+    db.exec(`
+      CREATE TABLE runs (run_id TEXT, status TEXT, commit_sha TEXT, pending_commit_sha TEXT, published_at TEXT);
+      CREATE TABLE publication_lease (run_id TEXT);
+      CREATE TABLE artifact_publications (
+        run_id TEXT, state TEXT, artifact_path TEXT, artifact_url TEXT, release_pointer TEXT,
+        snapshot_id TEXT, catalog_fingerprint TEXT, artifact_sha256 TEXT, uploaded_at TEXT
+      );
+    `)
+    const insert = db.prepare('INSERT INTO runs VALUES (?, ?, NULL, NULL, NULL)')
+    insert.run('terminal', 'failed')
+    insert.run('pending', 'completed')
+    insert.run('live', 'running')
+    const stage = (id: string, pid: number, at: Date) => {
+      const dir = join(root, id)
+      mkdirSync(dir, { recursive: true })
+      const path = join(dir, `catalog.sqlite.staging.${pid}.${at.getTime()}.abc.sqlite`)
+      writeFileSync(path, 'staging')
+      utimesSync(path, at, at)
+      return path
+    }
+    const stale = stage('terminal', 2147483647, old)
+    const fresh = stage('terminal', 2147483647, now)
+    const livePid = stage('terminal', process.pid, old)
+    const pending = stage('pending', 2147483647, old)
+    const lock = join(root, 'terminal', 'catalog.sqlite.build-lock')
+    mkdirSync(lock)
+    utimesSync(lock, old, old)
+    expect(cleanupPublishedArtifacts(db, root, now.getTime()).removed).toBe(0)
+    db.prepare("DELETE FROM runs WHERE run_id = 'live'").run()
+    db.prepare("INSERT INTO publication_lease VALUES ('pending')").run()
+    expect(cleanupPublishedArtifacts(db, root, now.getTime()).removed).toBe(0)
+    db.prepare('DELETE FROM publication_lease').run()
+    expect(cleanupPublishedArtifacts(db, root, now.getTime())).toMatchObject({ removed: 1, bytesFreed: 7 })
+    expect(existsSync(stale)).toBe(false)
+    for (const path of [fresh, livePid, pending, lock]) expect(existsSync(path)).toBe(true)
+    rmSync(fresh)
+    rmSync(livePid)
+    cleanupPublishedArtifacts(db, root, now.getTime())
+    expect(existsSync(lock)).toBe(false)
+    expect(existsSync(pending)).toBe(true)
   } finally {
     db.close()
     rmSync(directory, { recursive: true, force: true })
