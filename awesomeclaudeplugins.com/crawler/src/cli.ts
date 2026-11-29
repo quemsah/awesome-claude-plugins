@@ -10,6 +10,7 @@ import type { SizeRange } from './github/sizeRanges.js'
 import type { LogEvent } from './logging.js'
 import { TelegramNotificationError, TelegramNotifier } from './notify/telegram.js'
 import { DraftExportError, exportDraftSnapshot } from './output/exportDraft.js'
+import { maintainPublishedArtifacts } from './publish/artifactRetention.js'
 import { type GitHubGit, GitHubGitClient } from './publish/githubGit.js'
 import { PublicationError } from './publish/publishRun.js'
 import { ActiveRunError, executeCrawl, executePublish, type Notifier } from './service/execute.js'
@@ -334,6 +335,9 @@ async function runCrawlCommand(
     output(JSON.stringify({ status: 'skipped', reason: 'active_run', runId: activeRunId }))
     return
   }
+  if (!options.dryRun && config.publishEnabled) {
+    maintainPublishedArtifacts(db, (event) => console.log(JSON.stringify(event)))
+  }
   runMaintenance(db, now())
   const runId = (dependencies.runId ?? randomUUID)()
   try {
@@ -418,6 +422,7 @@ async function runLocalCommand(
     return true
   }
   if (command === 'maintenance') {
+    maintainPublishedArtifacts(db, (event) => console.log(JSON.stringify(event)))
     const result = runMaintenance(db, now())
     try {
       optimizeDatabase(db)
