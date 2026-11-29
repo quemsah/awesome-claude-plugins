@@ -486,6 +486,7 @@ export function formatCliError(error: unknown): string {
     phase: 'cli',
     category,
     ...(error instanceof PublicationError && error.validation ? { validation: error.validation } : {}),
+    ...(error instanceof PublicationError && error.diagnostic ? { diagnostic: error.diagnostic } : {}),
   })
 }
 
