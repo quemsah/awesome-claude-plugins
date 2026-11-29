@@ -51,36 +51,40 @@ export function cleanupPublishedArtifacts(db: Database.Database, root = ARTIFACT
   } catch {
     return result
   }
-  return db.transaction(() => {
-    const rows = db.prepare(`
+  return db
+    .transaction(() => {
+      const rows = db
+        .prepare(`
       SELECT a.* FROM artifact_publications a
       JOIN runs r ON r.run_id = a.run_id
       WHERE a.state = 'uploaded' AND r.status = 'published'
         AND r.commit_sha IS NOT NULL AND r.pending_commit_sha IS NULL
         AND NOT EXISTS (SELECT 1 FROM publication_lease l WHERE l.run_id = a.run_id)
       ORDER BY r.published_at DESC, a.run_id DESC
-    `).all() as ArtifactPublicationRow[]
-    const references = db.prepare('SELECT count(*) AS count FROM artifact_publications WHERE artifact_path = ?')
-    for (const row of rows.filter(isConfirmed).slice(RETAIN_PUBLISHED_ARTIFACTS)) {
-      const path = expectedPath(root, row)
-      if (!path || (references.get(path) as { count: number }).count !== 1) {
-        result.skipped++
-        continue
-      }
-      try {
-        const bytes = removeArtifact(root, path, db.name)
-        if (bytes === null) {
+    `)
+        .all() as ArtifactPublicationRow[]
+      const references = db.prepare('SELECT count(*) AS count FROM artifact_publications WHERE artifact_path = ?')
+      for (const row of rows.filter(isConfirmed).slice(RETAIN_PUBLISHED_ARTIFACTS)) {
+        const path = expectedPath(root, row)
+        if (!path || (references.get(path) as { count: number }).count !== 1) {
           result.skipped++
           continue
         }
-        result.removed++
-        result.bytesFreed += bytes
-      } catch (error) {
-        if (!(error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT')) result.errors++
+        try {
+          const bytes = removeArtifact(root, path, db.name)
+          if (bytes === null) {
+            result.skipped++
+            continue
+          }
+          result.removed++
+          result.bytesFreed += bytes
+        } catch (error) {
+          if (!(error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT')) result.errors++
+        }
       }
-    }
-    return result
-  }).immediate()
+      return result
+    })
+    .immediate()
 }
 
 export function maintainPublishedArtifacts(db: Database.Database, log: Log): void {
