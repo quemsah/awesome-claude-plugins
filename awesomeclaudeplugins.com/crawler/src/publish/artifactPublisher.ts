@@ -336,22 +336,24 @@ function tryWriteStoredPointer(
   syncDb: (url: string, pointerObj: unknown) => void,
 ): boolean {
   if (!publication.release_pointer) return false
+  let stored: CatalogReleasePointer
   try {
-    const stored = JSON.parse(publication.release_pointer) as CatalogReleasePointer
-    if (
-      stored.snapshotId === publication.snapshot_id &&
-      stored.catalogFingerprint === publication.catalog_fingerprint &&
-      stored.artifactSha256 === publication.artifact_sha256
-    ) {
-      if (publication.artifact_url && stored.artifactUrl !== publication.artifact_url) {
-        stored.artifactUrl = publication.artifact_url
-        syncDb(publication.artifact_url, stored)
-      }
-      writePointerFileAtomically(paths.pointerPath, stored)
-      return true
+    stored = JSON.parse(publication.release_pointer) as CatalogReleasePointer
+  } catch {
+    return false
+  }
+  if (!stored || typeof stored !== 'object') return false
+  if (
+    stored.snapshotId === publication.snapshot_id &&
+    stored.catalogFingerprint === publication.catalog_fingerprint &&
+    stored.artifactSha256 === publication.artifact_sha256
+  ) {
+    if (publication.artifact_url && stored.artifactUrl !== publication.artifact_url) {
+      stored.artifactUrl = publication.artifact_url
+      syncDb(publication.artifact_url, stored)
     }
-  } catch (_err) {
-    /* ignore malformed stored pointer */
+    writePointerFileAtomically(paths.pointerPath, stored)
+    return true
   }
   return false
 }
@@ -362,27 +364,30 @@ function tryWriteExistingPointer(
   syncDb: (url: string, pointerObj: unknown) => void,
 ): boolean {
   if (!existsSync(paths.pointerPath)) return false
+  const raw = readFileSync(paths.pointerPath, 'utf8')
+  let existing: CatalogReleasePointer
   try {
-    const existing = JSON.parse(readFileSync(paths.pointerPath, 'utf8')) as CatalogReleasePointer
-    const urlMatches = !publication.artifact_url || existing.artifactUrl === publication.artifact_url
-    if (
-      existing.snapshotId === publication.snapshot_id &&
-      existing.catalogFingerprint === publication.catalog_fingerprint &&
-      existing.artifactSha256 === publication.artifact_sha256
-    ) {
-      if (urlMatches) {
-        if (existing.artifactUrl && !publication.artifact_url) syncDb(existing.artifactUrl, existing)
-        return true
-      }
-      if (publication.artifact_url) {
-        existing.artifactUrl = publication.artifact_url
-        writePointerFileAtomically(paths.pointerPath, existing)
-        syncDb(publication.artifact_url, existing)
-        return true
-      }
+    existing = JSON.parse(raw) as CatalogReleasePointer
+  } catch {
+    return false
+  }
+  if (!existing || typeof existing !== 'object') return false
+  const urlMatches = !publication.artifact_url || existing.artifactUrl === publication.artifact_url
+  if (
+    existing.snapshotId === publication.snapshot_id &&
+    existing.catalogFingerprint === publication.catalog_fingerprint &&
+    existing.artifactSha256 === publication.artifact_sha256
+  ) {
+    if (urlMatches) {
+      if (existing.artifactUrl && !publication.artifact_url) syncDb(existing.artifactUrl, existing)
+      return true
     }
-  } catch (_err) {
-    /* ignore invalid existing pointer */
+    if (publication.artifact_url) {
+      existing.artifactUrl = publication.artifact_url
+      writePointerFileAtomically(paths.pointerPath, existing)
+      syncDb(publication.artifact_url, existing)
+      return true
+    }
   }
   return false
 }

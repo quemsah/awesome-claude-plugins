@@ -24,6 +24,7 @@ import {
   setPendingCommit,
 } from '../storage/runs.js'
 import {
+  ArtifactPublicationError,
   type ArtifactPublicationRow,
   type CatalogReleasePointer,
   ensureReleasePointerFile,
@@ -51,13 +52,64 @@ export type PublicationCategory =
   | 'publication_locked'
   | 'terminated'
 
+export type SnapshotDiagnostic = { stage: string; code: string }
+
+const SAFE_SNAPSHOT_CODES = new Set([
+  'ENOSPC',
+  'EDQUOT',
+  'EACCES',
+  'EPERM',
+  'ENOENT',
+  'EIO',
+  'EROFS',
+  'EISDIR',
+  'ENOTDIR',
+  'EEXIST',
+  'SQLITE_FULL',
+  'SQLITE_IOERR',
+  'SQLITE_CANTOPEN',
+  'SQLITE_CORRUPT',
+  'SQLITE_BUSY',
+  'POINTER_MISMATCH',
+  'ASSET_SHA_MISMATCH',
+  'POINTER_MISSING',
+  'PUBLICATION_MISSING',
+  'STATS_MISMATCH',
+  'ALREADY_UPLOADED_CONFLICT',
+  'RECOVERY_FAILED',
+  'RUN_NOT_FOUND',
+])
+
+export function snapshotDiagnostic(stage: string, error: unknown): SnapshotDiagnostic {
+  let current = error
+  for (let depth = 0; depth < 5; depth++) {
+    if (!current || typeof current !== 'object') break
+    const code = current instanceof ArtifactPublicationError ? current.code : 'code' in current ? current.code : undefined
+    if (typeof code === 'string' && SAFE_SNAPSHOT_CODES.has(code)) return { stage, code }
+    if (current instanceof Error && /database or disk is full|no space left on device/i.test(current.message)) {
+      return { stage, code: 'DISK_FULL' }
+    }
+    current = 'cause' in current ? current.cause : undefined
+  }
+  return { stage, code: 'UNKNOWN' }
+}
+
 export class PublicationError extends Error {
   constructor(
     readonly category: PublicationCategory,
     readonly validation?: { count: number; paths: readonly string[] },
+    readonly diagnostic?: SnapshotDiagnostic,
   ) {
     super(`Publication refused: ${category}`)
     this.name = 'PublicationError'
+  }
+}
+
+function recordArtifactFailure(db: Database.Database, runId: string, code: string): void {
+  try {
+    markArtifactFailed(db, runId, code)
+  } catch {
+    // A full or unavailable database must not mask the original publication diagnostic.
   }
 }
 
@@ -231,9 +283,9 @@ function renderFiles(
     }
   } catch (error) {
     if (error instanceof SnapshotValidationError) {
-      throw new PublicationError('snapshot_invalid', { count: error.count, paths: error.paths })
+      throw new PublicationError('snapshot_invalid', { count: error.count, paths: error.paths }, { stage: 'render', code: 'VALIDATION' })
     }
-    throw new PublicationError('snapshot_invalid')
+    throw new PublicationError('snapshot_invalid', undefined, snapshotDiagnostic('render', error))
   }
 
   const catalogFingerprint =
@@ -408,8 +460,9 @@ function attachArtifactToDraft(
       snapshot.files.catalogReleaseJson = `${JSON.stringify(pointer, null, 2)}\n`
     }
   } catch (error) {
-    markArtifactFailed(db, runId, error instanceof Error ? error.message : String(error))
-    throw new PublicationError('snapshot_invalid')
+    const diagnostic = snapshotDiagnostic('prepare_artifact', error)
+    recordArtifactFailure(db, runId, diagnostic.code)
+    throw new PublicationError('snapshot_invalid', undefined, diagnostic)
   }
 }
 
@@ -422,11 +475,15 @@ function readCheckedPointerRaw(
   paths: { outputPath: string; pointerPath: string } | null,
   publication: ArtifactPublicationRow,
 ): string | null {
-  if (paths) {
-    ensureReleasePointerFile(paths, publication)
-    if (existsSync(paths.pointerPath)) return readFileSync(paths.pointerPath, 'utf8')
+  try {
+    if (paths) {
+      ensureReleasePointerFile(paths, publication)
+      if (existsSync(paths.pointerPath)) return readFileSync(paths.pointerPath, 'utf8')
+    }
+    return publication.release_pointer ?? null
+  } catch (error) {
+    throw new PublicationError('snapshot_invalid', undefined, snapshotDiagnostic('verify_pointer', error))
   }
-  return publication.release_pointer ?? null
 }
 
 function validatePointerMatchesPublication(pointerRaw: string, publication: ArtifactPublicationRow): void {
@@ -438,7 +495,7 @@ function validatePointerMatchesPublication(pointerRaw: string, publication: Arti
       pointer.artifactSha256 === publication.artifact_sha256
     if (!matches) throw new Error('Pointer mismatch')
   } catch {
-    throw new PublicationError('snapshot_invalid')
+    throw new PublicationError('snapshot_invalid', undefined, { stage: 'verify_pointer', code: 'POINTER_INVALID' })
   }
 }
 
@@ -452,7 +509,7 @@ function resolveCheckedReleasePointer(
   const publication = getArtifactPublication(db, runId)
   const paths = resolveArtifactPaths(options, runId)
   if (!isPublicationReady(publication)) {
-    if (paths) throw new PublicationError('snapshot_invalid')
+    if (paths) throw new PublicationError('snapshot_invalid', undefined, { stage: 'verify_pointer', code: 'PUBLICATION_NOT_READY' })
     return null
   }
   if (currentFingerprint && publication.catalog_fingerprint !== currentFingerprint) {
@@ -460,7 +517,7 @@ function resolveCheckedReleasePointer(
   }
   const pointerRaw = readCheckedPointerRaw(paths, publication)
   if (!pointerRaw) {
-    if (paths) throw new PublicationError('snapshot_invalid')
+    if (paths) throw new PublicationError('snapshot_invalid', undefined, { stage: 'verify_pointer', code: 'POINTER_MISSING' })
     return null
   }
   validatePointerMatchesPublication(pointerRaw, publication)
@@ -693,13 +750,13 @@ function verifyFinalPublication(
   db: Database.Database,
 ): void {
   if (finalPublication.state !== 'uploaded') {
-    throw new PublicationError('snapshot_invalid')
-  }
-  ensureReleasePointerFile(paths, finalPublication, db)
-  if (!existsSync(paths.pointerPath)) {
-    throw new PublicationError('snapshot_invalid')
+    throw new PublicationError('snapshot_invalid', undefined, { stage: 'verify_release', code: 'NOT_UPLOADED' })
   }
   try {
+    ensureReleasePointerFile(paths, finalPublication, db)
+    if (!existsSync(paths.pointerPath)) {
+      throw new ArtifactPublicationError('Release pointer missing', 'POINTER_MISSING')
+    }
     const pointer = JSON.parse(readFileSync(paths.pointerPath, 'utf8')) as Partial<CatalogReleasePointer>
     if (
       pointer.snapshotId !== finalPublication.snapshot_id ||
@@ -707,10 +764,11 @@ function verifyFinalPublication(
       pointer.artifactSha256 !== finalPublication.artifact_sha256 ||
       (finalPublication.artifact_url && pointer.artifactUrl !== finalPublication.artifact_url)
     ) {
-      throw new Error('Pointer mismatch')
+      throw new ArtifactPublicationError('Pointer mismatch', 'POINTER_MISMATCH')
     }
-  } catch {
-    throw new PublicationError('snapshot_invalid')
+  } catch (error) {
+    const diagnostic = snapshotDiagnostic('verify_release', error)
+    throw new PublicationError('snapshot_invalid', undefined, diagnostic)
   }
 }
 
@@ -724,8 +782,8 @@ async function uploadPublicationAsset(
   now: () => Date,
 ): Promise<void> {
   if (!git.uploadReleaseAsset) {
-    markArtifactFailed(db, runId, 'release_asset_uploader_missing')
-    throw new PublicationError('snapshot_invalid')
+    recordArtifactFailure(db, runId, 'release_asset_uploader_missing')
+    throw new PublicationError('snapshot_invalid', undefined, { stage: 'upload_asset', code: 'UPLOADER_MISSING' })
   }
   const tagName = `catalog-${publication.snapshot_id}`
   const assetName = 'catalog.sqlite'
@@ -733,7 +791,7 @@ async function uploadPublicationAsset(
   try {
     const uploaded = await git.uploadReleaseAsset(tagName, assetName, artifactPath)
     if (uploaded.sha256 !== publication.artifact_sha256) {
-      throw new Error(`Uploaded asset SHA-256 mismatch: expected ${publication.artifact_sha256}, got ${uploaded.sha256}`)
+      throw new ArtifactPublicationError('Uploaded asset SHA-256 mismatch', 'ASSET_SHA_MISMATCH')
     }
     const extraMetadata = {
       releaseId: uploaded.releaseId,
@@ -747,7 +805,7 @@ async function uploadPublicationAsset(
     } else {
       ensureReleasePointerFile(paths, publication, db)
       if (!existsSync(paths.pointerPath)) {
-        throw new Error('Release pointer could not be reconstructed from durable publication')
+        throw new ArtifactPublicationError('Release pointer could not be reconstructed from durable publication', 'POINTER_MISSING')
       }
       pointer = JSON.parse(readFileSync(paths.pointerPath, 'utf8')) as CatalogReleasePointer
       pointer.artifactUrl = uploaded.downloadUrl
@@ -762,15 +820,16 @@ async function uploadPublicationAsset(
       pointer.catalogFingerprint !== publication.catalog_fingerprint ||
       pointer.artifactSha256 !== publication.artifact_sha256
     ) {
-      throw new Error(`Release pointer mismatch for publication ${publication.snapshot_id}: pointer=${pointer.snapshotId}`)
+      throw new ArtifactPublicationError('Release pointer mismatch', 'POINTER_MISMATCH')
     }
     markArtifactUploaded(db, runId, now().toISOString(), {
       releasePointer: JSON.stringify(pointer, null, 2),
       artifactUrl: uploaded.downloadUrl,
     })
   } catch (error) {
-    markArtifactFailed(db, runId, error instanceof Error ? error.message : 'upload_failed')
-    throw new PublicationError('snapshot_invalid')
+    const diagnostic = snapshotDiagnostic('upload_asset', error)
+    recordArtifactFailure(db, runId, diagnostic.code)
+    throw new PublicationError('snapshot_invalid', undefined, diagnostic)
   }
 }
 
@@ -781,7 +840,7 @@ function validateArtifactRequirement(
   const isTestEnv = Boolean(process.env.VITEST || process.env.NODE_ENV === 'test')
   const requireArtifact = options.requireArtifactPublication ?? (!isTestEnv && !options.allowLegacyJsonPublication)
   if (!paths && requireArtifact) {
-    throw new PublicationError('snapshot_invalid')
+    throw new PublicationError('snapshot_invalid', undefined, { stage: 'resolve_paths', code: 'PATHS_MISSING' })
   }
 }
 
@@ -808,8 +867,9 @@ function ensurePreparedPublication(
     })
     return { publication: preparedArtifact.publication, manifest: preparedArtifact.manifest }
   } catch (error) {
-    markArtifactFailed(db, runId, error instanceof Error ? error.message : String(error))
-    throw new PublicationError('snapshot_invalid')
+    const diagnostic = snapshotDiagnostic('recover_artifact', error)
+    recordArtifactFailure(db, runId, diagnostic.code)
+    throw new PublicationError('snapshot_invalid', undefined, diagnostic)
   }
 }
 
@@ -840,7 +900,7 @@ async function publishArtifactRelease(
   }
 
   const finalPublication = getArtifactPublication(db, runId)
-  if (!finalPublication) throw new PublicationError('snapshot_invalid')
+  if (!finalPublication) throw new PublicationError('snapshot_invalid', undefined, { stage: 'verify_release', code: 'PUBLICATION_MISSING' })
   verifyFinalPublication(paths, finalPublication, db)
 }
 

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { calculateCatalogFingerprint } from '@awesome-claude-plugins/catalog-snapshot'
@@ -816,7 +816,30 @@ it('fails publication if release asset upload fails, marking artifact failed and
     diagnostic_code: string
   }
   expect(artifactRow.state).toBe('failed')
-  expect(artifactRow.diagnostic_code).toBe('Network error during release asset upload')
+  expect(artifactRow.diagnostic_code).toBe('UNKNOWN')
+})
+
+it('preserves upload diagnostics when recording the artifact failure also fails', async () => {
+  const db = fixture()
+  const git = new Branch()
+  const directory = mkdtempSync(join(import.meta.dirname, '.artifact-diagnostic-'))
+  directories.push(directory)
+  const artifactOutputPath = join(directory, 'catalog.sqlite')
+  const releasePointerPath = join(directory, 'catalog-release.json')
+  prepareDraft(db, 'r1', timestamp, { artifactOutputPath, releasePointerPath })
+
+  db.exec(`
+    CREATE TRIGGER reject_failure_record BEFORE UPDATE ON artifact_publications
+    WHEN NEW.state = 'failed'
+    BEGIN SELECT RAISE(ABORT, 'simulated failure-record write error'); END;
+  `)
+  git.uploadFailure = 'no space left on device'
+
+  await expect(publishRun(db, git, 'r1', { writeEnabled: true, artifactOutputPath, releasePointerPath })).rejects.toMatchObject({
+    category: 'snapshot_invalid',
+    diagnostic: { stage: 'upload_asset', code: 'DISK_FULL' },
+  })
+  expect(git.patches).toBe(0)
 })
 
 it('resets a failed publication to prepared and completes publication on retry', async () => {
@@ -1412,4 +1435,45 @@ it('handles two sequential publications with templated {runId} paths without col
 
   expect(paths1?.outputPath).not.toEqual(paths2?.outputPath)
   expect(paths1?.pointerPath).not.toEqual(paths2?.pointerPath)
+})
+
+it('reports an uploaded asset checksum mismatch without publishing a commit', async () => {
+  const db = fixture()
+  const git = new Branch()
+  const directory = mkdtempSync(join(import.meta.dirname, '.artifact-checksum-'))
+  directories.push(directory)
+  const artifactOutputPath = join(directory, 'catalog.sqlite')
+  const releasePointerPath = join(directory, 'catalog-release.json')
+  prepareDraft(db, 'r1', timestamp, { artifactOutputPath, releasePointerPath })
+  git.uploadReleaseAsset = async () => ({
+    downloadUrl: 'https://github.com/example/repo/releases/download/tag/catalog.sqlite',
+    sha256: 'wrong',
+  })
+  await expect(publishRun(db, git, 'r1', { writeEnabled: true, artifactOutputPath, releasePointerPath })).rejects.toMatchObject({
+    category: 'snapshot_invalid',
+    diagnostic: { stage: 'upload_asset', code: 'ASSET_SHA_MISMATCH' },
+  })
+  expect(git.patches).toBe(0)
+})
+
+it('reports release pointer filesystem failures after an uploaded asset is retried', async () => {
+  const db = fixture()
+  const git = new Branch()
+  const directory = mkdtempSync(join(import.meta.dirname, '.artifact-pointer-error-'))
+  directories.push(directory)
+  const artifactOutputPath = join(directory, 'catalog.sqlite')
+  const releasePointerPath = join(directory, 'catalog-release.json')
+  const paths = { artifactOutputPath, releasePointerPath }
+  prepareDraft(db, 'r1', timestamp, paths)
+  git.failure = 'tree'
+  await expect(publishRun(db, git, 'r1', { writeEnabled: true, ...paths })).rejects.toThrow()
+  expect(getArtifactPublication(db, 'r1')?.state).toBe('uploaded')
+  git.failure = null
+  rmSync(releasePointerPath)
+  mkdirSync(releasePointerPath)
+  await expect(publishRun(db, git, 'r1', { writeEnabled: true, ...paths })).rejects.toMatchObject({
+    category: 'snapshot_invalid',
+    diagnostic: { stage: 'verify_release', code: 'EISDIR' },
+  })
+  expect(git.patches).toBe(0)
 })
