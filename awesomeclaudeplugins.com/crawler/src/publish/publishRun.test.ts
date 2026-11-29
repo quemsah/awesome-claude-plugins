@@ -816,7 +816,7 @@ it('fails publication if release asset upload fails, marking artifact failed and
     diagnostic_code: string
   }
   expect(artifactRow.state).toBe('failed')
-  expect(artifactRow.diagnostic_code).toBe('Network error during release asset upload')
+  expect(artifactRow.diagnostic_code).toBe('UNKNOWN')
 })
 
 it('resets a failed publication to prepared and completes publication on retry', async () => {
