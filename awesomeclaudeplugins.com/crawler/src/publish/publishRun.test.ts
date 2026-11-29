@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { calculateCatalogFingerprint } from '@awesome-claude-plugins/catalog-snapshot'
@@ -1445,10 +1445,35 @@ it('reports an uploaded asset checksum mismatch without publishing a commit', as
   const artifactOutputPath = join(directory, 'catalog.sqlite')
   const releasePointerPath = join(directory, 'catalog-release.json')
   prepareDraft(db, 'r1', timestamp, { artifactOutputPath, releasePointerPath })
-  git.uploadReleaseAsset = async () => ({ downloadUrl: 'https://github.com/example/repo/releases/download/tag/catalog.sqlite', sha256: 'wrong' })
+  git.uploadReleaseAsset = async () => ({
+    downloadUrl: 'https://github.com/example/repo/releases/download/tag/catalog.sqlite',
+    sha256: 'wrong',
+  })
   await expect(publishRun(db, git, 'r1', { writeEnabled: true, artifactOutputPath, releasePointerPath })).rejects.toMatchObject({
     category: 'snapshot_invalid',
     diagnostic: { stage: 'upload_asset', code: 'ASSET_SHA_MISMATCH' },
+  })
+  expect(git.patches).toBe(0)
+})
+
+it('reports release pointer filesystem failures after an uploaded asset is retried', async () => {
+  const db = fixture()
+  const git = new Branch()
+  const directory = mkdtempSync(join(import.meta.dirname, '.artifact-pointer-error-'))
+  directories.push(directory)
+  const artifactOutputPath = join(directory, 'catalog.sqlite')
+  const releasePointerPath = join(directory, 'catalog-release.json')
+  const paths = { artifactOutputPath, releasePointerPath }
+  prepareDraft(db, 'r1', timestamp, paths)
+  git.failure = 'tree'
+  await expect(publishRun(db, git, 'r1', { writeEnabled: true, ...paths })).rejects.toThrow()
+  expect(getArtifactPublication(db, 'r1')?.state).toBe('uploaded')
+  git.failure = null
+  rmSync(releasePointerPath)
+  mkdirSync(releasePointerPath)
+  await expect(publishRun(db, git, 'r1', { writeEnabled: true, ...paths })).rejects.toMatchObject({
+    category: 'snapshot_invalid',
+    diagnostic: { stage: 'verify_release', code: 'EISDIR' },
   })
   expect(git.patches).toBe(0)
 })
