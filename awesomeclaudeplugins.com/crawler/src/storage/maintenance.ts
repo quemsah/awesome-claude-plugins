@@ -42,6 +42,7 @@ export function runMaintenance(
       AND runs.completed_at IS NOT NULL
       AND runs.completed_at < ?
       AND publication_lease.run_id IS NULL
+      AND NOT EXISTS (SELECT 1 FROM artifact_publications a WHERE a.run_id = runs.run_id)
     ORDER BY runs.completed_at, runs.run_id
   `)
   const detachStats = db.prepare('UPDATE stats SET run_id = NULL WHERE run_id = ?')
