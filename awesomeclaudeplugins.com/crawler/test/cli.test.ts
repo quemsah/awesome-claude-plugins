@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { formatCliError, runCli } from '../src/cli.js'
 import type { GitHubReader } from '../src/github/client.js'
 import { historicalWindows, repositorySearchQueries, rollingPushedWindow } from '../src/github/repositorySearchQueries.js'
+import * as artifactRetention from '../src/publish/artifactRetention.js'
 import type { GitHubGit } from '../src/publish/githubGit.js'
 import { PublicationError, prepareDraft } from '../src/publish/publishRun.js'
 import { openDatabase } from '../src/storage/db.js'
@@ -202,6 +203,45 @@ describe('CLI', () => {
     expect(getRun(verified, 'old-before-crawl')).toBeNull()
     expect(getRun(verified, 'after-maintenance')).toMatchObject({ status: 'completed' })
     verified.close()
+  })
+
+  it('runs artifact cleanup before maintenance, claiming a run or starting discovery', async () => {
+    const path = databasePath()
+    populateTestDatabase(path)
+    const setup = openDatabase(path)
+    beginRun(setup, 'old', '2026-01-01T00:00:00.000Z')
+    failRun(setup, 'old', '2026-01-01T01:00:00.000Z', 'operator_recovery')
+    setup.close()
+    const cleanup = vi.spyOn(artifactRetention, 'maintainPublishedArtifacts').mockImplementation((db) => {
+      expect(getRun(db, 'old')).not.toBeNull()
+      expect(getActiveRun(db)).toBeNull()
+    })
+    try {
+      await expect(
+        runCli(['crawl'], {
+          env: {
+            DB_PATH: path,
+            GITHUB_READ_TOKEN: 'read-token',
+            GITHUB_PUBLISH_TOKEN: 'write-token',
+            GITHUB_REPOSITORY: 'owner/repo',
+            GITHUB_BRANCH: 'main',
+            TELEGRAM_BOT_TOKEN: 'bot-token',
+            TELEGRAM_CHAT_ID: 'chat-id',
+            PUBLISH_ENABLED: 'true',
+          },
+          now: () => new Date('2026-09-24T00:00:00.000Z'),
+          runId: () => 'new',
+          reader: () => {
+            expect(cleanup).toHaveBeenCalledTimes(1)
+            throw new Error('stop before discovery')
+          },
+          output: vi.fn(),
+        }),
+      ).rejects.toThrow('stop before discovery')
+      expect(cleanup).toHaveBeenCalledTimes(1)
+    } finally {
+      cleanup.mockRestore()
+    }
   })
 
   it('exports a prepared draft without Git credentials or touching the public UI files', async () => {
