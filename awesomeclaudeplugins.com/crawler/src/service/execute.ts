@@ -9,6 +9,7 @@ import type { SizeRange } from '../github/sizeRanges.js'
 import type { LogEvent } from '../logging.js'
 import type { TelegramSummary } from '../notify/telegram.js'
 import { TelegramNotificationError, type TelegramNotifier } from '../notify/telegram.js'
+import { maintainPublishedArtifacts } from '../publish/artifactRetention.js'
 import type { GitHubGit } from '../publish/githubGit.js'
 import { PublicationError, prepareDraft, publishRun } from '../publish/publishRun.js'
 import { ShutdownError } from '../shutdown.js'
@@ -542,10 +543,14 @@ export async function executePublish(
   } catch (error) {
     const failure = blocked ? new ActiveRunError() : error
     const reason = category(failure)
+    if (failure instanceof PublicationError && failure.diagnostic) {
+      log({ level: 'error', phase: 'publish', category: reason, runId, diagnostic: failure.diagnostic })
+    }
     recordPublishFailure(db, runId, reason, now, log)
     await notifyFailure(db, runId, reason, options.notifier, now, log)
     throw failure
   }
+  maintainPublishedArtifacts(db, log)
   await notifyPublishSuccess(db, runId, sha, notificationProgress, options.notifier, now, log)
   return { status: 'published', runId, sha, ...(report ? { report } : {}) }
 }
@@ -584,6 +589,7 @@ async function crawlAndPrepare(
     onPhase,
   })
   onCrawlComplete(counts)
+  if (!options.dryRun && options.git && options.log) maintainPublishedArtifacts(db, options.log)
   const size = prepareDraft(db, runId, now()).size
   const report: RunReport = {
     discovery: counts.discovery,
@@ -856,6 +862,8 @@ export async function executeCrawl(
         category: failureCategory,
         runId,
         message: `Crawl failed during ${phase}: ${failureCategory}`,
+        ...(error instanceof PublicationError && error.diagnostic ? { diagnostic: error.diagnostic } : {}),
+        ...(error instanceof PublicationError && error.validation ? { validation: error.validation } : {}),
       })
       await handleCrawlFailure(db, runId, error, counts, options, now, log)
       throw error
