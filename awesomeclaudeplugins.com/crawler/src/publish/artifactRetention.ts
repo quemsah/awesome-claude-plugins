@@ -85,7 +85,7 @@ export function cleanupPublishedArtifacts(db: Database.Database, root = ARTIFACT
 
 export function maintainPublishedArtifacts(db: Database.Database, log: Log): void {
   // Production uses the canonical per-run artifact directory. Do not touch custom outputs.
-  if (!process.env.RAILWAY_ENVIRONMENT_ID || process.env.CATALOG_SQLITE_OUTPUT_PATH) return
+  if (!process.env.RAILWAY_ENVIRONMENT_ID) return
   try {
     const result = cleanupPublishedArtifacts(db)
     log({ level: result.errors ? 'warn' : 'info', phase: 'publish', category: 'artifact_cleanup', ...result })
