@@ -21,5 +21,9 @@
   "packageManager": "bun@1.4.5",
   "trustedDependencies": [
     "better-sqlite3"
-  ]
+  ],
+  "overrides": {
+    "cross-spawn": "7.1.0",
+    "ws": "7.5.14"
+  }
 }
