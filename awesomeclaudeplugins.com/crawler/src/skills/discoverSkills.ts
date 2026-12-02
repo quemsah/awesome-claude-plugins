@@ -5,9 +5,8 @@ import { hasExpectedSkillManifestPath, type SkillSearchFamily, skillSearchFamili
 import { throwIfShutdown } from '../shutdown.js'
 import { getSetting, runWhileActive, setSetting } from '../storage/runs.js'
 import { recordSkillManifestObservation } from '../storage/skillManifestObservations.js'
-import { parseSkillMarkdown, SKILL_MANIFEST_MAX_BYTES, SKILL_PARSER_VERSION } from './skillManifest.js'
-
 import { SKILL_DISCOVERY_DEFAULTS, type SkillDiscoveryLimits } from './limits.js'
+import { parseSkillMarkdown, SKILL_MANIFEST_MAX_BYTES, SKILL_PARSER_VERSION } from './skillManifest.js'
 
 export type SkillDiscoverySummary = {
   state: 'complete' | 'incomplete' | 'not_due'

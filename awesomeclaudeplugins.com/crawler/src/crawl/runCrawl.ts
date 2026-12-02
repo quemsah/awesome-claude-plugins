@@ -343,7 +343,8 @@ async function crawlAndComplete(
         ...skills,
       })
     } catch (error) {
-      if (error instanceof ShutdownError || error instanceof RunNotActiveError || error instanceof CrawlError || options.signal?.aborted) throw error
+      if (error instanceof ShutdownError || error instanceof RunNotActiveError || error instanceof CrawlError || options.signal?.aborted)
+        throw error
       options.log?.({
         level: 'warn',
         event: 'crawl.skill_discovery_shadow_failure',
