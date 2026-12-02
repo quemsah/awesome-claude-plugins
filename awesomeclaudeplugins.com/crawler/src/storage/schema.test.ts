@@ -200,6 +200,8 @@ it('initializes all tables and remains idempotent on reopen', () => {
     { name: 'run_errors' },
     { name: 'runs' },
     { name: 'settings' },
+    { name: 'skill_discovery_candidates' },
+    { name: 'skill_discovery_cursors' },
     { name: 'skill_manifest_observations' },
     { name: 'stats' },
   ])
