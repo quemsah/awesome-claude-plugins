@@ -5,6 +5,7 @@ import { discoverySearchFamilies } from '../github/searchFamilies.js'
 import type { SizeRange } from '../github/sizeRanges.js'
 import type { Log } from '../logging.js'
 import { ShutdownError, throwIfShutdown } from '../shutdown.js'
+import { discoverSkills } from '../skills/discoverSkills.js'
 import { discoveryYield } from '../storage/discoveryCandidates.js'
 import {
   beginRun,
@@ -35,6 +36,7 @@ export type RunCrawlOptions = {
   signal?: AbortSignal
   started?: boolean
   repositorySearchEnabled?: boolean
+  skillDiscoveryEnabled?: boolean
   repositorySearchMaxRequests?: number
   reconcileExpiredGaps?: boolean
   enrichmentMaxPendingCandidates?: number
@@ -221,6 +223,23 @@ async function crawlAndComplete(
   }
   const code = await discover(db, reader, runId, options.ranges ?? [[0, 400_000]], heartbeat, now, options.log, codeMetrics)
   const repo = await discoverOptionalRepositories(db, reader, runId, options, heartbeat, now)
+  if (options.skillDiscoveryEnabled) {
+    const skills = await discoverSkills(db, reader, runId, {
+      enabled: true,
+      now,
+      onProgress: heartbeat,
+      signal: options.signal,
+    })
+    options.log?.({
+      level: skills.state === 'complete' ? 'info' : 'warn',
+      event: 'crawl.skill_discovery_shadow',
+      phase: 'discovery',
+      category: 'skill_discovery_shadow',
+      runId,
+      message: `Shadow Skill discovery checked ${skills.manifestsChecked} manifests: ${skills.validManifests} valid, ${skills.invalidManifests} invalid, ${skills.deferredManifests} deferred`,
+      ...skills,
+    })
+  }
   options.log?.({
     level: 'info',
     event: 'crawl.standalone_discovery_coverage',

@@ -23,7 +23,8 @@
   "dependencies": {
     "better-sqlite3": "12.11.1",
     "@awesome-claude-plugins/catalog-contract": "workspace:*",
-    "@awesome-claude-plugins/catalog-snapshot": "workspace:*"
+    "@awesome-claude-plugins/catalog-snapshot": "workspace:*",
+    "yaml": "^2.8.1"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.6",

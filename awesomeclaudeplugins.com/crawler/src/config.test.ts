@@ -19,6 +19,15 @@ describe('parseConfig', () => {
     }
   })
 
+  it('keeps shadow Skill discovery opt-in and validates its flag', () => {
+    expect(parseConfig('crawl', base).skillDiscoveryEnabled).toBe(false)
+    expect(parseConfig('crawl', { ...base, SKILL_DISCOVERY_ENABLED: 'true' }).skillDiscoveryEnabled).toBe(true)
+    expect(parseConfig('crawl', { ...base, SKILL_DISCOVERY_ENABLED: 'false' }).skillDiscoveryEnabled).toBe(false)
+    for (const value of ['TRUE', '1', 'yes']) {
+      expect(() => parseConfig('crawl', { ...base, SKILL_DISCOVERY_ENABLED: value })).toThrow(/configuration/)
+    }
+  })
+
   it('requires both Telegram credentials for production and refuses partial credentials in pilot', () => {
     expect(() => parseConfig('crawl', { ...base, PUBLISH_ENABLED: 'true' })).toThrow(/configuration/)
     expect(() => parseConfig('crawl', { ...base, TELEGRAM_CHAT_ID: 'chat' })).toThrow(/configuration/)

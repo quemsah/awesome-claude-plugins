@@ -37,6 +37,7 @@ export type CrawlOptions = ExecuteOptions & {
   ranges?: readonly SizeRange[]
   dryRun: boolean
   repositorySearchEnabled?: boolean
+  skillDiscoveryEnabled?: boolean
   repositorySearchMaxRequests?: number
   reconcileExpiredGaps?: boolean
   enrichmentMaxPendingCandidates?: number
@@ -581,6 +582,7 @@ async function crawlAndPrepare(
     signal: options.signal,
     started: options.started,
     repositorySearchEnabled: options.repositorySearchEnabled,
+    skillDiscoveryEnabled: options.skillDiscoveryEnabled,
     repositorySearchMaxRequests: options.repositorySearchMaxRequests,
     reconcileExpiredGaps: options.reconcileExpiredGaps,
     enrichmentMaxPendingCandidates: options.enrichmentMaxPendingCandidates,

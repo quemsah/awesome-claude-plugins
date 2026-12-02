@@ -574,6 +574,95 @@ describe('GitHubClient', () => {
     expect(body.query).toContain('oid text isTruncated isBinary byteSize')
   })
 
+  it('loads Skill metadata at HEAD and fetches bounded text by the pinned commit', async () => {
+    const nodeId = 'MDEwOlJlcG9zaXRvcnkxMjk2MjY5'
+    const manifestText = '---\nname: example\ndescription: A sample skill.\n---\n'
+    const test = harness([
+      Response.json({
+        data: {
+          nodes: [
+            {
+              id: nodeId,
+              url: 'https://github.com/example/repo',
+              defaultBranchRef: { target: { oid: 'a'.repeat(40) } },
+              object: {
+                oid: 'b'.repeat(40),
+                byteSize: Buffer.byteLength(manifestText),
+                isBinary: false,
+              },
+            },
+          ],
+          rateLimit: { cost: 2, remaining: 4_498, resetAt: '2026-09-23T22:00:00Z', limit: 5_000, used: 502 },
+        },
+      }),
+      Response.json({
+        data: {
+          nodes: [
+            {
+              id: nodeId,
+              object: {
+                oid: 'b'.repeat(40),
+                text: manifestText,
+                byteSize: Buffer.byteLength(manifestText),
+                isBinary: false,
+                isTruncated: false,
+              },
+            },
+          ],
+          rateLimit: { cost: 1, remaining: 4_497, resetAt: '2026-09-23T22:00:00Z', limit: 5_000, used: 503 },
+        },
+      }),
+    ])
+
+    const metadata = await test.client.getSkillManifestByNodeId(nodeId, '.agents/skills/example/SKILL.md')
+
+    expect(metadata).toEqual({
+      kind: 'found',
+      data: [
+        {
+          repository_node_id: nodeId,
+          repository_url: 'https://github.com/example/repo',
+          commit_oid: 'a'.repeat(40),
+          blob: {
+            oid: 'b'.repeat(40),
+            byte_size: Buffer.byteLength(manifestText),
+            is_binary: false,
+          },
+        },
+      ],
+      rateLimit: { cost: 2, remaining: 4_498, resetAt: '2026-09-23T22:00:00Z', limit: 5_000, used: 502 },
+    })
+    const text = await test.client.getSkillManifestTextByNodeId(nodeId, 'a'.repeat(40), '.agents/skills/example/SKILL.md')
+    expect(text).toMatchObject({
+      kind: 'found',
+      data: [
+        {
+          repository_node_id: nodeId,
+          blob: {
+            oid: 'b'.repeat(40),
+            text: manifestText,
+            byte_size: Buffer.byteLength(manifestText),
+            is_binary: false,
+            is_truncated: false,
+          },
+        },
+      ],
+    })
+    const metadataRequest = JSON.parse(String(test.requests[0].init?.body))
+    const textRequest = JSON.parse(String(test.requests[1].init?.body))
+    expect(metadataRequest.variables.ids).toEqual([nodeId])
+    expect(metadataRequest.query).toContain('defaultBranchRef { target { ... on Commit { oid } } }')
+    expect(metadataRequest.query).toContain('object(expression: "HEAD:.agents/skills/example/SKILL.md")')
+    expect(metadataRequest.query).not.toContain('text isBinary')
+    expect(textRequest.query).toContain(`object(expression: "${'a'.repeat(40)}:.agents/skills/example/SKILL.md")`)
+  })
+
+  it('does not request arbitrary paths as Skill manifests', () => {
+    const test = harness([])
+    expect(() => test.client.getSkillManifestByNodeId('node', 'docs/SKILL.md')).toThrow(/outside supported roots/)
+    expect(test.requests).toHaveLength(0)
+  })
+
   it('preserves marketplace blob metadata when only GraphQL Blob.text fails', async () => {
     const nodeId = 'MDEwOlJlcG9zaXRvcnkxMjk2MjY5'
     const oid = 'c'.repeat(40)

@@ -8,6 +8,7 @@ export type RuntimeConfig = {
   dbPath: string
   publishEnabled: boolean
   repositorySearchEnabled: boolean
+  skillDiscoveryEnabled: boolean
   repositorySearchMaxRequests: number
   reconcileExpiredGaps: boolean
   enrichmentMaxPendingCandidates: number
@@ -67,6 +68,7 @@ export function parseConfig(command: 'crawl' | 'publish', env: NodeJS.ProcessEnv
   const repoSearchFlag = env.REPOSITORY_SEARCH_ENABLED ?? 'false'
   if (repoSearchFlag !== 'true' && repoSearchFlag !== 'false') throw new ConfigurationError()
   const repositorySearchEnabled = repoSearchFlag === 'true'
+  const skillDiscoveryEnabled = parseBooleanFlag(env.SKILL_DISCOVERY_ENABLED, false)
   const repositorySearchMaxRequests = parsePositiveInteger(env.REPOSITORY_SEARCH_MAX_REQUESTS, DEFAULT_REPOSITORY_SEARCH_MAX_REQUESTS)
   const enrichmentMaxPendingCandidates = parsePositiveInteger(
     env.ENRICHMENT_MAX_PENDING_CANDIDATES,
@@ -83,6 +85,7 @@ export function parseConfig(command: 'crawl' | 'publish', env: NodeJS.ProcessEnv
     dbPath: env.DB_PATH,
     publishEnabled,
     repositorySearchEnabled,
+    skillDiscoveryEnabled,
     repositorySearchMaxRequests,
     reconcileExpiredGaps,
     enrichmentMaxPendingCandidates,
