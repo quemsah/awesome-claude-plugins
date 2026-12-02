@@ -1,0 +1,25 @@
+name: PR 465 dependency lock refresh (temporary)
+on:
+  pull_request:
+    branches: [main]
+    types: [synchronize]
+permissions:
+  contents: read
+jobs:
+  regenerate:
+    if: github.event.pull_request.number == 465
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: awesomeclaudeplugins.com/.bun-version
+      - name: Generate the dependency update patch without changing the branch
+        working-directory: awesomeclaudeplugins.com
+        run: |
+          bun -e 'const p=await Bun.file("package.json").json(); p.overrides={...p.overrides,"cross-spawn":"7.1.0","ws":"7.5.14"}; await Bun.write("package.json",JSON.stringify(p,null,2)+"\n"); const u=await Bun.file("ui/package.json").json(); u.dependencies.next="^16.4.5"; await Bun.write("ui/package.json",JSON.stringify(u,null,2)+"\n");'
+          bun install --lockfile-only --ignore-scripts
+          git diff -- package.json ui/package.json bun.lock
+          bun audit --audit-level=high
