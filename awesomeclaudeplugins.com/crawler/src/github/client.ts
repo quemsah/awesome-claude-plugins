@@ -401,7 +401,8 @@ function parseGraphQLMarketplaceBlob(value: unknown): GitHubGraphQLMarketplaceBl
 
 function parseGraphQLSkillManifest(value: unknown): GitHubGraphQLSkillManifest | null {
   if (value === null) return null
-  if (!record(value) || !nonempty(value.id) || !nonempty(value.url) || typeof value.isPrivate !== 'boolean') throw new Error('Invalid GraphQL Skill response')
+  if (!record(value) || !nonempty(value.id) || !nonempty(value.url) || typeof value.isPrivate !== 'boolean')
+    throw new Error('Invalid GraphQL Skill response')
 
   const target = record(value.defaultBranchRef) && record(value.defaultBranchRef.target) ? value.defaultBranchRef.target : null
   const commitOid = target && nonempty(target.oid) ? target.oid : null
@@ -548,7 +549,11 @@ export class GitHubClient implements GitHubReader {
   private consecutiveCodeSearchLimitedPages = 0
   private codeSearchCircuitOpen = false
 
-  constructor(options: Options, sharedBudget?: RateBudget, private readonly skillShadow = false) {
+  constructor(
+    options: Options,
+    sharedBudget?: RateBudget,
+    private readonly skillShadow = false,
+  ) {
     if (!options.token.trim()) throw new GitHubFatalError('GitHub token is required', null)
     this.token = options.token
     this.clock = options.clock ?? systemClock
@@ -562,8 +567,13 @@ export class GitHubClient implements GitHubReader {
 
   forSkillDiscovery(signal: AbortSignal): GitHubReader {
     return new GitHubClient(
-      { token: this.token, clock: this.clock, fetch: this.transport, random: this.random,
-        signal: this.signal ? AbortSignal.any([this.signal, signal]) : signal },
+      {
+        token: this.token,
+        clock: this.clock,
+        fetch: this.transport,
+        random: this.random,
+        signal: this.signal ? AbortSignal.any([this.signal, signal]) : signal,
+      },
       this.budget,
       true,
     )

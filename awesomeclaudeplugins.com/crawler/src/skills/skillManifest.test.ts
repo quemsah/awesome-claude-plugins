@@ -121,8 +121,9 @@ describe('parseSkillMarkdown', () => {
   })
 })
 
-
 it('rejects malformed or conflicting explicit extensions even with unknown fields', () => {
   expect(parseSkillMarkdown('---\nname: example\ndescription: A skill.\nextensions: 123\nx-custom: true\n---\n').ok).toBe(false)
-  expect(parseSkillMarkdown('---\nname: example\ndescription: A skill.\nextensions: { x-custom: false }\nx-custom: true\n---\n').ok).toBe(false)
+  expect(parseSkillMarkdown('---\nname: example\ndescription: A skill.\nextensions: { x-custom: false }\nx-custom: true\n---\n').ok).toBe(
+    false,
+  )
 })

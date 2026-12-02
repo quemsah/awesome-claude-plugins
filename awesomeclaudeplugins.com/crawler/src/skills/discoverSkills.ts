@@ -121,10 +121,11 @@ export async function discoverSkills(
   const attempted = db.prepare(
     'UPDATE skill_discovery_candidates SET last_attempt_at = ? WHERE repository_node_id = ? AND manifest_path = ?',
   )
-  const purgePrivate = (id: string) => runWhileActive(db, runId, () => {
-    db.prepare('DELETE FROM skill_manifest_observations WHERE repository_node_id = ?').run(id)
-    db.prepare('DELETE FROM skill_discovery_candidates WHERE repository_node_id = ?').run(id)
-  })
+  const purgePrivate = (id: string) =>
+    runWhileActive(db, runId, () => {
+      db.prepare('DELETE FROM skill_manifest_observations WHERE repository_node_id = ?').run(id)
+      db.prepare('DELETE FROM skill_discovery_candidates WHERE repository_node_id = ?').run(id)
+    })
   const expired = () => {
     throwIfShutdown(options.signal)
     if (!deadline.aborted) return false
@@ -134,7 +135,7 @@ export async function discoverSkills(
   }
   for (const family of skillSearchFamilies) {
     const saved = readCursor.get(family.queryFamily) as { tasks_json: string } | undefined
-    const tasks = saved ? JSON.parse(saved.tasks_json) as SkillSearchTask[] : []
+    const tasks = saved ? (JSON.parse(saved.tasks_json) as SkillSearchTask[]) : []
     cursors.set(family.queryFamily, tasks.length ? tasks : [{ range: [0, SKILL_MANIFEST_MAX_BYTES], page: 1 }])
   }
 
@@ -219,7 +220,10 @@ export async function discoverSkills(
   `)
   for (const family of skillSearchFamilies) {
     const rows = select.all(family.queryFamily, maxManifests) as Omit<SkillCandidate, 'family'>[]
-    candidates.set(family.queryFamily, rows.map((row) => ({ ...row, family })))
+    candidates.set(
+      family.queryFamily,
+      rows.map((row) => ({ ...row, family })),
+    )
   }
   const orderedCandidates = interleaveByFamily(candidates)
   summary.uniqueCandidates = (db.prepare('SELECT COUNT(*) AS count FROM skill_discovery_candidates').get() as { count: number }).count
@@ -271,17 +275,26 @@ export async function discoverSkills(
       continue
     }
 
-    const cached = manifest.blob && db.prepare(`
+    const cached =
+      manifest.blob &&
+      (db
+        .prepare(`
       SELECT format_status FROM skill_manifest_observations
       WHERE repository_node_id = ? AND manifest_path = ? AND commit_oid = ? AND manifest_oid = ?
         AND parser_version = ? AND format_status IN ('valid', 'invalid', 'binary')
-    `).get(candidate.repositoryNodeId, candidate.path, manifest.commit_oid, manifest.blob.oid, SKILL_PARSER_VERSION) as
-      { format_status: 'valid' | 'invalid' | 'binary' } | undefined
+    `)
+        .get(candidate.repositoryNodeId, candidate.path, manifest.commit_oid, manifest.blob.oid, SKILL_PARSER_VERSION) as
+        | { format_status: 'valid' | 'invalid' | 'binary' }
+        | undefined)
     if (cached) {
-      runWhileActive(db, runId, () => db.prepare(`
+      runWhileActive(db, runId, () =>
+        db
+          .prepare(`
         UPDATE skill_manifest_observations SET repository_url = ?, last_seen_at = ?, last_seen_run_id = ?
         WHERE repository_node_id = ? AND manifest_path = ? AND commit_oid = ?
-      `).run(manifest.repository_url, now(), runId, candidate.repositoryNodeId, candidate.path, manifest.commit_oid))
+      `)
+          .run(manifest.repository_url, now(), runId, candidate.repositoryNodeId, candidate.path, manifest.commit_oid),
+      )
       summary.manifestsChecked++
       if (cached.format_status === 'valid') summary.validManifests++
       if (cached.format_status === 'invalid') summary.invalidManifests++
@@ -331,8 +344,8 @@ export async function discoverSkills(
           purgePrivate(candidate.repositoryNodeId)
           continue
         }
-        const textBlob = textManifest?.is_private === false && textManifest.repository_node_id === candidate.repositoryNodeId
-          ? textManifest.blob : null
+        const textBlob =
+          textManifest?.is_private === false && textManifest.repository_node_id === candidate.repositoryNodeId ? textManifest.blob : null
         if (!textBlob || textBlob.oid !== manifest.blob.oid || textBlob.byte_size !== manifest.blob.byte_size) {
           summary.deferredManifests++
           summary.state = 'incomplete'

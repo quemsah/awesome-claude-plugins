@@ -258,7 +258,6 @@ it('does not exceed the explicit Code Search request budget', async () => {
   expect(result.warnings).toContain('search-request-budget-exhausted')
 })
 
-
 it('continues across runs and does not download the same immutable manifest again', async () => {
   const db = database()
   const paths = ['first', 'second'].map((name) => ({
@@ -268,7 +267,7 @@ it('continues across runs and does not download the same immutable manifest agai
   const seen: string[] = []
   const content = (path: string) => `---\nname: ${path.split('/')[2]}\ndescription: A skill.\n---\n`
   const source = reader({
-    searchCode: async (query) => query.includes('.agents/skills') ? page(paths) : page(),
+    searchCode: async (query) => (query.includes('.agents/skills') ? page(paths) : page()),
     getSkillManifestByNodeId: async (_id, path) => manifestResult(path, content(path)),
     getSkillManifestTextByNodeId: async (_id, _commit, path) => {
       seen.push(path)
@@ -286,10 +285,15 @@ it('rejects a repository that becomes private before the text read', async () =>
   const db = database()
   const content = '---\nname: example\ndescription: A skill.\n---\n'
   const source = reader({
-    searchCode: async (query) => query.includes('.agents/skills') ? page([{
-      path: '.agents/skills/example/SKILL.md',
-      repository: { html_url: 'https://github.com/acme/skills', description: null, node_id: 'repo-node-1' },
-    }]) : page(),
+    searchCode: async (query) =>
+      query.includes('.agents/skills')
+        ? page([
+            {
+              path: '.agents/skills/example/SKILL.md',
+              repository: { html_url: 'https://github.com/acme/skills', description: null, node_id: 'repo-node-1' },
+            },
+          ])
+        : page(),
     getSkillManifestByNodeId: async (_id, path) => manifestResult(path, content),
     getSkillManifestTextByNodeId: async () => {
       const result = manifestTextResult(content)
