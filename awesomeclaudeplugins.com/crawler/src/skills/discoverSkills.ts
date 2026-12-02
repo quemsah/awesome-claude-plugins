@@ -3,14 +3,11 @@ import { GitHubFatalError, type GitHubReader, GitHubTemporaryError } from '../gi
 import type { SizeRange } from '../github/sizeRanges.js'
 import { hasExpectedSkillManifestPath, type SkillSearchFamily, skillSearchFamilies } from '../github/skillSearchFamilies.js'
 import { throwIfShutdown } from '../shutdown.js'
-import { runWhileActive } from '../storage/runs.js'
+import { getSetting, runWhileActive, setSetting } from '../storage/runs.js'
 import { recordSkillManifestObservation } from '../storage/skillManifestObservations.js'
 import { parseSkillMarkdown, SKILL_MANIFEST_MAX_BYTES, SKILL_PARSER_VERSION } from './skillManifest.js'
 
-export const DEFAULT_SKILL_CODE_SEARCH_REQUESTS = 40
-export const DEFAULT_SKILL_MANIFESTS_PER_RUN = 100
-export const DEFAULT_SKILL_MANIFEST_TEXT_BYTES = 50 * 1024 * 1024
-export const DEFAULT_SKILL_DISCOVERY_TIMEOUT_MS = 120_000
+import { SKILL_DISCOVERY_DEFAULTS, type SkillDiscoveryLimits } from './limits.js'
 
 export type SkillDiscoverySummary = {
   state: 'complete' | 'incomplete' | 'not_due'
@@ -55,13 +52,13 @@ function skillDirectoryName(path: string, family: SkillSearchFamily): string {
   return path.slice(family.skillRoot.length + 1, -'/SKILL.md'.length)
 }
 
-function interleaveByFamily(candidates: Map<string, SkillCandidate[]>): SkillCandidate[] {
+function interleaveByFamily(candidates: Map<string, SkillCandidate[]>, families: readonly SkillSearchFamily[]): SkillCandidate[] {
   const ordered: SkillCandidate[] = []
   let index = 0
   let added = true
   while (added) {
     added = false
-    for (const family of skillSearchFamilies) {
+    for (const family of families) {
       const candidate = candidates.get(family.queryFamily)?.[index]
       if (candidate) {
         ordered.push(candidate)
@@ -81,20 +78,19 @@ export async function discoverSkills(
   db: Database.Database,
   reader: GitHubReader,
   runId: string,
-  options: {
+  options: Partial<SkillDiscoveryLimits> & {
     enabled?: boolean
-    maxSearchRequests?: number
-    maxManifests?: number
-    maxTextBytes?: number
-    timeoutMs?: number
     now?: () => string
     onProgress?: () => void
     signal?: AbortSignal
   } = {},
 ): Promise<SkillDiscoverySummary> {
   if (!options.enabled) return emptySummary('not_due')
-  const deadline = AbortSignal.timeout(options.timeoutMs ?? DEFAULT_SKILL_DISCOVERY_TIMEOUT_MS)
+  const timeoutMs = options.timeoutMs ?? SKILL_DISCOVERY_DEFAULTS.timeoutMs
+  const deadline = AbortSignal.timeout(timeoutMs)
   const signal = options.signal ? AbortSignal.any([options.signal, deadline]) : deadline
+  const searchDeadline = AbortSignal.timeout(Math.max(1, Math.floor(timeoutMs / 2)))
+  const searchReader = reader.forSkillDiscovery?.(AbortSignal.any([signal, searchDeadline])) ?? reader
   reader = reader.forSkillDiscovery?.(signal) ?? reader
   const getManifest = reader.getSkillManifestByNodeId
   const getManifestText = reader.getSkillManifestTextByNodeId
@@ -106,9 +102,9 @@ export async function discoverSkills(
 
   const summary = emptySummary('complete')
   const now = options.now ?? (() => new Date().toISOString())
-  const maxSearchRequests = options.maxSearchRequests ?? DEFAULT_SKILL_CODE_SEARCH_REQUESTS
-  const maxManifests = options.maxManifests ?? DEFAULT_SKILL_MANIFESTS_PER_RUN
-  const maxTextBytes = options.maxTextBytes ?? DEFAULT_SKILL_MANIFEST_TEXT_BYTES
+  const maxSearchRequests = options.maxSearchRequests ?? SKILL_DISCOVERY_DEFAULTS.maxSearchRequests
+  const maxManifests = options.maxManifests ?? SKILL_DISCOVERY_DEFAULTS.maxManifests
+  const maxTextBytes = options.maxTextBytes ?? SKILL_DISCOVERY_DEFAULTS.maxTextBytes
   const cursors = new Map<string, SkillSearchTask[]>()
   const readCursor = db.prepare('SELECT tasks_json FROM skill_discovery_cursors WHERE discovery_family = ?')
   const writeCursor = db.prepare(
@@ -121,11 +117,12 @@ export async function discoverSkills(
   const attempted = db.prepare(
     'UPDATE skill_discovery_candidates SET last_attempt_at = ? WHERE repository_node_id = ? AND manifest_path = ?',
   )
-  const purgePrivate = (id: string) =>
-    runWhileActive(db, runId, () => {
-      db.prepare('DELETE FROM skill_manifest_observations WHERE repository_node_id = ?').run(id)
-      db.prepare('DELETE FROM skill_discovery_candidates WHERE repository_node_id = ?').run(id)
-    })
+  const privateRepositories = new Set<string>()
+  const purgePrivate = (id: string) => {
+    privateRepositories.add(id)
+    db.prepare('DELETE FROM skill_manifest_observations WHERE repository_node_id = ?').run(id)
+    db.prepare('DELETE FROM skill_discovery_candidates WHERE repository_node_id = ?').run(id)
+  }
   const expired = () => {
     throwIfShutdown(options.signal)
     if (!deadline.aborted) return false
@@ -133,7 +130,17 @@ export async function discoverSkills(
     summary.warnings.push('time-budget-exhausted')
     return true
   }
-  for (const family of skillSearchFamilies) {
+  const searchExpired = () => {
+    if (expired()) return true
+    if (!searchDeadline.aborted) return false
+    summary.state = 'incomplete'
+    summary.warnings.push('search-time-budget-exhausted')
+    return true
+  }
+  const lastFamily = getSetting(db, 'skill_discovery_last_search_family')
+  const firstFamily = (skillSearchFamilies.findIndex((family) => family.queryFamily === lastFamily) + 1) % skillSearchFamilies.length
+  const families = [...skillSearchFamilies.slice(firstFamily), ...skillSearchFamilies.slice(0, firstFamily)]
+  for (const family of families) {
     const saved = readCursor.get(family.queryFamily) as { tasks_json: string } | undefined
     const tasks = saved ? (JSON.parse(saved.tasks_json) as SkillSearchTask[]) : []
     cursors.set(family.queryFamily, tasks.length ? tasks : [{ range: [0, SKILL_MANIFEST_MAX_BYTES], page: 1 }])
@@ -142,20 +149,21 @@ export async function discoverSkills(
   // Fetch one page per family per round. Persist both candidates and the next page
   // atomically; a failed page remains queued for the next run.
   const failedFamilies = new Set<string>()
-  while (summary.pagesFetched < maxSearchRequests && !expired()) {
+  while (summary.pagesFetched < maxSearchRequests && !searchExpired()) {
     let worked = false
-    for (const family of skillSearchFamilies) {
-      if (summary.pagesFetched >= maxSearchRequests || expired()) break
+    for (const family of families) {
+      if (summary.pagesFetched >= maxSearchRequests || searchExpired()) break
       const tasks = cursors.get(family.queryFamily)
       const task = tasks?.[0]
       if (!tasks || !task || failedFamilies.has(family.queryFamily)) continue
       worked = true
       summary.pagesFetched++
+      runWhileActive(db, runId, () => setSetting(db, 'skill_discovery_last_search_family', family.queryFamily))
       let result: Awaited<ReturnType<GitHubReader['searchCode']>>
       try {
-        result = await reader.searchCode(family.buildQuery(task.range), task.page, { maxAttempts: 1 })
+        result = await searchReader.searchCode(family.buildQuery(task.range), task.page, { maxAttempts: 1 })
       } catch (error) {
-        if (expired()) break
+        if (searchExpired()) break
         if (!(error instanceof GitHubFatalError || error instanceof GitHubTemporaryError)) throw error
         summary.state = 'incomplete'
         summary.warnings.push(`code-search-error:${family.queryFamily}`)
@@ -197,7 +205,7 @@ export async function discoverSkills(
             purgePrivate(item.repository.node_id)
             continue
           }
-          if (!hasExpectedSkillManifestPath(item.path, family)) continue
+          if (privateRepositories.has(item.repository.node_id) || !hasExpectedSkillManifestPath(item.path, family)) continue
           summary.expectedPathHits++
           addCandidate.run(item.repository.node_id, item.repository.html_url, item.path, family.queryFamily)
         }
@@ -225,7 +233,11 @@ export async function discoverSkills(
       rows.map((row) => ({ ...row, family })),
     )
   }
-  const orderedCandidates = interleaveByFamily(candidates)
+  const lastManifestFamily = getSetting(db, 'skill_discovery_last_manifest_family')
+  const firstManifestFamily =
+    (skillSearchFamilies.findIndex((family) => family.queryFamily === lastManifestFamily) + 1) % skillSearchFamilies.length
+  const manifestFamilies = [...skillSearchFamilies.slice(firstManifestFamily), ...skillSearchFamilies.slice(0, firstManifestFamily)]
+  const orderedCandidates = interleaveByFamily(candidates, manifestFamilies)
   summary.uniqueCandidates = (db.prepare('SELECT COUNT(*) AS count FROM skill_discovery_candidates').get() as { count: number }).count
   const manifests = orderedCandidates.slice(0, maxManifests)
   summary.deferredManifests = summary.uniqueCandidates - manifests.length
@@ -239,8 +251,12 @@ export async function discoverSkills(
       summary.deferredManifests += manifests.length - index
       break
     }
+    if (privateRepositories.has(candidate.repositoryNodeId)) continue
     // Rotate unsuccessful candidates as well; they remain eligible for retry.
-    runWhileActive(db, runId, () => attempted.run(now(), candidate.repositoryNodeId, candidate.path))
+    runWhileActive(db, runId, () => {
+      attempted.run(now(), candidate.repositoryNodeId, candidate.path)
+      setSetting(db, 'skill_discovery_last_manifest_family', candidate.family.queryFamily)
+    })
     let result: Awaited<ReturnType<NonNullable<GitHubReader['getSkillManifestByNodeId']>>>
     try {
       result = await getManifest.call(reader, candidate.repositoryNodeId, candidate.path)
@@ -265,7 +281,7 @@ export async function discoverSkills(
 
     const manifest = result.data[0]
     if (manifest?.is_private === true) {
-      purgePrivate(candidate.repositoryNodeId)
+      runWhileActive(db, runId, () => purgePrivate(candidate.repositoryNodeId))
       continue
     }
     if (!manifest?.commit_oid || manifest.is_private !== false || manifest.repository_node_id !== candidate.repositoryNodeId) {
@@ -341,7 +357,7 @@ export async function discoverSkills(
         options.onProgress?.()
         const textManifest = textResult.kind === 'found' ? textResult.data[0] : null
         if (textManifest?.is_private === true) {
-          purgePrivate(candidate.repositoryNodeId)
+          runWhileActive(db, runId, () => purgePrivate(candidate.repositoryNodeId))
           continue
         }
         const textBlob =

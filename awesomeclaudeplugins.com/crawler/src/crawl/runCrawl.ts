@@ -6,6 +6,7 @@ import type { SizeRange } from '../github/sizeRanges.js'
 import type { Log } from '../logging.js'
 import { ShutdownError, throwIfShutdown } from '../shutdown.js'
 import { discoverSkills } from '../skills/discoverSkills.js'
+import type { SkillDiscoveryLimits } from '../skills/limits.js'
 import { discoveryYield } from '../storage/discoveryCandidates.js'
 import {
   beginRun,
@@ -37,6 +38,7 @@ export type RunCrawlOptions = {
   started?: boolean
   repositorySearchEnabled?: boolean
   skillDiscoveryEnabled?: boolean
+  skillDiscoveryLimits?: SkillDiscoveryLimits
   repositorySearchMaxRequests?: number
   reconcileExpiredGaps?: boolean
   enrichmentMaxPendingCandidates?: number
@@ -323,21 +325,34 @@ async function crawlAndComplete(
     uniqueCatalogAdditions: discovery.uniqueCatalogAdditions,
   })
   if (options.skillDiscoveryEnabled) {
-    const skills = await discoverSkills(db, reader, runId, {
-      enabled: true,
-      now,
-      onProgress: heartbeat,
-      signal: options.signal,
-    })
-    options.log?.({
-      level: skills.state === 'complete' ? 'info' : 'warn',
-      event: 'crawl.skill_discovery_shadow',
-      phase: 'enrichment',
-      category: 'skill_discovery_shadow',
-      runId,
-      message: `Shadow Skill discovery checked ${skills.manifestsChecked} manifests: ${skills.validManifests} valid, ${skills.invalidManifests} invalid, ${skills.deferredManifests} deferred`,
-      ...skills,
-    })
+    try {
+      const skills = await discoverSkills(db, reader, runId, {
+        enabled: true,
+        ...options.skillDiscoveryLimits,
+        now,
+        onProgress: heartbeat,
+        signal: options.signal,
+      })
+      options.log?.({
+        level: skills.state === 'complete' ? 'info' : 'warn',
+        event: 'crawl.skill_discovery_shadow',
+        phase: 'enrichment',
+        category: 'skill_discovery_shadow',
+        runId,
+        message: `Shadow Skill discovery checked ${skills.manifestsChecked} manifests: ${skills.validManifests} valid, ${skills.invalidManifests} invalid, ${skills.deferredManifests} deferred`,
+        ...skills,
+      })
+    } catch (error) {
+      if (error instanceof ShutdownError || error instanceof RunNotActiveError || error instanceof CrawlError || options.signal?.aborted) throw error
+      options.log?.({
+        level: 'warn',
+        event: 'crawl.skill_discovery_shadow_failure',
+        phase: 'enrichment',
+        category: 'skill_discovery_shadow',
+        runId,
+        message: 'Shadow Skill discovery failed; continuing with the main catalog',
+      })
+    }
   }
   const errors = listRunErrors(db, runId)
   const errorCategories: Record<string, number> = {}

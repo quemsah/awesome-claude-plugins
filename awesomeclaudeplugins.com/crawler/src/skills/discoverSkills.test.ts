@@ -304,3 +304,24 @@ it('rejects a repository that becomes private before the text read', async () =>
   await discoverSkills(db, source, 'run-skills', { enabled: true })
   expect(db.prepare('SELECT * FROM skill_manifest_observations').all()).toEqual([])
 })
+
+it('rotates search families across runs even when only one request is allowed', async () => {
+  const db = database()
+  const queries: string[] = []
+  const source = reader({
+    searchCode: async (query) => {
+      queries.push(query)
+      return page()
+    },
+    getSkillManifestByNodeId: async (_id, path) => manifestResult(path, ''),
+    getSkillManifestTextByNodeId: async () => manifestTextResult(''),
+  })
+  for (let n = 0; n < 3; n++) {
+    await discoverSkills(db, source, 'run-skills', { enabled: true, maxSearchRequests: 1 })
+  }
+  expect(queries).toEqual([
+    'filename:SKILL.md path:.agents/skills size:0..262144',
+    'filename:SKILL.md path:.claude/skills size:0..262144',
+    'filename:SKILL.md path:skills size:0..262144',
+  ])
+})

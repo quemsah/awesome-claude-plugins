@@ -28,6 +28,17 @@ describe('parseConfig', () => {
     }
   })
 
+  it('validates bounded shadow Skill discovery configuration', () => {
+    expect(parseConfig('crawl', base).skillDiscoveryLimits).toEqual({
+      maxSearchRequests: 40,
+      maxManifests: 100,
+      maxTextBytes: 50 * 1024 * 1024,
+      timeoutMs: 120_000,
+    })
+    expect(parseConfig('crawl', { ...base, SKILL_DISCOVERY_MAX_MANIFESTS: '25' }).skillDiscoveryLimits?.maxManifests).toBe(25)
+    expect(() => parseConfig('crawl', { ...base, SKILL_DISCOVERY_TIMEOUT_MS: '600001' })).toThrow(/configuration/)
+  })
+
   it('requires both Telegram credentials for production and refuses partial credentials in pilot', () => {
     expect(() => parseConfig('crawl', { ...base, PUBLISH_ENABLED: 'true' })).toThrow(/configuration/)
     expect(() => parseConfig('crawl', { ...base, TELEGRAM_CHAT_ID: 'chat' })).toThrow(/configuration/)

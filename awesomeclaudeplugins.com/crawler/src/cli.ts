@@ -299,6 +299,7 @@ async function runCrawl(
       started: true,
       repositorySearchEnabled: config.repositorySearchEnabled,
       skillDiscoveryEnabled: config.skillDiscoveryEnabled,
+      skillDiscoveryLimits: config.skillDiscoveryLimits,
       repositorySearchMaxRequests: config.repositorySearchMaxRequests,
       reconcileExpiredGaps: options.reconcileExpiredGaps || config.reconcileExpiredGaps,
       enrichmentMaxPendingCandidates: config.enrichmentMaxPendingCandidates,
