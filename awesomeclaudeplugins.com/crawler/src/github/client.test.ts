@@ -583,6 +583,7 @@ describe('GitHubClient', () => {
           nodes: [
             {
               id: nodeId,
+              isPrivate: false,
               url: 'https://github.com/example/repo',
               defaultBranchRef: { target: { oid: 'a'.repeat(40) } },
               object: {
@@ -600,6 +601,7 @@ describe('GitHubClient', () => {
           nodes: [
             {
               id: nodeId,
+              isPrivate: false,
               object: {
                 oid: 'b'.repeat(40),
                 text: manifestText,
@@ -621,6 +623,7 @@ describe('GitHubClient', () => {
       data: [
         {
           repository_node_id: nodeId,
+          is_private: false,
           repository_url: 'https://github.com/example/repo',
           commit_oid: 'a'.repeat(40),
           blob: {
@@ -638,6 +641,7 @@ describe('GitHubClient', () => {
       data: [
         {
           repository_node_id: nodeId,
+          is_private: false,
           blob: {
             oid: 'b'.repeat(40),
             text: manifestText,

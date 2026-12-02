@@ -81,12 +81,18 @@ function partitionFrontmatter(value: Record<string, unknown>): Record<string, un
   const known = new Set(['name', 'description', 'license', 'compatibility', 'metadata', 'allowed-tools', 'extensions'])
   const extensionValues = Object.fromEntries(Object.entries(value).filter(([key]) => !known.has(key)))
   const suppliedExtensions = value.extensions
-  const extensions =
-    suppliedExtensions && typeof suppliedExtensions === 'object' && !Array.isArray(suppliedExtensions)
-      ? { ...(suppliedExtensions as Record<string, unknown>), ...extensionValues }
-      : Object.keys(extensionValues).length > 0
-        ? extensionValues
-        : undefined
+  // Do not let unknown fields hide invalid explicit extensions or overwrite them.
+  if (Object.hasOwn(value, 'extensions')) {
+    if (!suppliedExtensions || typeof suppliedExtensions !== 'object' || Array.isArray(suppliedExtensions)) return value
+    if (Object.keys(extensionValues).some((key) => Object.hasOwn(suppliedExtensions, key))) {
+      return { ...value, extensions: null }
+    }
+  }
+  const extensions = Object.hasOwn(value, 'extensions')
+    ? { ...(suppliedExtensions as Record<string, unknown>), ...extensionValues }
+    : Object.keys(extensionValues).length > 0
+      ? extensionValues
+      : undefined
   const frontmatter = Object.fromEntries(Object.entries(value).filter(([key]) => known.has(key)))
   return { ...frontmatter, ...(extensions ? { extensions } : {}) }
 }

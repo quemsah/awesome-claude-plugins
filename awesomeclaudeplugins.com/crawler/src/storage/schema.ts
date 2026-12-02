@@ -540,6 +540,20 @@ function migrateTo26(db: Database.Database): void {
     );
     CREATE INDEX IF NOT EXISTS skill_manifest_observations_name
       ON skill_manifest_observations(json_extract(manifest_json, '$.name')) WHERE manifest_json IS NOT NULL;
+    CREATE TABLE IF NOT EXISTS skill_discovery_candidates (
+      repository_node_id TEXT NOT NULL,
+      repository_url TEXT NOT NULL,
+      manifest_path TEXT NOT NULL,
+      discovery_family TEXT NOT NULL,
+      last_attempt_at TEXT,
+      PRIMARY KEY (repository_node_id, manifest_path)
+    );
+    CREATE INDEX IF NOT EXISTS skill_discovery_candidates_schedule
+      ON skill_discovery_candidates(discovery_family, last_attempt_at);
+    CREATE TABLE IF NOT EXISTS skill_discovery_cursors (
+      discovery_family TEXT PRIMARY KEY,
+      tasks_json TEXT NOT NULL CHECK(json_valid(tasks_json))
+    );
     PRAGMA user_version = 26;
   `)
 }

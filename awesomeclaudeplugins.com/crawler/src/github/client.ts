@@ -70,6 +70,7 @@ export type GitHubGraphQLMarketplaceBlob = {
 
 export type GitHubGraphQLSkillManifest = {
   repository_node_id: string
+  is_private: boolean
   repository_url: string
   commit_oid: string | null
   blob: {
@@ -81,6 +82,7 @@ export type GitHubGraphQLSkillManifest = {
 
 export type GitHubGraphQLSkillManifestText = {
   repository_node_id: string
+  is_private: boolean
   blob: {
     oid: string
     text: string | null
@@ -154,6 +156,7 @@ export interface GitHubReader {
   waitUntil?(timestampMs: number): Promise<number>
   getRepositoriesByNodeId?(ids: readonly string[]): Promise<GraphQLBatchResult>
   getMarketplaceBlobsByNodeId?(ids: readonly string[]): Promise<GraphQLMarketplaceBlobBatchResult>
+  forSkillDiscovery?(signal: AbortSignal): GitHubReader
   getSkillManifestByNodeId?(id: string, path: string): Promise<GraphQLSkillManifestResult>
   getSkillManifestTextByNodeId?(id: string, commitOid: string, path: string): Promise<GraphQLSkillManifestTextResult>
 }
@@ -398,12 +401,12 @@ function parseGraphQLMarketplaceBlob(value: unknown): GitHubGraphQLMarketplaceBl
 
 function parseGraphQLSkillManifest(value: unknown): GitHubGraphQLSkillManifest | null {
   if (value === null) return null
-  if (!record(value) || !nonempty(value.id) || !nonempty(value.url)) throw new Error('Invalid GraphQL Skill response')
+  if (!record(value) || !nonempty(value.id) || !nonempty(value.url) || typeof value.isPrivate !== 'boolean') throw new Error('Invalid GraphQL Skill response')
 
   const target = record(value.defaultBranchRef) && record(value.defaultBranchRef.target) ? value.defaultBranchRef.target : null
   const commitOid = target && nonempty(target.oid) ? target.oid : null
   if (value.object === null) {
-    return { repository_node_id: value.id, repository_url: value.url, commit_oid: commitOid, blob: null }
+    return { repository_node_id: value.id, is_private: value.isPrivate, repository_url: value.url, commit_oid: commitOid, blob: null }
   }
   if (!record(value.object)) throw new Error('Invalid GraphQL Skill response')
   const object = value.object
@@ -413,6 +416,7 @@ function parseGraphQLSkillManifest(value: unknown): GitHubGraphQLSkillManifest |
 
   return {
     repository_node_id: value.id,
+    is_private: value.isPrivate,
     repository_url: value.url,
     commit_oid: commitOid,
     blob: {
@@ -425,8 +429,8 @@ function parseGraphQLSkillManifest(value: unknown): GitHubGraphQLSkillManifest |
 
 function parseGraphQLSkillManifestText(value: unknown): GitHubGraphQLSkillManifestText | null {
   if (value === null) return null
-  if (!record(value) || !nonempty(value.id)) throw new Error('Invalid GraphQL Skill text response')
-  if (value.object === null) return { repository_node_id: value.id, blob: null }
+  if (!record(value) || !nonempty(value.id) || typeof value.isPrivate !== 'boolean') throw new Error('Invalid GraphQL Skill text response')
+  if (value.object === null) return { repository_node_id: value.id, is_private: value.isPrivate, blob: null }
   if (!record(value.object)) throw new Error('Invalid GraphQL Skill text response')
   const object = value.object
   if (
@@ -440,6 +444,7 @@ function parseGraphQLSkillManifestText(value: unknown): GitHubGraphQLSkillManife
   }
   return {
     repository_node_id: value.id,
+    is_private: value.isPrivate,
     blob: {
       oid: object.oid,
       text: object.text,
@@ -512,6 +517,7 @@ function skillManifestQuery(path: string, commitOid?: string): string {
   nodes(ids: $ids) {
     ... on Repository {
       id
+      isPrivate
       object(expression: ${expression}) { ... on Blob { oid byteSize text isBinary isTruncated } }
     }
   }
@@ -522,6 +528,7 @@ function skillManifestQuery(path: string, commitOid?: string): string {
     ... on Repository {
       id
       url
+      isPrivate
       defaultBranchRef { target { ... on Commit { oid } } }
       object(expression: ${expression}) { ... on Blob { oid byteSize isBinary } }
     }
@@ -541,16 +548,25 @@ export class GitHubClient implements GitHubReader {
   private consecutiveCodeSearchLimitedPages = 0
   private codeSearchCircuitOpen = false
 
-  constructor(options: Options) {
+  constructor(options: Options, sharedBudget?: RateBudget, private readonly skillShadow = false) {
     if (!options.token.trim()) throw new GitHubFatalError('GitHub token is required', null)
     this.token = options.token
     this.clock = options.clock ?? systemClock
     this.transport = options.fetch ?? globalThis.fetch
     this.random = options.random ?? Math.random
     this.signal = options.signal
-    this.budget = new RateBudget(this.clock, options.log)
+    this.budget = sharedBudget ?? new RateBudget(this.clock, options.log)
     // Public website requests have independent pacing and never consume the API's core budget.
     this.publicHeadBudget = new RateBudget(this.clock, undefined, { core: 100 })
+  }
+
+  forSkillDiscovery(signal: AbortSignal): GitHubReader {
+    return new GitHubClient(
+      { token: this.token, clock: this.clock, fetch: this.transport, random: this.random,
+        signal: this.signal ? AbortSignal.any([this.signal, signal]) : signal },
+      this.budget,
+      true,
+    )
   }
 
   noteRetry(bucket: RateResource, reason: GitHubRetryReason, waitMs = 0): void {
@@ -1171,7 +1187,7 @@ export class GitHubClient implements GitHubReader {
       throw new GitHubFatalError('GraphQL batch must contain 1..50 node IDs', null)
     }
     let secondaryCount = 0
-    for (let attempt = 0; attempt < 4; attempt++) {
+    for (let attempt = 0; attempt < (this.skillShadow ? 1 : 4); attempt++) {
       const request = await this.sendGraphQLRequest<T>(ids, query, attempt, retryTimeouts)
       if (request.kind === 'result') return request.result
       if (request.kind === 'retry') continue

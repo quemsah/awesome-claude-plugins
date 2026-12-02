@@ -30,6 +30,7 @@ function manifestResult(_path: string, text: string, byteSize = Buffer.byteLengt
     data: [
       {
         repository_node_id: 'repo-node-1',
+        is_private: false,
         repository_url: 'https://github.com/acme/skills',
         commit_oid: 'a'.repeat(40),
         blob: {
@@ -49,6 +50,7 @@ function manifestTextResult(text: string): GraphQLSkillManifestTextResult {
     data: [
       {
         repository_node_id: 'repo-node-1',
+        is_private: false,
         blob: {
           oid: 'b'.repeat(40),
           text,
@@ -254,4 +256,47 @@ it('does not exceed the explicit Code Search request budget', async () => {
   expect(queries).toHaveLength(2)
   expect(result.state).toBe('incomplete')
   expect(result.warnings).toContain('search-request-budget-exhausted')
+})
+
+
+it('continues across runs and does not download the same immutable manifest again', async () => {
+  const db = database()
+  const paths = ['first', 'second'].map((name) => ({
+    path: `.agents/skills/${name}/SKILL.md`,
+    repository: { html_url: 'https://github.com/acme/skills', description: null, node_id: 'repo-node-1' },
+  }))
+  const seen: string[] = []
+  const content = (path: string) => `---\nname: ${path.split('/')[2]}\ndescription: A skill.\n---\n`
+  const source = reader({
+    searchCode: async (query) => query.includes('.agents/skills') ? page(paths) : page(),
+    getSkillManifestByNodeId: async (_id, path) => manifestResult(path, content(path)),
+    getSkillManifestTextByNodeId: async (_id, _commit, path) => {
+      seen.push(path)
+      return manifestTextResult(content(path))
+    },
+  })
+  for (let n = 0; n < 3; n++) {
+    await discoverSkills(db, source, 'run-skills', { enabled: true, maxManifests: 1, now: () => `2026-12-02T0${n}:00:00.000Z` })
+  }
+  expect(seen).toEqual(paths.map(({ path }) => path))
+  expect(db.prepare('SELECT COUNT(*) AS count FROM skill_manifest_observations').get()).toEqual({ count: 2 })
+})
+
+it('rejects a repository that becomes private before the text read', async () => {
+  const db = database()
+  const content = '---\nname: example\ndescription: A skill.\n---\n'
+  const source = reader({
+    searchCode: async (query) => query.includes('.agents/skills') ? page([{
+      path: '.agents/skills/example/SKILL.md',
+      repository: { html_url: 'https://github.com/acme/skills', description: null, node_id: 'repo-node-1' },
+    }]) : page(),
+    getSkillManifestByNodeId: async (_id, path) => manifestResult(path, content),
+    getSkillManifestTextByNodeId: async () => {
+      const result = manifestTextResult(content)
+      if (result.kind === 'found' && result.data[0]) result.data[0].is_private = true
+      return result
+    },
+  })
+  await discoverSkills(db, source, 'run-skills', { enabled: true })
+  expect(db.prepare('SELECT * FROM skill_manifest_observations').all()).toEqual([])
 })

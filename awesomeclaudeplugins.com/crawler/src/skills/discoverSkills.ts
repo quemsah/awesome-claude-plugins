@@ -10,6 +10,7 @@ import { parseSkillMarkdown, SKILL_MANIFEST_MAX_BYTES, SKILL_PARSER_VERSION } fr
 export const DEFAULT_SKILL_CODE_SEARCH_REQUESTS = 40
 export const DEFAULT_SKILL_MANIFESTS_PER_RUN = 100
 export const DEFAULT_SKILL_MANIFEST_TEXT_BYTES = 50 * 1024 * 1024
+export const DEFAULT_SKILL_DISCOVERY_TIMEOUT_MS = 120_000
 
 export type SkillDiscoverySummary = {
   state: 'complete' | 'incomplete' | 'not_due'
@@ -32,7 +33,7 @@ type SkillCandidate = {
   family: SkillSearchFamily
 }
 
-type SkillSearchTask = { family: SkillSearchFamily; range: SizeRange }
+type SkillSearchTask = { range: SizeRange; page: number }
 
 function emptySummary(state: SkillDiscoverySummary['state']): SkillDiscoverySummary {
   return {
@@ -85,12 +86,16 @@ export async function discoverSkills(
     maxSearchRequests?: number
     maxManifests?: number
     maxTextBytes?: number
+    timeoutMs?: number
     now?: () => string
     onProgress?: () => void
     signal?: AbortSignal
   } = {},
 ): Promise<SkillDiscoverySummary> {
   if (!options.enabled) return emptySummary('not_due')
+  const deadline = AbortSignal.timeout(options.timeoutMs ?? DEFAULT_SKILL_DISCOVERY_TIMEOUT_MS)
+  const signal = options.signal ? AbortSignal.any([options.signal, deadline]) : deadline
+  reader = reader.forSkillDiscovery?.(signal) ?? reader
   const getManifest = reader.getSkillManifestByNodeId
   const getManifestText = reader.getSkillManifestTextByNodeId
   if (!getManifest || !getManifestText) {
@@ -104,112 +109,142 @@ export async function discoverSkills(
   const maxSearchRequests = options.maxSearchRequests ?? DEFAULT_SKILL_CODE_SEARCH_REQUESTS
   const maxManifests = options.maxManifests ?? DEFAULT_SKILL_MANIFESTS_PER_RUN
   const maxTextBytes = options.maxTextBytes ?? DEFAULT_SKILL_MANIFEST_TEXT_BYTES
-  const candidates = new Map<string, SkillCandidate[]>()
-  const unique = new Set<string>()
-  let requestsExhausted = false
-  const searchTasks: SkillSearchTask[] = skillSearchFamilies.map((family) => ({
-    family,
-    range: [0, SKILL_MANIFEST_MAX_BYTES],
-  }))
+  const cursors = new Map<string, SkillSearchTask[]>()
+  const readCursor = db.prepare('SELECT tasks_json FROM skill_discovery_cursors WHERE discovery_family = ?')
+  const writeCursor = db.prepare(
+    'INSERT INTO skill_discovery_cursors(discovery_family, tasks_json) VALUES (?, ?) ON CONFLICT(discovery_family) DO UPDATE SET tasks_json = excluded.tasks_json',
+  )
+  const addCandidate = db.prepare(`
+    INSERT INTO skill_discovery_candidates(repository_node_id, repository_url, manifest_path, discovery_family)
+    VALUES (?, ?, ?, ?) ON CONFLICT(repository_node_id, manifest_path) DO UPDATE SET repository_url = excluded.repository_url
+  `)
+  const attempted = db.prepare(
+    'UPDATE skill_discovery_candidates SET last_attempt_at = ? WHERE repository_node_id = ? AND manifest_path = ?',
+  )
+  const purgePrivate = (id: string) => runWhileActive(db, runId, () => {
+    db.prepare('DELETE FROM skill_manifest_observations WHERE repository_node_id = ?').run(id)
+    db.prepare('DELETE FROM skill_discovery_candidates WHERE repository_node_id = ?').run(id)
+  })
+  const expired = () => {
+    throwIfShutdown(options.signal)
+    if (!deadline.aborted) return false
+    summary.state = 'incomplete'
+    summary.warnings.push('time-budget-exhausted')
+    return true
+  }
+  for (const family of skillSearchFamilies) {
+    const saved = readCursor.get(family.queryFamily) as { tasks_json: string } | undefined
+    const tasks = saved ? JSON.parse(saved.tasks_json) as SkillSearchTask[] : []
+    cursors.set(family.queryFamily, tasks.length ? tasks : [{ range: [0, SKILL_MANIFEST_MAX_BYTES], page: 1 }])
+  }
 
-  while (searchTasks.length > 0) {
-    const task = searchTasks.shift()
-    if (!task) break
-    const { family, range } = task
-    const query = family.buildQuery(range)
-    let found = 0
-    let lastTotalCount = 0
-    let taskFailed = false
-    for (let page = 1; page <= 10; page++) {
-      throwIfShutdown(options.signal)
-      if (summary.pagesFetched >= maxSearchRequests) {
-        requestsExhausted = true
-        summary.state = 'incomplete'
-        summary.warnings.push('search-request-budget-exhausted')
-        break
-      }
-
+  // Fetch one page per family per round. Persist both candidates and the next page
+  // atomically; a failed page remains queued for the next run.
+  const failedFamilies = new Set<string>()
+  while (summary.pagesFetched < maxSearchRequests && !expired()) {
+    let worked = false
+    for (const family of skillSearchFamilies) {
+      if (summary.pagesFetched >= maxSearchRequests || expired()) break
+      const tasks = cursors.get(family.queryFamily)
+      const task = tasks?.[0]
+      if (!tasks || !task || failedFamilies.has(family.queryFamily)) continue
+      worked = true
       summary.pagesFetched++
       let result: Awaited<ReturnType<GitHubReader['searchCode']>>
       try {
-        result = await reader.searchCode(query, page, { maxAttempts: 1 })
+        result = await reader.searchCode(family.buildQuery(task.range), task.page, { maxAttempts: 1 })
       } catch (error) {
-        throwIfShutdown(options.signal)
+        if (expired()) break
         if (!(error instanceof GitHubFatalError || error instanceof GitHubTemporaryError)) throw error
         summary.state = 'incomplete'
         summary.warnings.push(`code-search-error:${family.queryFamily}`)
-        taskFailed = true
-        break
+        failedFamilies.add(family.queryFamily)
+        continue
       }
       options.onProgress?.()
       summary.searchHits += result.items.length
-      lastTotalCount = result.total_count
+      const [min, max] = task.range
+      const next = tasks.slice(1)
       if (result.incomplete_results) {
         summary.state = 'incomplete'
         summary.warnings.push(`incomplete-results:${family.queryFamily}`)
-      }
-      if (result.total_count >= 1000) {
+        // Retry this page on a subsequent run rather than silently skipping it.
+        next.unshift(task)
+        failedFamilies.add(family.queryFamily)
+      } else if (result.total_count >= 1000 && min < max) {
         summary.state = 'incomplete'
         summary.warnings.push(`saturated-results:${family.queryFamily}`)
-      }
-
-      for (const item of result.items) {
-        if (item.repository.private === true || !item.repository.node_id) continue
-        if (!hasExpectedSkillManifestPath(item.path, family)) continue
-        summary.expectedPathHits++
-        const key = `${item.repository.node_id}\n${item.path}`
-        if (unique.has(key)) continue
-        unique.add(key)
-        const group = candidates.get(family.queryFamily) ?? []
-        group.push({
-          repositoryNodeId: item.repository.node_id,
-          repositoryUrl: item.repository.html_url,
-          path: item.path,
-          family,
-        })
-        candidates.set(family.queryFamily, group)
-      }
-
-      found += result.items.length
-      if (result.items.length === 0 || found >= result.total_count) break
-      if (page === 10) {
-        summary.state = 'incomplete'
-        summary.warnings.push(`page-limit:${family.queryFamily}`)
-      }
-    }
-    if (requestsExhausted) break
-
-    if (!taskFailed && lastTotalCount >= 1000) {
-      const [min, max] = range
-      if (min < max) {
         const middle = Math.floor((min + max) / 2)
-        searchTasks.unshift({ family, range: [middle + 1, max] }, { family, range: [min, middle] })
-      } else {
+        next.push({ range: [min, middle], page: 1 }, { range: [middle + 1, max], page: 1 })
+      } else if (task.page * 100 < result.total_count && task.page < 10) {
+        if (result.items.length < 100) {
+          summary.state = 'incomplete'
+          summary.warnings.push(`short-page:${family.queryFamily}`)
+          next.unshift(task)
+          failedFamilies.add(family.queryFamily)
+        } else {
+          next.push({ range: task.range, page: task.page + 1 })
+        }
+      } else if (result.total_count >= 1000) {
+        summary.state = 'incomplete'
         summary.warnings.push(`unsplittable-saturated-range:${family.queryFamily}`)
       }
+      runWhileActive(db, runId, () => {
+        for (const item of result.items) {
+          if (!item.repository.node_id) continue
+          if (item.repository.private === true) {
+            purgePrivate(item.repository.node_id)
+            continue
+          }
+          if (!hasExpectedSkillManifestPath(item.path, family)) continue
+          summary.expectedPathHits++
+          addCandidate.run(item.repository.node_id, item.repository.html_url, item.path, family.queryFamily)
+        }
+        writeCursor.run(family.queryFamily, JSON.stringify(next))
+      })
+      cursors.set(family.queryFamily, next)
     }
-    if (found < lastTotalCount && !summary.warnings.includes(`page-limit:${family.queryFamily}`)) {
-      summary.state = 'incomplete'
-      if (summary.pagesFetched >= maxSearchRequests) requestsExhausted = true
-    }
+    if (!worked) break
+  }
+  if ([...cursors.values()].some((tasks) => tasks.length > 0)) {
+    summary.state = 'incomplete'
+    if (summary.pagesFetched >= maxSearchRequests) summary.warnings.push('search-request-budget-exhausted')
   }
 
+  const candidates = new Map<string, SkillCandidate[]>()
+  const select = db.prepare(`
+    SELECT repository_node_id AS repositoryNodeId, repository_url AS repositoryUrl, manifest_path AS path
+    FROM skill_discovery_candidates WHERE discovery_family = ?
+    ORDER BY last_attempt_at IS NOT NULL, last_attempt_at, rowid LIMIT ?
+  `)
+  for (const family of skillSearchFamilies) {
+    const rows = select.all(family.queryFamily, maxManifests) as Omit<SkillCandidate, 'family'>[]
+    candidates.set(family.queryFamily, rows.map((row) => ({ ...row, family })))
+  }
   const orderedCandidates = interleaveByFamily(candidates)
-  summary.uniqueCandidates = orderedCandidates.length
+  summary.uniqueCandidates = (db.prepare('SELECT COUNT(*) AS count FROM skill_discovery_candidates').get() as { count: number }).count
   const manifests = orderedCandidates.slice(0, maxManifests)
-  summary.deferredManifests += orderedCandidates.length - manifests.length
+  summary.deferredManifests = summary.uniqueCandidates - manifests.length
   if (summary.deferredManifests > 0) {
     summary.state = 'incomplete'
     summary.warnings.push('manifest-budget-exhausted')
   }
 
-  for (const candidate of manifests) {
-    throwIfShutdown(options.signal)
+  for (const [index, candidate] of manifests.entries()) {
+    if (expired()) {
+      summary.deferredManifests += manifests.length - index
+      break
+    }
+    // Rotate unsuccessful candidates as well; they remain eligible for retry.
+    runWhileActive(db, runId, () => attempted.run(now(), candidate.repositoryNodeId, candidate.path))
     let result: Awaited<ReturnType<NonNullable<GitHubReader['getSkillManifestByNodeId']>>>
     try {
       result = await getManifest.call(reader, candidate.repositoryNodeId, candidate.path)
     } catch (error) {
-      throwIfShutdown(options.signal)
+      if (expired()) {
+        summary.deferredManifests += manifests.length - index
+        break
+      }
       if (!(error instanceof GitHubFatalError || error instanceof GitHubTemporaryError)) throw error
       summary.deferredManifests++
       summary.state = 'incomplete'
@@ -225,10 +260,31 @@ export async function discoverSkills(
     }
 
     const manifest = result.data[0]
-    if (!manifest?.commit_oid) {
+    if (manifest?.is_private === true) {
+      purgePrivate(candidate.repositoryNodeId)
+      continue
+    }
+    if (!manifest?.commit_oid || manifest.is_private !== false || manifest.repository_node_id !== candidate.repositoryNodeId) {
       summary.deferredManifests++
       summary.state = 'incomplete'
       summary.warnings.push(`manifest-revision-unavailable:${candidate.family.queryFamily}`)
+      continue
+    }
+
+    const cached = manifest.blob && db.prepare(`
+      SELECT format_status FROM skill_manifest_observations
+      WHERE repository_node_id = ? AND manifest_path = ? AND commit_oid = ? AND manifest_oid = ?
+        AND parser_version = ? AND format_status IN ('valid', 'invalid', 'binary')
+    `).get(candidate.repositoryNodeId, candidate.path, manifest.commit_oid, manifest.blob.oid, SKILL_PARSER_VERSION) as
+      { format_status: 'valid' | 'invalid' | 'binary' } | undefined
+    if (cached) {
+      runWhileActive(db, runId, () => db.prepare(`
+        UPDATE skill_manifest_observations SET repository_url = ?, last_seen_at = ?, last_seen_run_id = ?
+        WHERE repository_node_id = ? AND manifest_path = ? AND commit_oid = ?
+      `).run(manifest.repository_url, now(), runId, candidate.repositoryNodeId, candidate.path, manifest.commit_oid))
+      summary.manifestsChecked++
+      if (cached.format_status === 'valid') summary.validManifests++
+      if (cached.format_status === 'invalid') summary.invalidManifests++
       continue
     }
 
@@ -259,7 +315,10 @@ export async function discoverSkills(
         try {
           textResult = await getManifestText.call(reader, candidate.repositoryNodeId, manifest.commit_oid, candidate.path)
         } catch (error) {
-          throwIfShutdown(options.signal)
+          if (expired()) {
+            summary.deferredManifests += manifests.length - index
+            break
+          }
           if (!(error instanceof GitHubFatalError || error instanceof GitHubTemporaryError)) throw error
           summary.deferredManifests++
           summary.state = 'incomplete'
@@ -267,7 +326,13 @@ export async function discoverSkills(
           continue
         }
         options.onProgress?.()
-        const textBlob = textResult.kind === 'found' ? textResult.data[0]?.blob : null
+        const textManifest = textResult.kind === 'found' ? textResult.data[0] : null
+        if (textManifest?.is_private === true) {
+          purgePrivate(candidate.repositoryNodeId)
+          continue
+        }
+        const textBlob = textManifest?.is_private === false && textManifest.repository_node_id === candidate.repositoryNodeId
+          ? textManifest.blob : null
         if (!textBlob || textBlob.oid !== manifest.blob.oid || textBlob.byte_size !== manifest.blob.byte_size) {
           summary.deferredManifests++
           summary.state = 'incomplete'
@@ -320,7 +385,6 @@ export async function discoverSkills(
     else if (formatStatus === 'invalid') summary.invalidManifests++
   }
 
-  if (requestsExhausted && summary.state === 'complete') summary.state = 'incomplete'
   summary.warnings = [...new Set(summary.warnings)]
   return summary
 }
