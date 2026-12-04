@@ -40,3 +40,5 @@ export type { CatalogRecord, MarketplacePluginIssue, PluginSummary, Repo }
 export type Marketplace = { plugins: unknown[] }
 export { parseStandalonePlugin, StandalonePluginFormatError, toStandaloneCatalogManifest } from './standalonePlugin.js'
 export type { StandalonePluginManifest } from './standalonePlugin.js'
+export { getSkillFrontmatterIssue, parseSkillFrontmatter, SkillFrontmatterSchema, SkillMetadataSchema } from './skill.js'
+export type { AgentSkillFrontmatter, SkillFrontmatterIssue } from './skill.js'

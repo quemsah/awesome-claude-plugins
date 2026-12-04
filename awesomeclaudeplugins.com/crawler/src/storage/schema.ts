@@ -1,6 +1,6 @@
 import type Database from 'better-sqlite3'
 
-const schemaVersion = 25
+const schemaVersion = 26
 
 function createSchema(db: Database.Database): void {
   db.exec(`
@@ -516,6 +516,48 @@ function migrateTo25(db: Database.Database): void {
   `)
 }
 
+function migrateTo26(db: Database.Database): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS skill_manifest_observations (
+      repository_node_id TEXT NOT NULL,
+      repository_url TEXT NOT NULL,
+      manifest_path TEXT NOT NULL,
+      discovery_family TEXT NOT NULL CHECK(discovery_family IN ('agents_skill_manifest', 'claude_skill_manifest', 'root_skill_manifest')),
+      commit_oid TEXT NOT NULL,
+      manifest_oid TEXT,
+      parser_version INTEGER NOT NULL CHECK(parser_version >= 1),
+      format_status TEXT NOT NULL CHECK(format_status IN ('valid', 'invalid', 'missing', 'binary', 'truncated')),
+      manifest_json TEXT CHECK(manifest_json IS NULL OR json_valid(manifest_json)),
+      diagnostic_code TEXT CHECK(diagnostic_code IS NULL OR diagnostic_code IN ('missing_frontmatter', 'policy_limit', 'parse_error', 'format_invalid')),
+      diagnostic_message TEXT,
+      diagnostic_path_json TEXT CHECK(diagnostic_path_json IS NULL OR json_valid(diagnostic_path_json)),
+      first_seen_at TEXT NOT NULL,
+      last_seen_at TEXT NOT NULL,
+      first_seen_run_id TEXT NOT NULL REFERENCES runs(run_id),
+      last_seen_run_id TEXT NOT NULL REFERENCES runs(run_id),
+      PRIMARY KEY (repository_node_id, manifest_path, commit_oid),
+      CHECK((format_status = 'valid') = (manifest_json IS NOT NULL))
+    );
+    CREATE INDEX IF NOT EXISTS skill_manifest_observations_name
+      ON skill_manifest_observations(json_extract(manifest_json, '$.name')) WHERE manifest_json IS NOT NULL;
+    CREATE TABLE IF NOT EXISTS skill_discovery_candidates (
+      repository_node_id TEXT NOT NULL,
+      repository_url TEXT NOT NULL,
+      manifest_path TEXT NOT NULL,
+      discovery_family TEXT NOT NULL,
+      last_attempt_at TEXT,
+      PRIMARY KEY (repository_node_id, manifest_path)
+    );
+    CREATE INDEX IF NOT EXISTS skill_discovery_candidates_schedule
+      ON skill_discovery_candidates(discovery_family, last_attempt_at);
+    CREATE TABLE IF NOT EXISTS skill_discovery_cursors (
+      discovery_family TEXT PRIMARY KEY,
+      tasks_json TEXT NOT NULL CHECK(json_valid(tasks_json))
+    );
+    PRAGMA user_version = 26;
+  `)
+}
+
 // Keep the migration sequence explicit while avoiding a growing chain of conditional branches.
 const migrations: readonly ((db: Database.Database) => void)[] = [
   migrateTo2,
@@ -542,6 +584,7 @@ const migrations: readonly ((db: Database.Database) => void)[] = [
   migrateTo23,
   migrateTo24,
   migrateTo25,
+  migrateTo26,
 ]
 
 function migrateSchema(db: Database.Database, version: number): void {

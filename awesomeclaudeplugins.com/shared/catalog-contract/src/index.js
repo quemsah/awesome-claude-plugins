@@ -33,3 +33,4 @@ export {
   resolveMarketplacePluginDisplayName,
 } from './marketplace.js'
 export { parseStandalonePlugin, StandalonePluginFormatError, toStandaloneCatalogManifest } from './standalonePlugin.js'
+export { getSkillFrontmatterIssue, parseSkillFrontmatter, SkillFrontmatterSchema, SkillMetadataSchema } from './skill.js'

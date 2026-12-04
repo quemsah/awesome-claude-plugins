@@ -116,7 +116,7 @@ it('upgrades populated v21 data without changing timestamps or search checkpoint
       PRAGMA user_version = 21;`)
     initializeSchema(db)
     initializeSchema(db)
-    expect(db.pragma('user_version', { simple: true })).toBe(25)
+    expect(db.pragma('user_version', { simple: true })).toBe(26)
     expect(
       db
         .prepare(

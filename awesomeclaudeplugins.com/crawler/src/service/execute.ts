@@ -13,6 +13,7 @@ import { maintainPublishedArtifacts } from '../publish/artifactRetention.js'
 import type { GitHubGit } from '../publish/githubGit.js'
 import { PublicationError, prepareDraft, publishRun } from '../publish/publishRun.js'
 import { ShutdownError } from '../shutdown.js'
+import type { SkillDiscoveryLimits } from '../skills/limits.js'
 import { inspectProgress } from '../storage/progress.js'
 import { listPublishable } from '../storage/repositories.js'
 import { getActiveRun, getRun, getSetting, listRunErrors, recordRunError, setSetting } from '../storage/runs.js'
@@ -37,6 +38,8 @@ export type CrawlOptions = ExecuteOptions & {
   ranges?: readonly SizeRange[]
   dryRun: boolean
   repositorySearchEnabled?: boolean
+  skillDiscoveryEnabled?: boolean
+  skillDiscoveryLimits?: SkillDiscoveryLimits
   repositorySearchMaxRequests?: number
   reconcileExpiredGaps?: boolean
   enrichmentMaxPendingCandidates?: number
@@ -581,6 +584,8 @@ async function crawlAndPrepare(
     signal: options.signal,
     started: options.started,
     repositorySearchEnabled: options.repositorySearchEnabled,
+    skillDiscoveryEnabled: options.skillDiscoveryEnabled,
+    skillDiscoveryLimits: options.skillDiscoveryLimits,
     repositorySearchMaxRequests: options.repositorySearchMaxRequests,
     reconcileExpiredGaps: options.reconcileExpiredGaps,
     enrichmentMaxPendingCandidates: options.enrichmentMaxPendingCandidates,
