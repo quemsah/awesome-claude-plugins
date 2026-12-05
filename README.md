@@ -1,6 +1,6 @@
 # Awesome Claude Code Plugins: Top 100 Repositories
 
-> Last updated: 04.12.2026 with 81933 total repositories indexed.
+> Last updated: 05.12.2026 with 82873 total repositories indexed.
 
 | # | Repo Name | Description | Stars | Watchers | Plugins |
 |---|-----------|-------------|-------|-------------|---------|
@@ -35,7 +35,7 @@
 | 29 | [Mole](https://github.com/tw93/Mole) | 🐹 Open-source Mac and PC cleaner. Keep your machine clean, light, and running like new. Fast CLI, plus native Mac and Windows apps. | 76461 | 153 | 1 |
 | 30 | [humanizer](https://github.com/blader/humanizer) | Agent skill that removes signs of AI-generated writing from text | 76381 | 311 | 1 |
 | 31 | [daily_stock_analysis](https://github.com/ZhuLinsen/daily_stock_analysis) | LLM 驱动的多市场股票智能分析系统：多源行情、实时新闻、决策看板与自动推送，支持零成本定时运行。  LLM-powered multi-market stock analysis system with multi-source market data, real-time news, decision dashboard, automated notifications, and cost-free scheduled runs. | 75533 | 285 | 1 |
-| 32 | [Front-End-Checklist](https://github.com/thedaviddias/Front-End-Checklist) | 🗂 The essential checklist for modern web development, for humans and AI agents | 74843 | 1418 | 1 |
+| 32 | [Front-End-Checklist](https://github.com/thedaviddias/Front-End-Checklist) | 🗂 The essential checklist for modern web development, for humans and AI agents | 74930 | 1419 | 1 |
 | 33 | [mem0](https://github.com/mem0ai/mem0) | The Memory Layer for AI Agents - Drop-in memory infrastructure for AI agents and apps. Context that persists. Built for production. | 69909 | 253 | 1 |
 | 34 | [CLI-Anything](https://github.com/HKUDS/CLI-Anything) | "CLI-Anything: Making ALL Software Agent-Native" -- CLI-Hub: https://clianything.cc/ | 69553 | 247 | 1 |
 | 35 | [context7](https://github.com/upstash/context7) | Context7 Platform -- Up-to-date docs for AI agents | 65714 | 167 | 1 |
@@ -97,10 +97,10 @@
 | 91 | [promptfoo](https://github.com/promptfoo/promptfoo) | Test your prompts, agents, and RAGs. Red teaming/pentesting/vulnerability scanning for AI. Compare performance of GPT, Claude, Gemini, DeepSeek, and more. Simple declarative configs with command line and CI/CD integration.  Used by OpenAI and Anthropic. | 27913 | 82 | 1 |
 | 92 | [awesome-claude-code-subagents](https://github.com/VoltAgent/awesome-claude-code-subagents) | A collection of 100+ specialized Claude Code subagents covering a wide range of development use cases | 26882 | 237 | 10 |
 | 93 | [compound-engineering-plugin](https://github.com/EveryInc/compound-engineering-plugin) | Official Compound Engineering plugin for Claude Code, Codex, Cursor, and more | 26296 | 126 | 1 |
-| 94 | [ego-lite](https://github.com/citrolabs/ego-lite) | The fastest browser for AI agents to run browser automation, built for sharing your logged-in browser state with your AI agents, like Codex or Claude Code, without disturbing you. Zero cost, zero config. | 25943 | 55 | 1 |
-| 95 | [editor](https://github.com/pascalorg/editor) | Open-source 3D architecture software for AECO, scan-to-BIM. Agent-friendly, browser-first, MCP, CLI. | 25790 | 130 | 1 |
-| 96 | [SpacetimeDB](https://github.com/clockworklabs/SpacetimeDB) | Development at the speed of light | 25582 | 88 | 1 |
-| 97 | [iris](https://github.com/kataras/iris) | The fastest HTTP/2 Go Web Framework. New, modern and easy to learn. Fast development with Code you control. Unbeatable cost-performance ratio :rocket: | 25554 | 652 | 1 |
-| 98 | [skills](https://github.com/google/skills) | Agent Skills for Google products and technologies | 25550 | 156 | 18 |
-| 99 | [unslop](https://github.com/heydamir/unslop) | A Claude skill that turns vibecoded, AI-looking UI into a designed interface | 24402 | 42 | 1 |
-| 100 | [witr](https://github.com/pranshuparmar/witr) | Why is this running? Trace any process, port, container, or file back to what started it - CLI + TUI.  | 23481 | 51 | 1 |
+| 94 | [editor](https://github.com/pascalorg/editor) | Open-source 3D architecture software for AECO, scan-to-BIM. Agent-friendly, browser-first, MCP, CLI. | 26002 | 131 | 1 |
+| 95 | [ego-lite](https://github.com/citrolabs/ego-lite) | The fastest browser for AI agents to run browser automation, built for sharing your logged-in browser state with your AI agents, like Codex or Claude Code, without disturbing you. Zero cost, zero config. | 25943 | 55 | 1 |
+| 96 | [lemo-opuscar](https://github.com/lemomo-ai/lemo-opuscar) | A toolbox of film styles made in code for Claude Code: 99 ready to use, and your own. Each style is a style prompt plus a demo film made entirely in code by Claude Opus 5.5, with no video model. By Lemomo. · 一套用代码做片的风格工具箱：99 种现成风格，也能做出你自己的 | 25582 | 118 | 1 |
+| 97 | [SpacetimeDB](https://github.com/clockworklabs/SpacetimeDB) | Development at the speed of light | 25582 | 88 | 1 |
+| 98 | [iris](https://github.com/kataras/iris) | The fastest HTTP/2 Go Web Framework. New, modern and easy to learn. Fast development with Code you control. Unbeatable cost-performance ratio :rocket: | 25554 | 652 | 1 |
+| 99 | [skills](https://github.com/google/skills) | Agent Skills for Google products and technologies | 25550 | 156 | 18 |
+| 100 | [unslop](https://github.com/heydamir/unslop) | A Claude skill that turns vibecoded, AI-looking UI into a designed interface | 24402 | 42 | 1 |
