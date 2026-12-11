@@ -4,7 +4,7 @@ import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 
-// Run in either revision's ui directory with Node 24; source may be outside that revision.
+// Run in either revision's ui directory with Node 26; source may be outside that revision.
 const { values } = parseArgs({
   options: {
     label: { type: 'string' },
@@ -58,7 +58,7 @@ if (values.baseline || values.candidate) {
   }
   md.push(
     '',
-    'Run with Node 24 and --expose-gc on the same runner, with GC before every snapshot.',
+    'Run with Node 26 and --expose-gc on the same runner, with GC before every snapshot.',
     'The import delta includes catalog initialization, not just the search index.',
     'Both versions use lazy FTS5; this PR changes the resident catalog representation and first-search text loading.',
     'The six queries are distinct; these are standalone-module figures, not Next.js RSS or Railway billing.',
