@@ -23,7 +23,7 @@ versus the Porter stem `capabl` of `capability`).
 
 ## Reproduce
 
-Run from `ui` with the project's Node 24 and Bun versions:
+Run from `ui` with the project's Node 26 and Bun versions:
 
 ```sh
 bun install --frozen-lockfile
@@ -57,7 +57,7 @@ not a guarantee for other hardware or catalog sizes.
 
 The RAM benchmark compares the exact PR head with its current base commit on one
 GitHub Actions runner. It installs both revisions independently and executes three
-separate Node 24 processes for each revision (alternating main/PR). The
+separate Node 26 processes for each revision (alternating main/PR). The
 `Catalog search memory A/B` workflow publishes median RSS and RSS deltas in the
 Actions job summary, and uploads per-process JSON with heap, external and peak RSS.
 
@@ -66,7 +66,7 @@ after import (without initializing either search engine), after the first
 query (FTS5 initializes here in the PR), and after six *different* searches. The benchmark checks that both revisions
 use the identical checked-in `repos.json` file. Run locally by checking out
 both revisions, installing dependencies in each root, then from each `ui`
-directory invoking the PR's shared script with Node 24:
+directory invoking the PR's shared script with Node 26:
 
 ```sh
 node --expose-gc /path/to/pr/ui/scripts/benchmark-catalog-memory.mjs --label main --out /tmp/main-memory.json
