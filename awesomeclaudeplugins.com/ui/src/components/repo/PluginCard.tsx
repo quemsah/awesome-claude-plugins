@@ -55,10 +55,7 @@ function PluginCardHeader({ plugin }: { plugin: Plugin }) {
   )
 }
 
-function PluginCardAction({ marketplaceName, owner, plugin, repoName, repoPath, manifestKind }: PluginCardActionProps) {
-  if (manifestKind === 'standalone-plugin') {
-    return owner && repoName ? <StandalonePluginLoad owner={owner} repoName={repoName} /> : null
-  }
+function MarketplacePluginAction({ marketplaceName, owner, plugin, repoName, repoPath }: Omit<PluginCardActionProps, 'manifestKind'>) {
   if (!plugin.name) return null
 
   return (
@@ -71,6 +68,14 @@ function PluginCardAction({ marketplaceName, owner, plugin, repoName, repoPath, 
       repoPath={repoPath}
     />
   )
+}
+
+function PluginCardAction({ manifestKind, ...props }: PluginCardActionProps) {
+  if (manifestKind === 'standalone-plugin') {
+    const { owner, repoName } = props
+    return owner && repoName ? <StandalonePluginLoad owner={owner} repoName={repoName} /> : null
+  }
+  return <MarketplacePluginAction {...props} />
 }
 
 function PluginCardList({ title, items, repoPath, defaultBranch, source }: PluginCardListProps) {
