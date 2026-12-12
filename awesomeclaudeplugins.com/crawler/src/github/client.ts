@@ -389,7 +389,8 @@ function parseGraphQLRateLimit(value: unknown): GraphQLRateLimit {
 function safeEntityTag(value: string | null): string | null {
   if (value === null) return null
   const trimmed = value.trim()
-  return trimmed.length > 0 && trimmed.length <= 512 && !trimmed.includes('\r') && !trimmed.includes('\n') ? trimmed : null
+  // A wildcard or a list in If-None-Match could validate unrelated content.
+  return trimmed.length <= 512 && /^(?:W\/)?"[!#-~\x80-\xff]*"$/.test(trimmed) ? trimmed : null
 }
 
 function retryAfter(headers: Headers, now: number): number | null {

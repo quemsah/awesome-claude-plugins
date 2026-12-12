@@ -760,7 +760,7 @@ function marketplaceStateScore(row: RepositoryRow): number {
   return score
 }
 
-function persistRepositoryMetadataOnMarketplaceError(
+function persistRepositoryMetadataOnManifestError(
   db: Database,
   runId: string,
   row: RepositoryRow,
@@ -863,7 +863,7 @@ function recordInvalidMarketplace(
   log?: Log,
   writes?: EnrichmentWriteBatch,
 ): null {
-  const target = persistRepositoryMetadataOnMarketplaceError(db, runId, row, loaded, removedIds, now(), writes)
+  const target = persistRepositoryMetadataOnManifestError(db, runId, row, loaded, removedIds, now(), writes)
   if (identity.cacheOid) {
     persistEnrichmentWrite(db, runId, writes, () => {
       if (writes) writes.setMarketplaceFailure.run(identity.cacheOid, MARKETPLACE_INVALID_CONTENT_CACHE_VERSION, target.id)
@@ -910,7 +910,7 @@ function recordKnownInvalidMarketplace(
   writes?: EnrichmentWriteBatch,
 ): null {
   const failedOid = row.marketplace_failed_oid
-  const target = persistRepositoryMetadataOnMarketplaceError(db, runId, row, loaded, removedIds, now(), writes)
+  const target = persistRepositoryMetadataOnManifestError(db, runId, row, loaded, removedIds, now(), writes)
   if (failedOid) {
     persistEnrichmentWrite(db, runId, writes, () => {
       if (writes) writes.setMarketplaceFailure.run(failedOid, MARKETPLACE_INVALID_CONTENT_CACHE_VERSION, target.id)
@@ -1099,7 +1099,7 @@ function recordPluginManifestProblem(
 function persistInvalidStandalone(
   db: Database,
   runId: string,
-  row: RepositoryRow,
+  target: Pick<RepositoryRow, 'id'>,
   etag: string | null,
   at: string,
   writes?: EnrichmentWriteBatch,
@@ -1109,7 +1109,7 @@ function persistInvalidStandalone(
       UPDATE repositories SET plugin_manifest_failed_etag = ?, plugin_manifest_failed_parser_version = ?,
         plugin_manifest_failed_checked_at = ?, marketplace_failed_oid = NULL, marketplace_failed_parser_version = NULL
       WHERE id = ?
-    `).run(etag, STANDALONE_PLUGIN_PARSER_VERSION, at, row.id)
+    `).run(etag, STANDALONE_PLUGIN_PARSER_VERSION, at, target.id)
   })
 }
 
@@ -1125,6 +1125,7 @@ function recordStandaloneFailure(
   loaded: LoadedRepository,
   result: Exclude<Awaited<ReturnType<GitHubReader['getPluginManifest']>>, { kind: 'found' }>,
   invalidEtag: string | undefined,
+  removedIds: Set<number>,
   counts: EnrichmentCounts,
   now: () => string,
   log?: Log,
@@ -1153,10 +1154,14 @@ function recordStandaloneFailure(
     )
     return
   }
+  let problemRow = row
   if (result.kind === 'invalid-content') {
-    persistInvalidStandalone(db, runId, row, result.etag ?? null, now(), writes)
+    const at = now()
+    const target = loaded.moved ? persistRepositoryMetadataOnManifestError(db, runId, row, loaded, removedIds, at, writes) : row
+    persistInvalidStandalone(db, runId, target, result.etag ?? null, at, writes)
+    if (loaded.moved) problemRow = { ...row, id: target.id, html_url: loaded.canonical.htmlUrl }
   }
-  recordPluginManifestProblem(db, runId, row, loaded, result, counts, now, log, writes)
+  recordPluginManifestProblem(db, runId, problemRow, loaded, result, counts, now, log, writes)
 }
 
 async function loadStandalonePlugin(
@@ -1190,7 +1195,7 @@ async function loadStandalonePlugin(
     const deferred = deferTransient(result, policy)
     if (deferred) return deferred
   }
-  recordStandaloneFailure(db, runId, row, loaded, result, invalidEtag, counts, now, log, writes)
+  recordStandaloneFailure(db, runId, row, loaded, result, invalidEtag, removedIds, counts, now, log, writes)
   return null
 }
 

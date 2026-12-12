@@ -13,8 +13,9 @@ import {
 import { MARKETPLACE_INVALID_CONTENT_CACHE_VERSION, MARKETPLACE_PARSER_VERSION } from '../github/marketplace.js'
 import { STANDALONE_PLUGIN_PARSER_VERSION } from '../github/standalonePlugin.js'
 import { renderRepos } from '../output/catalogSnapshot.js'
+import { inspectProgress } from '../storage/progress.js'
 import { listCoreComplete, listPublishable, markRepositoryBlocked, updateEnriched, upsertDiscovery } from '../storage/repositories.js'
-import { beginRun, completeRun, failRun, getRun, getSetting, listRunErrors } from '../storage/runs.js'
+import { beginRun, completeRun, failRun, getRun, getSetting, listRunErrors, setSetting } from '../storage/runs.js'
 import { initializeSchema } from '../storage/schema.js'
 import { enrichRepositories } from './enrich.js'
 
@@ -3211,6 +3212,7 @@ it('cools down invalid standalone manifests and rechecks them conditionally afte
   expect(db.prepare("SELECT error_type FROM run_errors WHERE run_id = 'crawl-3'").all()).toContainEqual({
     error_type: 'plugin_manifest_known_invalid_content',
   })
+  expect(inspectProgress(db).github?.knownInvalidSkipped).toBe(1)
   expect(seenEtags).toEqual([undefined, '"invalid"'])
   completeRun(db, 'crawl-3', '2026-11-08T12:30:00.000Z', third.warnings)
   beginRun(db, 'crawl-4', '2026-11-15T12:00:00.000Z')
@@ -3260,6 +3262,49 @@ it.each(['expiry', 'parser-version'])('rechecks invalid standalone manifests wit
   const second = await enrichRepositories(db, api, 'crawl-2', undefined, () => at)
   expect(second).toMatchObject({ pendingQueueBefore: 1, pendingQueueAfter: 0, pendingQueueHealth: { knownInvalidStandalone: 0 } })
   expect(seenEtags).toEqual([undefined, undefined])
+})
+
+it.each(['rest', 'graphql'])('merges renamed invalid plugins before the next pending selection via %s', async (transport) => {
+  const db = database()
+  const at = '2026-11-01T12:00:00.000Z'
+  const node = transport === 'graphql' ? 'node-1' : undefined
+  const canonical = 'https://github.com/team/new'
+  const keeper = upsertDiscovery(db, canonical, null, at, node)
+  upsertDiscovery(db, 'https://github.com/team/old', null, at, node)
+  setSetting(db, 'enrichment_pending_candidate_cursor', String(keeper))
+  const api = reader(
+    async () => ({ kind: 'found', data: githubRepo('team', 'new') }),
+    async () => ({ kind: 'not-found' }),
+  )
+  if (node)
+    api.getRepositoriesByNodeId = async () => ({
+      kind: 'found',
+      data: [{ ...githubRepo('team', 'new'), node_id: node, marketplace_oid: null }],
+      rateLimit: { cost: 1, remaining: 4999, resetAt: '2026-12-01T00:00:00Z', limit: 5000, used: 1 },
+    })
+  const tags: Array<string | undefined> = []
+  api.getPluginManifest = async (_owner, repo, etag) => {
+    expect(repo).toBe('new')
+    tags.push(etag)
+    return { kind: 'invalid-content', failure: 'invalid-json', status: 200, reason: 'invalid', retryCount: 0, etag: '"bad"' }
+  }
+  const first = await enrichRepositories(db, api, 'crawl-1', undefined, () => at, undefined, 1)
+  expect(first).toMatchObject({ pendingQueueAfter: 0, pendingQueueHealth: { knownInvalidStandalone: 1 } })
+  expect(db.prepare('SELECT html_url, plugin_manifest_failed_etag FROM repositories').all()).toEqual([
+    { html_url: canonical, plugin_manifest_failed_etag: '"bad"' },
+  ])
+  expect(listRunErrors(db, 'crawl-1')[0]?.repository_id).toBe(keeper)
+  completeRun(db, 'crawl-1', at, first.warnings)
+  for (const [id, date] of [
+    ['crawl-2', '2026-11-02T12:00:00.000Z'],
+    ['crawl-3', '2026-11-08T12:00:00.000Z'],
+  ]) {
+    beginRun(db, id, date)
+    const result = await enrichRepositories(db, api, id, undefined, () => date)
+    expect(result.pendingQueueSelected).toBe(id === 'crawl-2' ? 0 : 1)
+    completeRun(db, id, date, result.warnings)
+  }
+  expect(tags).toEqual([undefined, '"bad"'])
 })
 
 it('reports pending duration rather than discovery age with recent errors', async () => {

@@ -228,12 +228,14 @@ export function rebindCanonicalUrl(db: Database, id: number, htmlUrl: string, at
           stargazers_count, forks_count, subscribers_count, description, repo_updated,
           license, archived, plugins_count, plugins_json, github_node_id,
           repository_etag, marketplace_etag, marketplace_oid, marketplace_parser_version,
-          marketplace_failed_oid, marketplace_failed_parser_version, manifest_kind, plugin_manifest_etag, plugin_manifest_parser_version
+          marketplace_failed_oid, marketplace_failed_parser_version, manifest_kind, plugin_manifest_etag, plugin_manifest_parser_version,
+          plugin_manifest_failed_etag, plugin_manifest_failed_parser_version, plugin_manifest_failed_checked_at
         ) = (
           SELECT stargazers_count, forks_count, subscribers_count, description, repo_updated,
                  license, archived, plugins_count, plugins_json, github_node_id,
                  repository_etag, marketplace_etag, marketplace_oid, marketplace_parser_version,
-                 marketplace_failed_oid, marketplace_failed_parser_version, manifest_kind, plugin_manifest_etag, plugin_manifest_parser_version
+                 marketplace_failed_oid, marketplace_failed_parser_version, manifest_kind, plugin_manifest_etag, plugin_manifest_parser_version,
+                 plugin_manifest_failed_etag, plugin_manifest_failed_parser_version, plugin_manifest_failed_checked_at
           FROM repositories WHERE id = @removedId
         )
         WHERE id = @keepId

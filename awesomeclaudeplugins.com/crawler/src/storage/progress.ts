@@ -185,7 +185,10 @@ function inspectProgressSnapshot(db: Database): CrawlProgressInspection {
   const pendingThisRun = run.phase === 'enrichment' && run.phaseTotal !== null ? Math.max(0, run.phaseTotal - run.phaseProcessed) : null
   const knownInvalidSkipped = (
     db
-      .prepare("SELECT COUNT(*) AS count FROM run_errors WHERE run_id = ? AND error_type = 'marketplace_known_invalid_content'")
+      .prepare(`
+        SELECT COUNT(*) AS count FROM run_errors
+        WHERE run_id = ? AND error_type IN ('marketplace_known_invalid_content', 'plugin_manifest_known_invalid_content')
+      `)
       .get(run.runId) as { count: number }
   ).count
 

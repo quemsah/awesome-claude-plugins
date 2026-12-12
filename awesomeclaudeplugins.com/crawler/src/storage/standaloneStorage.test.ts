@@ -36,6 +36,30 @@ it.each([null, 1])('keeps the standalone snapshot when a canonical duplicate has
   }
 })
 
+it('drops the pending row negative cache when a canonical merge adopts a ready plugin', () => {
+  const db = new Database(':memory:')
+  try {
+    initializeSchema(db)
+    const keeper = upsertDiscovery(db, 'https://github.com/acme/old', null)
+    const canonical = 'https://github.com/acme/reviewer'
+    const duplicate = upsertDiscovery(db, canonical, null)
+    db.prepare(`UPDATE repositories SET plugin_manifest_failed_etag = '"bad"', plugin_manifest_failed_parser_version = 1,
+      plugin_manifest_failed_checked_at = '2026-11-01T12:00:00.000Z' WHERE id = ?`).run(keeper)
+    db.prepare(`UPDATE repositories SET stargazers_count = 1, forks_count = 0, subscribers_count = 0, plugins_count = 1,
+      plugins_json = '[{"name":"reviewer"}]', manifest_kind = 'standalone-plugin', plugin_manifest_etag = '"good"',
+      plugin_manifest_parser_version = 1 WHERE id = ?`).run(duplicate)
+    rebindCanonicalUrl(db, keeper, canonical)
+    expect(getRepositoryById(db, keeper)).toMatchObject({
+      plugin_manifest_etag: '"good"',
+      plugin_manifest_failed_etag: null,
+      plugin_manifest_failed_parser_version: null,
+      plugin_manifest_failed_checked_at: null,
+    })
+  } finally {
+    db.close(true)
+  }
+})
+
 it('publishes standalone provenance and clears cache validators on kind transitions', () => {
   const db = new Database(':memory:')
   try {
