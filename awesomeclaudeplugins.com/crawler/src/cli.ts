@@ -97,10 +97,16 @@ function parseCrawlOptions(args: string[]): Pick<ParsedOptions, 'dryRun' | 'reco
 
 function parsePublishOptions(args: string[]): Pick<ParsedOptions, 'publishId' | 'recoverPublication'> {
   const recoverPublication = args.length === 4 && args[2] === '--recover' && args[3] === '--confirm-stopped'
-  if ((args.length !== 2 && !recoverPublication) || args[0] !== '--run-id' || !/^[A-Za-z0-9_-]{1,100}$/.test(args[1] ?? '')) {
+  const publishId = args[1]
+  if (
+    (args.length !== 2 && !recoverPublication) ||
+    args[0] !== '--run-id' ||
+    publishId === undefined ||
+    !/^[A-Za-z0-9_-]{1,100}$/.test(publishId)
+  ) {
     throw new Error('publish requires --run-id <id> [--recover --confirm-stopped]')
   }
-  return { publishId: args[1], recoverPublication }
+  return { publishId, recoverPublication }
 }
 
 function parseRunId(args: string[], command: 'recover-crawl' | 'export'): string {
@@ -119,7 +125,9 @@ function parseOptions(command: CliCommand, args: string[]): ParsedOptions {
   if (command === 'recover-crawl') return { ...defaults, recoverId: parseRunId(args, command) }
   if (command === 'export') {
     const exportId = parseRunId(args, command)
-    return { ...defaults, exportId, exportDirectory: args[3] }
+    const exportDirectory = args[3]
+    if (!exportDirectory) throw new Error('export requires --run-id <id> --output-dir <absolute-path>')
+    return { ...defaults, exportId, exportDirectory }
   }
   if ((command === 'inspect' || command === 'inspect-progress' || command === 'maintenance') && args.length)
     throw new Error(`Unknown ${command} option`)
