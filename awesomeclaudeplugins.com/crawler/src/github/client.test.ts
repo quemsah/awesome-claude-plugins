@@ -1447,3 +1447,80 @@ it('stops transient transport failures after three total requests', async () => 
   expect(await client.getRepository('acme', 'catalog')).toMatchObject({ kind: 'temporary-error', retryCount: 2 })
   expect(requests).toBe(3)
 })
+
+describe('GraphQL failure classification', () => {
+  const ids = ['MDEwOlJlcG9zaXRvcnkx']
+
+  it.each([401, 422])('does not retry fatal HTTP %i responses', async (status) => {
+    const test = harness([new Response(null, { status })])
+    await expect(test.client.getRepositoriesByNodeId(ids)).rejects.toBeInstanceOf(GitHubFatalError)
+    expect(test.requests).toHaveLength(1)
+  })
+
+  it('returns a non-retryable result for an unexpected HTTP status', async () => {
+    const test = harness([new Response(null, { status: 404 })])
+    expect(await test.client.getRepositoriesByNodeId(ids)).toMatchObject({
+      kind: 'temporary-error',
+      status: 404,
+      failureReason: 'http_error',
+      retryable: false,
+    })
+    expect(test.requests).toHaveLength(1)
+  })
+
+  it('retries transient server errors and preserves the final failure reason', async () => {
+    const test = harness(Array.from({ length: 4 }, () => new Response(null, { status: 503 })))
+    expect(await test.client.getRepositoriesByNodeId(ids)).toMatchObject({
+      kind: 'temporary-error',
+      status: 503,
+      failureReason: 'server_5xx',
+      retryable: true,
+    })
+    expect(test.requests).toHaveLength(4)
+    expect(test.time).toBeGreaterThan(0)
+  })
+
+  it.each([
+    { message: 'secondary rate limit exceeded', failureReason: 'secondary_rate_limit' },
+    { message: 'API rate limit exceeded', failureReason: 'primary_rate_limit' },
+  ])('retries GraphQL payload errors classified as $failureReason', async ({ message, failureReason }) => {
+    const test = harness(Array.from({ length: 4 }, () => Response.json({ errors: [{ message }] })))
+    expect(await test.client.getRepositoriesByNodeId(ids)).toMatchObject({
+      kind: 'temporary-error',
+      failureReason,
+      retryable: true,
+    })
+    expect(test.requests).toHaveLength(4)
+  })
+
+  it.each([
+    null,
+    { data: { nodes: [] } },
+    { errors: [{ message: 'permission denied' }] },
+    { data: { nodes: [null] }, errors: [{ type: 'NOT_FOUND', path: ['nodes', 1] }] },
+    { data: { nodes: [null] }, errors: [{ type: 'UNEXPECTED', path: ['nodes', 0] }] },
+  ])('rejects invalid GraphQL payload %# without returning partial data', async (payload) => {
+    const test = harness([Response.json(payload)])
+    expect(await test.client.getRepositoriesByNodeId(ids)).toMatchObject({
+      kind: 'temporary-error',
+      failureReason: 'graphql_invalid_response',
+      retryable: true,
+    })
+    expect(test.requests).toHaveLength(1)
+  })
+
+  it('reports primary HTTP rate limit exhaustion after bounded retries', async () => {
+    const test = harness(
+      Array.from(
+        { length: 4 },
+        () => new Response(null, { status: 403, headers: { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '1' } }),
+      ),
+    )
+    expect(await test.client.getRepositoriesByNodeId(ids)).toMatchObject({
+      kind: 'temporary-error',
+      failureReason: 'primary_rate_limit',
+      retryable: true,
+    })
+    expect(test.requests).toHaveLength(4)
+  })
+})
