@@ -1,5 +1,5 @@
-import Database from 'better-sqlite3'
-import { describe, expect, it, vi } from 'vitest'
+import { Database } from 'bun:sqlite'
+import { describe, expect, it, vi } from 'bun:test'
 import { completeRepositoryHistory } from '../../test/repositorySearchFixture.js'
 import { type GitHubReader, GitHubTemporaryError } from '../github/client.js'
 import type { GitHubGit } from '../publish/githubGit.js'
@@ -83,7 +83,7 @@ describe('orchestration', () => {
         expect.objectContaining({ deletedCount: 4, healthCheck: result.report.healthCheck }),
       )
     } finally {
-      db.close()
+      db.close(true)
     }
   })
 
@@ -109,7 +109,7 @@ describe('orchestration', () => {
         'Invalid stored crawl report',
       )
     } finally {
-      db.close()
+      db.close(true)
     }
   })
 
@@ -133,7 +133,7 @@ describe('orchestration', () => {
         'Invalid stored GitHub rate report',
       )
     } finally {
-      db.close()
+      db.close(true)
     }
   })
 
@@ -157,7 +157,7 @@ describe('orchestration', () => {
     expect(notify.notifySuccess).not.toHaveBeenCalled()
     expect(git.updateBranch).not.toHaveBeenCalled()
     expect(db.prepare('SELECT COUNT(*) AS n FROM stats').get()).toEqual({ n: 2 })
-    db.close()
+    db.close(true)
   })
 
   it('exposes and persists all crawl outcomes, failure categories and GitHub bucket usage', async () => {
@@ -195,7 +195,7 @@ describe('orchestration', () => {
         }),
       )
     } finally {
-      db.close()
+      db.close(true)
     }
   })
 
@@ -225,7 +225,7 @@ describe('orchestration', () => {
       }),
     )
     expect(JSON.stringify(listRunErrors(db, 'failed'))).not.toContain('read-secret')
-    db.close()
+    db.close(true)
   })
 
   it('preserves a completed draft after publish notification failure and never repeats a Git write', async () => {
@@ -270,7 +270,7 @@ describe('orchestration', () => {
         }),
       }),
     )
-    db.close()
+    db.close(true)
   })
 
   it('replays a two-family report and normalizes missing standalone source counters', async () => {
@@ -295,7 +295,7 @@ describe('orchestration', () => {
       expect(result.report?.discovery?.sources?.repo_search.acceptedStandalonePlugins).toBe(0)
       expect(result.report?.discovery?.successfulRanges).toBe(report.discovery.successfulRanges)
     } finally {
-      db.close()
+      db.close(true)
     }
   })
 
@@ -335,7 +335,7 @@ describe('orchestration', () => {
         plugin_filename_path: { successfulRanges: 0, warningCount: 0 },
       },
     })
-    db.close()
+    db.close(true)
   })
 
   it('rejects a stored family report whose warning references an unknown query family', async () => {
@@ -359,7 +359,7 @@ describe('orchestration', () => {
     await expect(executePublish(db, git, 'invalid-family-warning', { now, writeEnabled: true })).rejects.toThrow(
       'Invalid stored crawl report',
     )
-    db.close()
+    db.close(true)
   })
 
   it('rejects a stored discovery report whose family totals do not match its aggregates', async () => {
@@ -379,7 +379,7 @@ describe('orchestration', () => {
     await expect(executePublish(db, git, 'invalid-family-counts', { now, writeEnabled: true })).rejects.toThrow(
       'Invalid stored crawl report',
     )
-    db.close()
+    db.close(true)
   })
 
   it('rejects a stored discovery report with unknown family keys', async () => {
@@ -397,7 +397,7 @@ describe('orchestration', () => {
     }
 
     await expect(executePublish(db, git, 'invalid-family-key', { now, writeEnabled: true })).rejects.toThrow('Invalid stored crawl report')
-    db.close()
+    db.close(true)
   })
 
   it('publishes even when the optional Telegram progress snapshot cannot be collected', async () => {
@@ -432,7 +432,7 @@ describe('orchestration', () => {
     expect(notify.notifySuccess).toHaveBeenCalledWith(expect.objectContaining({ confirmedGitSha: 'd'.repeat(40) }))
     const successSummary = (notify.notifySuccess.mock.calls as unknown as [[Record<string, unknown>]])[0][0]
     expect(successSummary).not.toHaveProperty('progress')
-    db.close()
+    db.close(true)
   })
 
   it('sends a dry-run notification without progress when progress inspection fails', async () => {
@@ -457,7 +457,7 @@ describe('orchestration', () => {
     expect(log).toHaveBeenCalledWith(
       expect.objectContaining({ phase: 'notify', category: 'progress_snapshot_failed', runId: 'dry-progress-failure' }),
     )
-    db.close()
+    db.close(true)
   })
 
   it('sends a failure notification without progress when progress inspection fails', async () => {
@@ -493,7 +493,7 @@ describe('orchestration', () => {
     expect(log).toHaveBeenCalledWith(
       expect.objectContaining({ phase: 'notify', category: 'progress_snapshot_failed', runId: 'failed-progress-failure' }),
     )
-    db.close()
+    db.close(true)
   })
 
   it('records start and failure notification errors as categories without masking the crawl failure', async () => {
@@ -521,7 +521,7 @@ describe('orchestration', () => {
     expect(listRunErrors(db, 'failed-notify').filter((row) => row.phase === 'notify')).toHaveLength(2)
     expect(log).toHaveBeenCalledWith(expect.objectContaining({ phase: 'notify', category: 'delivery_failed' }))
     expect(JSON.stringify(listRunErrors(db, 'failed-notify'))).not.toMatch(/bot-token|read-secret/)
-    db.close()
+    db.close(true)
   })
 
   it('refuses changed drafts without invoking Git and notifies failure', async () => {
@@ -535,7 +535,7 @@ describe('orchestration', () => {
     })
     expect(git.getBranchHead).not.toHaveBeenCalled()
     expect(notify.notifyFailure).toHaveBeenCalledOnce()
-    db.close()
+    db.close(true)
   })
 
   it('rejects a corrupt stored report before performing any Git write', async () => {
@@ -548,7 +548,7 @@ describe('orchestration', () => {
       expect(git.getBranchHead).not.toHaveBeenCalled()
       expect(getRun(db, 'prepared')?.status).toBe('completed')
     } finally {
-      db.close()
+      db.close(true)
     }
   })
 
@@ -577,7 +577,7 @@ describe('orchestration', () => {
     expect(notify.notifyFailure).toHaveBeenCalledWith(expect.objectContaining({ reason: 'active_run', runId: 'prepared' }))
     expect(listRunErrors(db, 'prepared')).toContainEqual(expect.objectContaining({ phase: 'publish', error_type: 'active_run' }))
     expect(getRun(db, 'ongoing')?.status).toBe('running')
-    db.close()
+    db.close(true)
   })
 
   it('blocks a crawl that tries to begin while publication reads Git', async () => {
@@ -600,7 +600,7 @@ describe('orchestration', () => {
     expect(git.updateBranch).toHaveBeenCalledOnce()
     expect(notify.notifySuccess).toHaveBeenCalledOnce()
     expect(getRun(db, 'late-run')).toBeNull()
-    db.close()
+    db.close(true)
   })
 })
 
@@ -629,7 +629,7 @@ it('does not record a notification delivery failure when shutdown cancels the fa
 
   expect(getRun(db, 'shutdown-notify')).toMatchObject({ status: 'failed', last_error: 'terminated' })
   expect(listRunErrors(db, 'shutdown-notify').filter((row) => row.phase === 'notify')).toHaveLength(0)
-  db.close()
+  db.close(true)
 })
 
 it('keeps the publication lease when shutdown arrives after a candidate commit but before the Git ref update', async () => {
@@ -664,7 +664,7 @@ it('keeps the publication lease when shutdown arrives after a candidate commit b
   })
   expect(db.prepare('SELECT run_id FROM publication_lease').get()).toEqual({ run_id: 'shutdown-publish' })
   expect(db.prepare("SELECT COUNT(*) AS n FROM stats WHERE run_id = 'shutdown-publish'").get()).toEqual({ n: 0 })
-  db.close()
+  db.close(true)
 })
 
 it('preserves shutdown as terminated when Git branch-head retrieval aborts', async () => {
@@ -688,5 +688,5 @@ it('preserves shutdown as terminated when Git branch-head retrieval aborts', asy
   expect(git.createCommit).not.toHaveBeenCalled()
   expect(git.updateBranch).not.toHaveBeenCalled()
   expect(listRunErrors(db, 'shutdown-head')).toContainEqual(expect.objectContaining({ phase: 'publish', error_type: 'terminated' }))
-  db.close()
+  db.close(true)
 })

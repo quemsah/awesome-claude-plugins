@@ -51,7 +51,7 @@ const nextConfig: NextConfig = {
   typescript: { tsconfigPath: standaloneE2e ? 'tsconfig.standalone.json' : 'tsconfig.json' },
   reactStrictMode: true,
   poweredByHeader: false,
-  serverExternalPackages: ['better-sqlite3'],
+  serverExternalPackages: ['bun:sqlite'],
   outputFileTracingIncludes: {
     '/**': ['./src/data/catalog.sqlite', './src/data/catalog.manifest.json', './catalog-release.json'],
   },

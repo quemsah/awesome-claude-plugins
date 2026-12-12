@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'bun:test'
 import { getCatalogRepos } from './catalog.ts'
 import { isRepoPageEndingInMd, REPO_PAGES_ENDING_IN_MD } from './markdownPaths.ts'
 

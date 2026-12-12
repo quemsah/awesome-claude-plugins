@@ -28,7 +28,7 @@
 
 В репозитории уже есть Repository Search и общий deduplicating writer. Новый endpoint поиска репозиториев, отдельная таблица плагинов и новая система discovery не нужны. Репозиторий, найденный через Repository Search, также должен пройти новый fallback, даже если Code Search его не вернул.
 
-Проверка исходного состояния: `bunx vitest run src/github/searchFamilies.test.ts src/github/marketplaceContract.test.ts` из `crawler/` — **2 файла, 9 тестов прошли**. Это проверка текущего поведения, не доказательство реализации story.
+Проверка исходного состояния: `bun test src/github/searchFamilies.test.ts src/github/marketplaceContract.test.ts` из `crawler/` — **2 файла, 9 тестов прошли**. Это проверка текущего поведения, не доказательство реализации story.
 
 ## Контракт Claude Code и установка
 

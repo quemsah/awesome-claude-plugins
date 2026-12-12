@@ -1,9 +1,9 @@
-import type Database from 'better-sqlite3'
+import type { Database } from 'bun:sqlite'
 import { historicalWindows, repositorySearchQueries } from '../src/github/repositorySearchQueries.js'
 import { ensureRepositorySearchPartition, saveRepositorySearchPartition } from '../src/storage/repositorySearch.js'
 
 /** Existing orchestration tests isolate their original behavior from the initial historical sweep. */
-export function completeRepositoryHistory(db: Database.Database) {
+export function completeRepositoryHistory(db: Database) {
   for (const window of historicalWindows('2026-10-30T00:00:00Z')) {
     for (const query of repositorySearchQueries) {
       const partition = ensureRepositorySearchPartition(db, query.queryId, window)

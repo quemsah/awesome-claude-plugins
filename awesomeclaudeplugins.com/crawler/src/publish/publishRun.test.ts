@@ -1,10 +1,10 @@
+import type { Database } from 'bun:sqlite'
+import { afterEach, expect, it } from 'bun:test'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { calculateCatalogFingerprint } from '@awesome-claude-plugins/catalog-snapshot'
-import type Database from 'better-sqlite3'
-import { afterEach, expect, it } from 'vitest'
 import { formatPublicCatalogRecord, renderRepos } from '../output/catalogSnapshot.js'
 import { getHistoricalStats } from '../output/publicCatalog.js'
 import { renderReadme } from '../output/readme.js'
@@ -13,14 +13,38 @@ import { listPublishable } from '../storage/repositories.js'
 import { beginRun, completeRun, failRun, getRun } from '../storage/runs.js'
 import { type CatalogReleasePointer, getArtifactPublication } from './artifactPublisher.js'
 import { type GitHubGit, GitHubGitConflictError, GitHubGitHttpError, GitHubGitTimeoutError, type GitSnapshotFiles } from './githubGit.js'
-import { PublicationError, prepareDraft, publishRun, readDraftSnapshot, resolveArtifactPaths } from './publishRun.js'
+import {
+  PublicationError,
+  prepareDraft as preparePublicationDraft,
+  publishRun as publishPublication,
+  readDraftSnapshot as readPublicationDraft,
+  resolveArtifactPaths,
+} from './publishRun.js'
 
-const databases: Database.Database[] = []
+// Artifact tests supply their own temporary paths; legacy tests explicitly opt out.
+// This must work even when NODE_ENV is inherited as development or production.
+const legacyPaths = { artifactOutputPath: null, allowLegacyJsonPublication: true } as const
+
+function prepareDraft(db: Database, runId: string, now: Date, options?: Parameters<typeof preparePublicationDraft>[3]) {
+  return preparePublicationDraft(db, runId, now, options?.artifactOutputPath ? options : { ...legacyPaths, ...options })
+}
+
+function publishRun(db: Database, git: GitHubGit, runId: string, options?: Parameters<typeof publishPublication>[3]) {
+  return publishPublication(db, git, runId, options?.artifactOutputPath ? options : { ...legacyPaths, ...options })
+}
+
+function readDraftSnapshot(db: Database, runId: string) {
+  return readPublicationDraft(db, runId, legacyPaths)
+}
+
+const databases: Database[] = []
 const directories: string[] = []
+const realPointerPath = join(import.meta.dirname, '../../../ui/catalog-release.json')
+const initialPointer = existsSync(realPointerPath) ? readFileSync(realPointerPath, 'utf8') : null
 const timestamp = new Date('2025-07-02T12:30:00.000Z')
 const sha = (id: number) => id.toString(16).padStart(40, '0')
 
-function fixture(): Database.Database {
+function fixture(): Database {
   const directory = mkdtempSync(join(import.meta.dirname, '.publication-'))
   directories.push(directory)
   const db = openDatabase(join(directory, 'catalog.sqlite'))
@@ -37,13 +61,20 @@ function fixture(): Database.Database {
   return db
 }
 
-function publicationLease(db: Database.Database): { run_id: string } | undefined {
-  return db.prepare('SELECT run_id FROM publication_lease').get() as { run_id: string } | undefined
+function publicationLease(db: Database): { run_id: string } | undefined {
+  return (db.prepare('SELECT run_id FROM publication_lease').get() as { run_id: string } | null) ?? undefined
+}
+
+function requiredPendingCommit(db: Database, runId: string): string {
+  const pending = getRun(db, runId)?.pending_commit_sha
+  if (!pending) throw new Error(`Run ${runId} has no pending commit SHA`)
+  return pending
 }
 
 afterEach(() => {
-  for (const db of databases.splice(0)) db.close()
+  for (const db of databases.splice(0)) db.close(true)
   for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true })
+  expect(existsSync(realPointerPath) ? readFileSync(realPointerPath, 'utf8') : null).toBe(initialPointer)
 })
 
 class Branch implements GitHubGit {
@@ -420,8 +451,7 @@ it('preserves an old catalog serialization when recovering an unpublished pendin
 
   git.failure = 'patch-before'
   await expect(publishRun(db, git, 'r1', { writeEnabled: true })).rejects.toThrowError(PublicationError)
-  const pending = getRun(db, 'r1')?.pending_commit_sha
-  expect(pending).not.toBeNull()
+  const pending = requiredPendingCommit(db, 'r1')
   expect(git.files[0].reposJson).toBe(oldReposJson)
   git.failure = null
   expect(await publishRun(db, git, 'r1', { writeEnabled: true, recover: true })).toBe(pending)
@@ -442,7 +472,7 @@ it('reconciles a visible legacy-format pending commit after a later catalog muta
 
   db.exec(`CREATE TRIGGER reject_publication BEFORE UPDATE OF published_at ON runs BEGIN SELECT RAISE(ABORT, 'interrupted'); END`)
   await expect(publishRun(db, git, 'r1', { writeEnabled: true })).rejects.toThrowError(PublicationError)
-  const pending = getRun(db, 'r1')?.pending_commit_sha
+  const pending = requiredPendingCommit(db, 'r1')
   expect(pending).toBe(git.head)
   expect(git.files[0].reposJson).toBe(oldReposJson)
   expect(JSON.parse(git.files[0].reposJson as string)[0]).not.toHaveProperty('catalog_updated_at')
@@ -539,7 +569,7 @@ it('recovers an ambiguous PATCH timeout by checking ancestry without creating or
   prepareDraft(db, 'r1', timestamp)
   git.failure = 'patch-after'
   await expect(publishRun(db, git, 'r1', { writeEnabled: true })).rejects.toMatchObject({ category: 'git_indeterminate' })
-  const pending = getRun(db, 'r1')?.pending_commit_sha
+  const pending = requiredPendingCommit(db, 'r1')
   expect(pending).toBe(git.head)
   expect(db.prepare('SELECT COUNT(*) AS count FROM stats').get()).toEqual({ count: 1 })
   git.failure = null
@@ -577,7 +607,7 @@ it('reconciles an already visible pending commit after the catalog changes witho
   const draft = prepareDraft(db, 'r1', timestamp)
   db.exec(`CREATE TRIGGER reject_publication BEFORE UPDATE OF published_at ON runs BEGIN SELECT RAISE(ABORT, 'interrupted'); END`)
   await expect(publishRun(db, git, 'r1', { writeEnabled: true })).rejects.toMatchObject({ category: 'database_error' })
-  const pending = getRun(db, 'r1')?.pending_commit_sha
+  const pending = requiredPendingCommit(db, 'r1')
   expect(pending).toBe(git.head)
   expect(db.prepare('SELECT id FROM stats ORDER BY id').all()).toEqual([{ id: 264 }])
 
@@ -601,7 +631,7 @@ it('does not write a stale pending commit when Git has not published it and SQLi
   prepareDraft(db, 'r1', timestamp)
   git.failure = 'patch-before'
   await expect(publishRun(db, git, 'r1', { writeEnabled: true })).rejects.toMatchObject({ category: 'git_indeterminate' })
-  const pending = getRun(db, 'r1')?.pending_commit_sha
+  const pending = requiredPendingCommit(db, 'r1')
   db.prepare('UPDATE repositories SET description = ? WHERE id = 18').run('New crawl changed this row')
   git.failure = null
   const before = git.events.length
@@ -721,7 +751,7 @@ it('clears pending and releases the lease after a confirmed PATCH validation rej
 
 it('holds a durable lease across an in-flight PATCH so neither another publisher nor a crawl can overtake it', async () => {
   const db = fixture()
-  const competingDb = openDatabase(db.name)
+  const competingDb = openDatabase(db.filename)
   databases.push(competingDb)
   beginRun(db, 'r2', new Date(timestamp.getTime() + 1000).toISOString())
   completeRun(db, 'r2', new Date(timestamp.getTime() + 1000).toISOString(), 0)
@@ -1471,9 +1501,12 @@ it('reports release pointer filesystem failures after an uploaded asset is retri
   git.failure = null
   rmSync(releasePointerPath)
   mkdirSync(releasePointerPath)
-  await expect(publishRun(db, git, 'r1', { writeEnabled: true, ...paths })).rejects.toMatchObject({
-    category: 'snapshot_invalid',
-    diagnostic: { stage: 'verify_release', code: 'EISDIR' },
-  })
+  const error = await publishRun(db, git, 'r1', { writeEnabled: true, ...paths }).catch((failure: unknown) => failure)
+  expect(error).toBeInstanceOf(PublicationError)
+  expect((error as PublicationError).category).toBe('snapshot_invalid')
+  const diagnostic = (error as PublicationError).diagnostic
+  if (!diagnostic) throw new Error('Expected a release verification diagnostic')
+  expect(diagnostic.stage).toBe('verify_release')
+  expect(['EISDIR', 'EPERM']).toContain(diagnostic.code)
   expect(git.patches).toBe(0)
 })

@@ -1,22 +1,36 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, mock } from 'bun:test'
+import { setEnvironment } from '../../test/environment.ts'
 
-const useReportWebVitals = vi.hoisted(() => vi.fn())
-vi.mock('next/web-vitals', () => ({ useReportWebVitals }))
+type UseReportWebVitals = typeof import('next/web-vitals').useReportWebVitals
+const useReportWebVitals = mock<UseReportWebVitals>()
+mock.module('next/web-vitals', () => ({ useReportWebVitals }))
 
 import { WebVitals } from './WebVitals.tsx'
 
+let previousGlobals: { navigator?: PropertyDescriptor; window?: PropertyDescriptor } | undefined
+let restoreEnvironment: (() => void) | undefined
+
 afterEach(() => {
-  vi.unstubAllGlobals()
-  vi.unstubAllEnvs()
+  if (previousGlobals?.navigator) Object.defineProperty(globalThis, 'navigator', previousGlobals.navigator)
+  else Reflect.deleteProperty(globalThis, 'navigator')
+  if (previousGlobals?.window) Object.defineProperty(globalThis, 'window', previousGlobals.window)
+  else Reflect.deleteProperty(globalThis, 'window')
+  previousGlobals = undefined
+  restoreEnvironment?.()
+  restoreEnvironment = undefined
   useReportWebVitals.mockReset()
 })
 
 describe('WebVitals', () => {
   it('sends only the LCP element type and resource origin', () => {
-    vi.stubEnv('NODE_ENV', 'production')
-    const sendBeacon = vi.fn()
-    vi.stubGlobal('navigator', { sendBeacon })
-    vi.stubGlobal('window', { location: { pathname: '/alice/repo' } })
+    restoreEnvironment = setEnvironment([['NODE_ENV', 'production']])
+    previousGlobals = {
+      navigator: Object.getOwnPropertyDescriptor(globalThis, 'navigator'),
+      window: Object.getOwnPropertyDescriptor(globalThis, 'window'),
+    }
+    const sendBeacon = mock<(url: string, data: string) => boolean>()
+    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { sendBeacon } })
+    Object.defineProperty(globalThis, 'window', { configurable: true, value: { location: { pathname: '/alice/repo' } } })
 
     WebVitals()
     const report = useReportWebVitals.mock.calls[0]?.[0]
@@ -47,7 +61,8 @@ describe('WebVitals', () => {
         value: 8_000,
       })
     )
-    expect(sendBeacon.mock.calls[0]?.[1]).not.toContain('/u/123')
-    expect(sendBeacon.mock.calls[0]?.[1]).not.toContain('token=private')
+    const payload = sendBeacon.mock.calls[0]?.[1]
+    expect(payload).not.toContain('/u/123')
+    expect(payload).not.toContain('token=private')
   })
 })

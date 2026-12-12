@@ -1,14 +1,18 @@
+import { Database } from 'bun:sqlite'
+import { afterEach, expect, it, vi } from 'bun:test'
 import { createServer } from 'node:http'
-import Database from 'better-sqlite3'
-import { afterEach, expect, it, vi } from 'vitest'
 import { GitHubClient } from '../github/client.js'
 import { getRepositoryById, listForHealthCheck, listPublishable, updateEnriched, upsertDiscovery } from '../storage/repositories.js'
 import { beginRun, failRun, listRunErrors } from '../storage/runs.js'
 import { initializeSchema } from '../storage/schema.js'
 import { healthCheck } from './healthCheck.js'
 
-const databases: Database.Database[] = []
+const databases: Database[] = []
 const at = '2026-11-01T12:00:00.000Z'
+
+async function flushMicrotasks() {
+  for (let index = 0; index < 8; index++) await Promise.resolve()
+}
 
 function database() {
   const db = new Database(':memory:')
@@ -20,7 +24,7 @@ function database() {
 
 afterEach(() => {
   vi.useRealTimers()
-  for (const db of databases.splice(0)) db.close()
+  for (const db of databases.splice(0)) db.close(true)
 })
 
 function client(respond: (url: string, init?: RequestInit) => Response | Promise<Response>) {
@@ -33,11 +37,11 @@ function client(respond: (url: string, init?: RequestInit) => Response | Promise
         time += ms
       },
     },
-    fetch: (async (url, init) => respond(String(url), init)) as typeof fetch,
+    fetch: (async (url: RequestInfo | URL, init?: RequestInit) => respond(String(url), init)) as unknown as typeof fetch,
   })
 }
 
-function seed(db: Database.Database, url = 'https://github.com/old/project') {
+function seed(db: Database, url = 'https://github.com/old/project') {
   const id = upsertDiscovery(db, url, 'old project', '2020-01-01T00:00:00.000Z')
   const [, , , owner, repo] = url.split('/')
   updateEnriched(db, id, {
@@ -402,7 +406,7 @@ it('ends the phase after 45 seconds and cancels in-flight requests before return
     () => {},
     () => at,
   )
-  await vi.advanceTimersByTimeAsync(45_000)
+  await vi.advanceTimersByTime(45_000)
   const result = await pending
   expect(active).toBe(0)
   expect(result).toMatchObject({ checked: 0, warnings: 1 })
@@ -427,7 +431,10 @@ it('allows a full 200-repository health-check batch to finish within its time bu
     () => {},
     () => at,
   )
-  await vi.advanceTimersByTimeAsync(30_000)
+  for (let index = 0; index < 50; index++) {
+    vi.advanceTimersByTime(600)
+    await flushMicrotasks()
+  }
   await expect(pending).resolves.toMatchObject({ checked: 200, warnings: 0 })
   expect(listPublishable(db)).toHaveLength(200)
 })

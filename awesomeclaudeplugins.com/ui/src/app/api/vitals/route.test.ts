@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'bun:test'
 import { POST } from './route.ts'
 
 const BASE_METRIC = { name: 'LCP', rating: 'good', value: 2_400 }

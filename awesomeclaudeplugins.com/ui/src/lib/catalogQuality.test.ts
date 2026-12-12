@@ -1,6 +1,6 @@
 /** biome-ignore-all lint/style/useNamingConvention: Test fixture mirrors catalog field names. */
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'bun:test'
 import { getCatalogQuality, getDescriptionQuality } from './catalogQuality.ts'
 
 const baseRepo = {

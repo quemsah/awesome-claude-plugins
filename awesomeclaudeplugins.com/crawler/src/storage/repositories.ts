@@ -1,4 +1,4 @@
-import type Database from 'better-sqlite3'
+import type { Database } from 'bun:sqlite'
 import { isValidGitHubPathSegment } from '../github/identifiers.js'
 
 export interface RepositoryRow {
@@ -85,7 +85,7 @@ export type PublishableRepository = Pick<
   manifest_kind?: 'marketplace' | 'standalone-plugin' | null
 }
 
-export function createDiscoveryWriter(db: Database.Database) {
+export function createDiscoveryWriter(db: Database) {
   const find = db.prepare('SELECT id FROM repositories WHERE html_url = ? COLLATE NOCASE ORDER BY id LIMIT 1')
   const updateNodeId = db.prepare('UPDATE repositories SET github_node_id = ? WHERE id = ? AND github_node_id IS NOT ?')
   const updateDescription = db.prepare(`
@@ -110,7 +110,7 @@ export function createDiscoveryWriter(db: Database.Database) {
 }
 
 export function upsertDiscovery(
-  db: Database.Database,
+  db: Database,
   htmlUrl: string,
   description: string | null,
   at = new Date().toISOString(),
@@ -179,7 +179,7 @@ function enrichmentUpdateBindings(id: number, fields: EnrichmentFields, updatedA
   }
 }
 
-export function prepareEnrichedUpdate(db: Database.Database) {
+export function prepareEnrichedUpdate(db: Database) {
   const update = db.prepare(enrichedUpdateSql)
   return (id: number, fields: EnrichmentFields, at = new Date().toISOString()): boolean => {
     assertValidEnrichmentCounts(fields)
@@ -191,11 +191,11 @@ export function prepareEnrichedUpdate(db: Database.Database) {
   }
 }
 
-export function updateEnriched(db: Database.Database, id: number, fields: EnrichmentFields, at = new Date().toISOString()): boolean {
+export function updateEnriched(db: Database, id: number, fields: EnrichmentFields, at = new Date().toISOString()): boolean {
   return prepareEnrichedUpdate(db)(id, fields, at)
 }
 
-export function deleteById(db: Database.Database, id: number): boolean {
+export function deleteById(db: Database, id: number): boolean {
   return db.prepare('DELETE FROM repositories WHERE id = ?').run(id).changes !== 0
 }
 
@@ -204,12 +204,7 @@ export type CanonicalRebindResult = {
   removedId: number | null
 }
 
-export function rebindCanonicalUrl(
-  db: Database.Database,
-  id: number,
-  htmlUrl: string,
-  at = new Date().toISOString(),
-): CanonicalRebindResult {
+export function rebindCanonicalUrl(db: Database, id: number, htmlUrl: string, at = new Date().toISOString()): CanonicalRebindResult {
   if (!htmlUrl.trim()) throw new Error('Canonical URL must not be blank')
 
   return db.transaction(() => {
@@ -260,7 +255,7 @@ export function rebindCanonicalUrl(
   })()
 }
 
-export function deleteCanonicalRows(db: Database.Database, id: number, htmlUrl: string): number | null {
+export function deleteCanonicalRows(db: Database, id: number, htmlUrl: string): number | null {
   return db.transaction(() => {
     const duplicate = db
       .prepare('SELECT id FROM repositories WHERE html_url = ? COLLATE NOCASE AND id != ? ORDER BY id LIMIT 1')
@@ -271,17 +266,17 @@ export function deleteCanonicalRows(db: Database.Database, id: number, htmlUrl: 
   })()
 }
 
-export function getRepositoryById(db: Database.Database, id: number): RepositoryRow | null {
+export function getRepositoryById(db: Database, id: number): RepositoryRow | null {
   return (db.prepare('SELECT * FROM repositories WHERE id = ?').get(id) as RepositoryRow | undefined) ?? null
 }
 
-export function listForEnrichment(db: Database.Database, cursor: number, limit: number): RepositoryRow[] {
+export function listForEnrichment(db: Database, cursor: number, limit: number): RepositoryRow[] {
   if (!Number.isSafeInteger(cursor) || cursor < 0) throw new Error('cursor must be a nonnegative integer')
   if (!Number.isSafeInteger(limit) || limit <= 0) throw new Error('limit must be a positive integer')
   return db.prepare('SELECT * FROM repositories WHERE id > ? ORDER BY id LIMIT ?').all(cursor, limit) as RepositoryRow[]
 }
 
-export function listForHealthCheck(db: Database.Database, at = new Date().toISOString()): RepositoryRow[] {
+export function listForHealthCheck(db: Database, at = new Date().toISOString()): RepositoryRow[] {
   const cutoff = new Date(Date.parse(at) - BLOCKED_REPOSITORY_RECHECK_INTERVAL_MS).toISOString()
   return db
     .prepare(`
@@ -297,7 +292,7 @@ export function listForHealthCheck(db: Database.Database, at = new Date().toISOS
     .all(cutoff, cutoff) as RepositoryRow[]
 }
 
-export function recordHealthCheck(db: Database.Database, id: number, at: string, canonicalUrl?: string): number {
+export function recordHealthCheck(db: Database, id: number, at: string, canonicalUrl?: string): number {
   return db.transaction(() => {
     let keepId = id
     if (canonicalUrl) {
@@ -322,7 +317,7 @@ export function hasCanonicalIdentity(row: PublishableRepository): boolean {
   return owner_url === `https://github.com/${owner}` && html_url === `${owner_url}/${repo_name}`
 }
 
-export function listCoreComplete(db: Database.Database): PublishableRepository[] {
+export function listCoreComplete(db: Database): PublishableRepository[] {
   return db
     .prepare(`
     SELECT r.id, r.html_url, r.stargazers_count, r.forks_count, r.subscribers_count,
@@ -353,14 +348,14 @@ export function isPublishableRepository(row: PublishableRepository): boolean {
   )
 }
 
-export function listPublishable(db: Database.Database): PublishableRepository[] {
+export function listPublishable(db: Database): PublishableRepository[] {
   return listCoreComplete(db).filter(isPublishableRepository)
 }
 
 export const BLOCKED_REPOSITORY_RECHECK_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000
 
 export function markRepositoryBlocked(
-  db: Database.Database,
+  db: Database,
   id: number,
   reason: string,
   blockedAt = new Date().toISOString(),
@@ -385,7 +380,7 @@ export function markRepositoryBlocked(
   )
 }
 
-export function clearRepositoryBlocked(db: Database.Database, id: number): void {
+export function clearRepositoryBlocked(db: Database, id: number): void {
   const row = getRepositoryById(db, id)
   if (!row) return
   db.prepare(`
@@ -405,7 +400,7 @@ export function isRepositoryBlockedWithinTTL(row: Pick<RepositoryRow, 'blocked_a
 }
 
 export function isBlockedRepositoryCandidate(
-  db: Database.Database,
+  db: Database,
   htmlUrl: string,
   githubNodeId?: string | null,
   at = new Date().toISOString(),

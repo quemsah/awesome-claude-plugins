@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest'
+import { expect, it } from 'bun:test'
 import { loadRepositoryManifest, repositoryManifestErrorMessage } from './repositoryManifest.ts'
 
 it.each(['.claude-plugin/marketplace.json', '.claude-plugin/plugin.json'])(

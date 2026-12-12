@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest'
+import { expect, it } from 'bun:test'
 import type { PublishableRepository } from '../storage/repositories.js'
 import { renderReadme } from './readme.js'
 

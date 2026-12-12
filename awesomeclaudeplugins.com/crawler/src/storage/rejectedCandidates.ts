@@ -1,9 +1,9 @@
-import type Database from 'better-sqlite3'
+import type { Database } from 'bun:sqlite'
 
 export const REPOSITORY_ELIGIBILITY_VERSION = 2
 
 /** Rejections are durable across runs, independent of deleted repository rows. */
-export function recordRejectedCandidate(db: Database.Database, htmlUrl: string, githubNodeId: string | null, rejectedAt: string): void {
+export function recordRejectedCandidate(db: Database, htmlUrl: string, githubNodeId: string | null, rejectedAt: string): void {
   db.prepare(`
     INSERT INTO rejected_repository_candidates (html_url, github_node_id, rejected_at, eligibility_version)
     VALUES (?, ?, ?, ?)
@@ -17,7 +17,7 @@ export function recordRejectedCandidate(db: Database.Database, htmlUrl: string, 
 /** Allow a previously rejected repository to be retried only after GitHub reports a newer push.
  * A missing push timestamp means it has no evidence of changed marketplace content. */
 export function isUnchangedRejectedCandidate(
-  db: Database.Database,
+  db: Database,
   htmlUrl: string,
   githubNodeId: string | null | undefined,
   pushedAt: string | null | undefined,

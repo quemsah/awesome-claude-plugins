@@ -1,6 +1,6 @@
+import { expect, it } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { parseStandalonePlugin, StandalonePluginFormatError, toStandaloneCatalogManifest } from '@awesome-claude-plugins/catalog-contract'
-import { expect, it } from 'vitest'
 import { MarketplaceFormatError, parseMarketplace } from './marketplace.js'
 
 it('accepts minimal and non-kebab-case manifests without marketplace metadata', () => {
@@ -8,12 +8,21 @@ it('accepts minimal and non-kebab-case manifests without marketplace metadata', 
   expect(() => parseMarketplace({ name: 'reviewer' })).toThrow(MarketplaceFormatError)
 })
 
-it.each([null, [], {}, { name: '' }, { name: '  ' }, { name: 1 }, { name: 'x'.repeat(161) }, { name: 'x\ny' }, { name: '\ud800' }])(
-  'rejects invalid standalone identity %j',
-  (value) => {
+it('rejects invalid standalone identities', () => {
+  for (const value of [
+    null,
+    [],
+    {},
+    { name: '' },
+    { name: '  ' },
+    { name: 1 },
+    { name: 'x'.repeat(161) },
+    { name: 'x\ny' },
+    { name: '\ud800' },
+  ]) {
     expect(() => parseStandalonePlugin(value)).toThrow(StandalonePluginFormatError)
-  },
-)
+  }
+})
 
 it('normalizes a validated plugin at repository root without trusting a source override', () => {
   const manifest = parseStandalonePlugin({ name: 'reviewer', source: 'https://untrusted.example', metadata: { custom: true } })

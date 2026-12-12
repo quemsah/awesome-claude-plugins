@@ -1,9 +1,9 @@
-import type Database from 'better-sqlite3'
+import type { Database } from 'bun:sqlite'
 
 export type DiscoverySource = 'code_search' | 'repo_search'
 
 export function recordDiscoveryCandidate(
-  db: Database.Database,
+  db: Database,
   runId: string,
   repositoryId: number,
   source: DiscoverySource,
@@ -15,7 +15,7 @@ export function recordDiscoveryCandidate(
   `).run(runId, repositoryId, source, queryId)
 }
 
-export function discoveryYield(db: Database.Database, runId: string, source?: DiscoverySource) {
+export function discoveryYield(db: Database, runId: string, source?: DiscoverySource) {
   return db
     .prepare(`
     SELECT COUNT(*) AS uniqueCandidates,

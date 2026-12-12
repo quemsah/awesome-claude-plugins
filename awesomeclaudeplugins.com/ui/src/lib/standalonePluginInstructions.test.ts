@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest'
+import { expect, it } from 'bun:test'
 import { getStandalonePluginLoadInstructions } from './standalonePluginInstructions.ts'
 
 it('loads a validated repository checkout for one session', () => {

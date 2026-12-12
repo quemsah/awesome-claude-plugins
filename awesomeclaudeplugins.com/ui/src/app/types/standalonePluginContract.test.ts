@@ -1,6 +1,6 @@
+import { expect, it } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { parseStandalonePlugin, toStandaloneCatalogManifest } from '@awesome-claude-plugins/catalog-contract'
-import { expect, it } from 'vitest'
 import { getStandalonePluginForDisplay } from './plugin.type.ts'
 
 it('shares the crawler standalone identity contract and root source', () => {

@@ -1,8 +1,8 @@
+import type { Database } from 'bun:sqlite'
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { calculateCatalogFingerprint, type SnapshotManifest } from '@awesome-claude-plugins/catalog-snapshot'
-import type Database from 'better-sqlite3'
 import { formatPublicCatalogRecord, renderMarkdownPaths, renderRepos, renderStats } from '../output/catalogSnapshot.js'
 import { getHistoricalStats } from '../output/publicCatalog.js'
 import { renderReadme } from '../output/readme.js'
@@ -105,7 +105,7 @@ export class PublicationError extends Error {
   }
 }
 
-function recordArtifactFailure(db: Database.Database, runId: string, code: string): void {
+function recordArtifactFailure(db: Database, runId: string, code: string): void {
   try {
     markArtifactFailed(db, runId, code)
   } catch {
@@ -141,7 +141,7 @@ function savedDraft(run: RunRow): RunDraft {
   return draft
 }
 
-function publishedCommit(db: Database.Database, runId: string): string {
+function publishedCommit(db: Database, runId: string): string {
   return databaseResult(() =>
     db.transaction(() => {
       const run = getRun(db, runId)
@@ -214,7 +214,7 @@ function filesForDraftHash(savedHash: string, snapshot: RenderedSnapshot): GitSn
 }
 
 function getHistoricalRecoverySnapshots(
-  db: Database.Database,
+  db: Database,
   draft: StatsRecord,
   repositories: readonly PublishableRepository[],
   readme: string,
@@ -245,7 +245,7 @@ function getHistoricalRecoverySnapshots(
 }
 
 function renderFiles(
-  db: Database.Database,
+  db: Database,
   draft: StatsRecord,
   repositories: readonly PublishableRepository[] = listPublishable(db),
   options?: {
@@ -299,7 +299,7 @@ function renderFiles(
   }
 }
 
-export function hasArtifactTable(db: Database.Database): boolean {
+export function hasArtifactTable(db: Database): boolean {
   try {
     const row = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='artifact_publications'").get()
     return Boolean(row)
@@ -324,7 +324,7 @@ function resolveDefaultPaths(runId?: string): { outputPath: string; pointerPath:
 }
 
 export function resolveArtifactPaths(
-  options?: { artifactOutputPath?: string; releasePointerPath?: string },
+  options?: { artifactOutputPath?: string | null; releasePointerPath?: string },
   runId?: string,
 ): {
   outputPath: string
@@ -336,6 +336,9 @@ export function resolveArtifactPaths(
       pointerPath: formatTemplate(options.releasePointerPath, runId),
     }
   }
+
+  // Explicit legacy fixtures must never fall back to the real catalog paths.
+  if (options?.artifactOutputPath === null) return null
 
   const defaultPaths = resolveDefaultPaths(runId)
   if (process.env.CATALOG_SQLITE_OUTPUT_PATH || process.env.CATALOG_RELEASE_PATH) {
@@ -356,7 +359,7 @@ export function resolveArtifactPaths(
     }
   }
 
-  if (process.env.VITEST || process.env.NODE_ENV === 'test') {
+  if (process.env.NODE_ENV === 'test') {
     return null
   }
 
@@ -376,10 +379,10 @@ export function resolveArtifactPaths(
  * Re-entering with another clock value checks the existing draft rather than replacing it.
  */
 export function prepareDraft(
-  db: Database.Database,
+  db: Database,
   runId: string,
   now: Date,
-  options?: { artifactOutputPath?: string; releasePointerPath?: string; allowLegacyJsonPublication?: boolean },
+  options?: { artifactOutputPath?: string | null; releasePointerPath?: string; allowLegacyJsonPublication?: boolean },
 ): RunDraft {
   return databaseResult(() =>
     db.transaction(() => {
@@ -417,12 +420,12 @@ export function prepareDraft(
 }
 
 function attachArtifactToDraft(
-  db: Database.Database,
+  db: Database,
   runId: string,
   now: Date,
   draft: RunDraft,
   snapshot: RenderedSnapshot,
-  options?: { artifactOutputPath?: string; releasePointerPath?: string },
+  options?: { artifactOutputPath?: string | null; releasePointerPath?: string },
 ): void {
   const paths = resolveArtifactPaths(options, runId)
   if (!paths) return
@@ -500,9 +503,9 @@ function validatePointerMatchesPublication(pointerRaw: string, publication: Arti
 }
 
 function resolveCheckedReleasePointer(
-  db: Database.Database,
+  db: Database,
   runId: string,
-  options?: { artifactOutputPath?: string; releasePointerPath?: string },
+  options?: { artifactOutputPath?: string | null; releasePointerPath?: string },
   currentFingerprint?: string,
 ): string | null {
   if (!hasArtifactTable(db)) return null
@@ -525,10 +528,10 @@ function resolveCheckedReleasePointer(
 }
 
 function precheckPublicationDraft(
-  db: Database.Database,
+  db: Database,
   runId: string,
   draft: RunDraft,
-  options?: { artifactOutputPath?: string; releasePointerPath?: string; allowLegacyJsonPublication?: boolean },
+  options?: { artifactOutputPath?: string | null; releasePointerPath?: string; allowLegacyJsonPublication?: boolean },
 ): void {
   databaseResult(() =>
     db.transaction(() => {
@@ -556,9 +559,9 @@ function precheckPublicationDraft(
 }
 
 function checkedSnapshot(
-  db: Database.Database,
+  db: Database,
   runId: string,
-  options?: { artifactOutputPath?: string; releasePointerPath?: string; allowLegacyJsonPublication?: boolean },
+  options?: { artifactOutputPath?: string | null; releasePointerPath?: string; allowLegacyJsonPublication?: boolean },
 ): { draft: RunDraft; files: GitSnapshotFiles; pending: string | null } {
   return databaseResult(() =>
     db.transaction(() => {
@@ -585,11 +588,15 @@ function checkedSnapshot(
   )
 }
 
-export function readDraftSnapshot(db: Database.Database, runId: string): GitSnapshotFiles {
-  return checkedSnapshot(db, runId).files
+export function readDraftSnapshot(
+  db: Database,
+  runId: string,
+  options?: { artifactOutputPath?: string | null; releasePointerPath?: string; allowLegacyJsonPublication?: boolean },
+): GitSnapshotFiles {
+  return checkedSnapshot(db, runId, options).files
 }
 
-function recordPublication(db: Database.Database, runId: string, draft: RunDraft, sha: string, owner: string, publishedAt: string): void {
+function recordPublication(db: Database, runId: string, draft: RunDraft, sha: string, owner: string, publishedAt: string): void {
   try {
     markPublished(
       db,
@@ -613,7 +620,7 @@ function recordPublication(db: Database.Database, runId: string, draft: RunDraft
   }
 }
 
-function rememberPending(db: Database.Database, runId: string, sha: string, previousSha: string | null): void {
+function rememberPending(db: Database, runId: string, sha: string, previousSha: string | null): void {
   try {
     if (!setPendingCommit(db, runId, sha, previousSha)) throw new Error('Run is no longer completed')
   } catch {
@@ -621,7 +628,7 @@ function rememberPending(db: Database.Database, runId: string, sha: string, prev
   }
 }
 
-function forgetPending(db: Database.Database, runId: string, sha: string): void {
+function forgetPending(db: Database, runId: string, sha: string): void {
   try {
     if (!clearPendingCommit(db, runId, sha)) throw new Error('Pending commit changed before Git rejection was recorded')
   } catch {
@@ -660,7 +667,7 @@ function validatePublication(run: RunRow | null, options: { writeEnabled?: boole
   return { run, draft: savedDraft(run) }
 }
 
-function claimPublishLease(db: Database.Database, runId: string, owner: string, recover: boolean | undefined): void {
+function claimPublishLease(db: Database, runId: string, owner: string, recover: boolean | undefined): void {
   try {
     claimPublicationLease(db, runId, owner, recover)
   } catch (error) {
@@ -670,14 +677,14 @@ function claimPublishLease(db: Database.Database, runId: string, owner: string, 
 }
 
 async function resumePendingCommit(
-  db: Database.Database,
+  db: Database,
   git: GitHubGit,
   runId: string,
   run: RunRow,
   draft: RunDraft,
   owner: string,
   now: () => Date,
-  options?: { artifactOutputPath?: string; releasePointerPath?: string },
+  options?: { artifactOutputPath?: string | null; releasePointerPath?: string },
 ): Promise<string | { snapshot: ReturnType<typeof checkedSnapshot> }> {
   if (run.pending_commit_sha && (await reachable(git, run.pending_commit_sha))) {
     recordPublication(db, runId, draft, run.pending_commit_sha, owner, now().toISOString())
@@ -703,7 +710,7 @@ function datasetCommitMessage(draftDate: string): string {
 }
 
 async function createAndPublishSnapshot(
-  db: Database.Database,
+  db: Database,
   git: GitHubGit,
   runId: string,
   owner: string,
@@ -737,7 +744,7 @@ async function createAndPublishSnapshot(
   throw new PublicationError('git_conflict')
 }
 
-function releaseUnpublishedLease(db: Database.Database, runId: string, owner: string): void {
+function releaseUnpublishedLease(db: Database, runId: string, owner: string): void {
   const current = databaseResult(() => getRun(db, runId))
   if (current?.status === 'completed' && current.pending_commit_sha === null) {
     databaseResult(() => releasePublicationLease(db, runId, owner))
@@ -747,7 +754,7 @@ function releaseUnpublishedLease(db: Database.Database, runId: string, owner: st
 function verifyFinalPublication(
   paths: { outputPath: string; pointerPath: string },
   finalPublication: NonNullable<ReturnType<typeof getArtifactPublication>>,
-  db: Database.Database,
+  db: Database,
 ): void {
   if (finalPublication.state !== 'uploaded') {
     throw new PublicationError('snapshot_invalid', undefined, { stage: 'verify_release', code: 'NOT_UPLOADED' })
@@ -773,7 +780,7 @@ function verifyFinalPublication(
 }
 
 async function uploadPublicationAsset(
-  db: Database.Database,
+  db: Database,
   git: GitHubGit,
   runId: string,
   paths: { outputPath: string; pointerPath: string },
@@ -837,7 +844,7 @@ function validateArtifactRequirement(
   paths: { outputPath: string; pointerPath: string } | null,
   options: { allowLegacyJsonPublication?: boolean; requireArtifactPublication?: boolean },
 ): void {
-  const isTestEnv = Boolean(process.env.VITEST || process.env.NODE_ENV === 'test')
+  const isTestEnv = process.env.NODE_ENV === 'test'
   const requireArtifact = options.requireArtifactPublication ?? (!isTestEnv && !options.allowLegacyJsonPublication)
   if (!paths && requireArtifact) {
     throw new PublicationError('snapshot_invalid', undefined, { stage: 'resolve_paths', code: 'PATHS_MISSING' })
@@ -845,7 +852,7 @@ function validateArtifactRequirement(
 }
 
 function ensurePreparedPublication(
-  db: Database.Database,
+  db: Database,
   runId: string,
   paths: { outputPath: string; pointerPath: string },
   prepared: RunDraft,
@@ -874,12 +881,12 @@ function ensurePreparedPublication(
 }
 
 async function publishArtifactRelease(
-  db: Database.Database,
+  db: Database,
   git: GitHubGit,
   runId: string,
   prepared: RunDraft,
   options: {
-    artifactOutputPath?: string
+    artifactOutputPath?: string | null
     releasePointerPath?: string
     allowLegacyJsonPublication?: boolean
     requireArtifactPublication?: boolean
@@ -905,14 +912,14 @@ async function publishArtifactRelease(
 }
 
 export async function publishRun(
-  db: Database.Database,
+  db: Database,
   git: GitHubGit,
   runId: string,
   options: {
     writeEnabled?: boolean
     recover?: boolean
     now?: () => Date
-    artifactOutputPath?: string
+    artifactOutputPath?: string | null
     releasePointerPath?: string
     allowLegacyJsonPublication?: boolean
     requireArtifactPublication?: boolean

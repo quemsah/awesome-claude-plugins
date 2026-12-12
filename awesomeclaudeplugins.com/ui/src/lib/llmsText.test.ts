@@ -1,6 +1,6 @@
 /** biome-ignore-all lint/style/useNamingConvention: Test assertion mirrors catalog field names. */
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'bun:test'
 import { GET as feedJson } from '../app/feed.json/route.ts'
 import { GET as llmsTxt } from '../app/llms.txt/route.ts'
 import { getCanonicalCatalogRepos, searchCatalogRepos } from './catalog.ts'

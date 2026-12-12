@@ -1,8 +1,9 @@
-import type Database from 'better-sqlite3'
+import type { Database } from 'bun:sqlite'
+import { sqlitePragma } from '@awesome-claude-plugins/catalog-snapshot/sqlitePragma'
 
 const schemaVersion = 25
 
-function createSchema(db: Database.Database): void {
+function createSchema(db: Database): void {
   db.exec(`
     CREATE TABLE repositories (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -61,7 +62,7 @@ function createSchema(db: Database.Database): void {
   `)
 }
 
-function migrateTo2(db: Database.Database): void {
+function migrateTo2(db: Database): void {
   db.exec(`
     ALTER TABLE runs ADD COLUMN draft_date TEXT;
     ALTER TABLE runs ADD COLUMN draft_id INTEGER CHECK(draft_id > 0);
@@ -71,7 +72,7 @@ function migrateTo2(db: Database.Database): void {
   `)
 }
 
-function migrateTo3(db: Database.Database): void {
+function migrateTo3(db: Database): void {
   const pending = db.prepare('SELECT run_id, status FROM runs WHERE pending_commit_sha IS NOT NULL').all() as {
     run_id: string
     status: string
@@ -105,7 +106,7 @@ type RepositoryMigrationRow = {
   plugins_count: number | null
 }
 
-function migrateDuplicateGroup(db: Database.Database, htmlUrl: string): void {
+function migrateDuplicateGroup(db: Database, htmlUrl: string): void {
   const rows = db
     .prepare(`
       SELECT id, html_url, stargazers_count, forks_count, subscribers_count, description, owner, owner_url,
@@ -159,7 +160,7 @@ function migrateDuplicateGroup(db: Database.Database, htmlUrl: string): void {
   )
 }
 
-function migrateTo4(db: Database.Database): void {
+function migrateTo4(db: Database): void {
   const duplicateGroups = db
     .prepare(`
       SELECT html_url
@@ -180,32 +181,32 @@ function migrateTo4(db: Database.Database): void {
   `)
 }
 
-function migrateTo5(db: Database.Database): void {
+function migrateTo5(db: Database): void {
   db.exec(`
     ALTER TABLE repositories ADD COLUMN marketplace_etag TEXT;
     PRAGMA user_version = 5;
   `)
 }
 
-function hasColumn(db: Database.Database, name: string): boolean {
-  return (db.pragma('table_info(repositories)') as Array<{ name: string }>).some((column) => column.name === name)
+function hasColumn(db: Database, name: string): boolean {
+  return (sqlitePragma(db, 'table_info(repositories)') as Array<{ name: string }>).some((column) => column.name === name)
 }
 
-function migrateTo6(db: Database.Database): void {
+function migrateTo6(db: Database): void {
   for (const column of ['github_node_id', 'marketplace_oid', 'repository_etag']) {
     if (!hasColumn(db, column)) db.exec(`ALTER TABLE repositories ADD COLUMN ${column} TEXT`)
   }
-  db.pragma('user_version = 6')
+  sqlitePragma(db, 'user_version = 6')
 }
 
-function migrateTo7(db: Database.Database): void {
+function migrateTo7(db: Database): void {
   if (!hasColumn(db, 'marketplace_parser_version')) {
     db.exec('ALTER TABLE repositories ADD COLUMN marketplace_parser_version INTEGER CHECK(marketplace_parser_version >= 1)')
   }
-  db.pragma('user_version = 7')
+  sqlitePragma(db, 'user_version = 7')
 }
 
-function migrateTo8(db: Database.Database): void {
+function migrateTo8(db: Database): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS discovery_ranges (
       root_start INTEGER NOT NULL CHECK(root_start >= 0),
@@ -218,11 +219,11 @@ function migrateTo8(db: Database.Database): void {
   `)
 }
 
-function hasRunColumn(db: Database.Database, name: string): boolean {
-  return (db.pragma('table_info(runs)') as Array<{ name: string }>).some((column) => column.name === name)
+function hasRunColumn(db: Database, name: string): boolean {
+  return (sqlitePragma(db, 'table_info(runs)') as Array<{ name: string }>).some((column) => column.name === name)
 }
 
-function migrateTo9(db: Database.Database): void {
+function migrateTo9(db: Database): void {
   if (!hasRunColumn(db, 'phase')) {
     db.exec(`
       ALTER TABLE runs ADD COLUMN phase TEXT NOT NULL DEFAULT 'startup'
@@ -242,7 +243,7 @@ function migrateTo9(db: Database.Database): void {
   `)
 }
 
-function migrateTo10(db: Database.Database): void {
+function migrateTo10(db: Database): void {
   if (!hasRunColumn(db, 'phase')) {
     db.exec(`
       ALTER TABLE runs ADD COLUMN phase TEXT NOT NULL DEFAULT 'startup'
@@ -262,10 +263,10 @@ function migrateTo10(db: Database.Database): void {
   if (!hasColumn(db, 'marketplace_failed_parser_version')) {
     db.exec('ALTER TABLE repositories ADD COLUMN marketplace_failed_parser_version INTEGER CHECK(marketplace_failed_parser_version >= 1)')
   }
-  db.pragma('user_version = 10')
+  sqlitePragma(db, 'user_version = 10')
 }
 
-function migrateTo11(db: Database.Database): void {
+function migrateTo11(db: Database): void {
   if (hasColumn(db, 'plugins_count')) {
     if (hasColumn(db, 'marketplace_etag')) {
       db.exec(`
@@ -277,10 +278,10 @@ function migrateTo11(db: Database.Database): void {
       db.exec('UPDATE repositories SET plugins_count = NULL WHERE plugins_count IS NOT NULL')
     }
   }
-  db.pragma('user_version = 11')
+  sqlitePragma(db, 'user_version = 11')
 }
 
-function migrateTo12(db: Database.Database): void {
+function migrateTo12(db: Database): void {
   db.exec(`
     ALTER TABLE discovery_ranges RENAME TO discovery_ranges_v10;
     CREATE TABLE discovery_ranges (
@@ -300,7 +301,7 @@ function migrateTo12(db: Database.Database): void {
   `)
 }
 
-function migrateTo13(db: Database.Database): void {
+function migrateTo13(db: Database): void {
   if (hasColumn(db, 'plugins_count')) {
     if (hasColumn(db, 'marketplace_etag')) {
       db.exec('UPDATE repositories SET plugins_count = NULL, marketplace_etag = NULL WHERE plugins_count IS NOT NULL')
@@ -308,10 +309,10 @@ function migrateTo13(db: Database.Database): void {
       db.exec('UPDATE repositories SET plugins_count = NULL WHERE plugins_count IS NOT NULL')
     }
   }
-  db.pragma('user_version = 13')
+  sqlitePragma(db, 'user_version = 13')
 }
 
-function migrateTo14(db: Database.Database): void {
+function migrateTo14(db: Database): void {
   if (!hasColumn(db, 'catalog_updated_at')) db.exec('ALTER TABLE repositories ADD COLUMN catalog_updated_at TEXT')
   db.exec(`
     UPDATE repositories
@@ -347,7 +348,7 @@ function migrateTo14(db: Database.Database): void {
   `)
 }
 
-function migrateTo15(db: Database.Database): void {
+function migrateTo15(db: Database): void {
   if (!hasColumn(db, 'plugins_json')) db.exec('ALTER TABLE repositories ADD COLUMN plugins_json TEXT')
   // Plugin descriptions are part of the public catalog and must advance its sitemap lastmod.
   db.exec(`
@@ -360,11 +361,11 @@ function migrateTo15(db: Database.Database): void {
       WHERE id = NEW.id;
     END;
   `)
-  db.pragma('user_version = 15')
+  sqlitePragma(db, 'user_version = 15')
 }
 
 /** Preserve existing discovery times while adding nullable GitHub metadata. */
-function migrateTo16(db: Database.Database): void {
+function migrateTo16(db: Database): void {
   if (!hasColumn(db, 'license')) db.exec('ALTER TABLE repositories ADD COLUMN license TEXT')
   if (!hasColumn(db, 'archived')) db.exec('ALTER TABLE repositories ADD COLUMN archived INTEGER CHECK(archived IN (0, 1))')
   db.exec(`
@@ -375,10 +376,10 @@ function migrateTo16(db: Database.Database): void {
       UPDATE repositories SET catalog_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = NEW.id;
     END;
   `)
-  db.pragma('user_version = 16')
+  sqlitePragma(db, 'user_version = 16')
 }
 
-function migrateTo17(db: Database.Database): void {
+function migrateTo17(db: Database): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS repository_search_partitions (
       query_version INTEGER NOT NULL CHECK(query_version >= 1),
@@ -409,18 +410,18 @@ function migrateTo17(db: Database.Database): void {
   `)
 }
 
-function migrateTo18(db: Database.Database): void {
-  const partitionColumns = db.pragma('table_info(repository_search_partitions)') as Array<{ name: string }>
+function migrateTo18(db: Database): void {
+  const partitionColumns = sqlitePragma(db, 'table_info(repository_search_partitions)') as Array<{ name: string }>
   if (!partitionColumns.some(({ name }) => name === 'next_page')) {
     db.exec(`
       ALTER TABLE repository_search_partitions ADD COLUMN next_page INTEGER NOT NULL DEFAULT 1
         CHECK(next_page BETWEEN 1 AND 11);
     `)
   }
-  db.pragma('user_version = 18')
+  sqlitePragma(db, 'user_version = 18')
 }
 
-function migrateTo19(db: Database.Database): void {
+function migrateTo19(db: Database): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS rejected_repository_candidates (
       html_url TEXT NOT NULL PRIMARY KEY COLLATE NOCASE,
@@ -433,7 +434,7 @@ function migrateTo19(db: Database.Database): void {
   `)
 }
 
-function migrateTo20(db: Database.Database): void {
+function migrateTo20(db: Database): void {
   if (hasColumn(db, 'plugins_count')) {
     db.exec(`
       UPDATE repositories
@@ -441,10 +442,10 @@ function migrateTo20(db: Database.Database): void {
       WHERE plugins_count > 30;
     `)
   }
-  db.pragma('user_version = 20')
+  sqlitePragma(db, 'user_version = 20')
 }
 
-function migrateTo21(db: Database.Database): void {
+function migrateTo21(db: Database): void {
   if (!hasColumn(db, 'last_health_check_at')) db.exec('ALTER TABLE repositories ADD COLUMN last_health_check_at TEXT')
   db.exec(`
     CREATE INDEX IF NOT EXISTS repositories_health_queue ON repositories(last_health_check_at, id);
@@ -452,13 +453,13 @@ function migrateTo21(db: Database.Database): void {
   `)
 }
 
-function migrateTo22(db: Database.Database): void {
+function migrateTo22(db: Database): void {
   if (!hasColumn(db, 'manifest_kind'))
     db.exec("ALTER TABLE repositories ADD COLUMN manifest_kind TEXT CHECK(manifest_kind IN ('marketplace', 'standalone-plugin'))")
   if (!hasColumn(db, 'plugin_manifest_etag')) db.exec('ALTER TABLE repositories ADD COLUMN plugin_manifest_etag TEXT')
   if (!hasColumn(db, 'plugin_manifest_parser_version'))
     db.exec('ALTER TABLE repositories ADD COLUMN plugin_manifest_parser_version INTEGER CHECK(plugin_manifest_parser_version >= 1)')
-  const columns = db.pragma('table_info(rejected_repository_candidates)') as Array<{ name: string }>
+  const columns = sqlitePragma(db, 'table_info(rejected_repository_candidates)') as Array<{ name: string }>
   if (!columns.some(({ name }) => name === 'eligibility_version'))
     db.exec('ALTER TABLE rejected_repository_candidates ADD COLUMN eligibility_version INTEGER NOT NULL DEFAULT 1')
   // Legacy fixtures can already contain the v22 trigger; remove it before the
@@ -471,14 +472,14 @@ function migrateTo22(db: Database.Database): void {
   db.exec(`CREATE TRIGGER IF NOT EXISTS repositories_manifest_kind_timestamp_after_update
     AFTER UPDATE OF manifest_kind ON repositories WHEN OLD.manifest_kind IS NOT NEW.manifest_kind
     BEGIN UPDATE repositories SET catalog_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = NEW.id; END;`)
-  db.pragma('user_version = 22')
+  sqlitePragma(db, 'user_version = 22')
 }
 
-function hasArtifactPubColumn(db: Database.Database, name: string): boolean {
-  return (db.pragma('table_info(artifact_publications)') as Array<{ name: string }>).some((column) => column.name === name)
+function hasArtifactPubColumn(db: Database, name: string): boolean {
+  return (sqlitePragma(db, 'table_info(artifact_publications)') as Array<{ name: string }>).some((column) => column.name === name)
 }
 
-function migrateTo23(db: Database.Database): void {
+function migrateTo23(db: Database): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS artifact_publications (
       run_id TEXT PRIMARY KEY REFERENCES runs(run_id),
@@ -497,17 +498,17 @@ function migrateTo23(db: Database.Database): void {
   `)
 }
 
-function migrateTo24(db: Database.Database): void {
+function migrateTo24(db: Database): void {
   if (!hasArtifactPubColumn(db, 'artifact_url')) db.exec('ALTER TABLE artifact_publications ADD COLUMN artifact_url TEXT')
   if (!hasArtifactPubColumn(db, 'release_pointer')) db.exec('ALTER TABLE artifact_publications ADD COLUMN release_pointer TEXT')
   db.exec('PRAGMA user_version = 24;')
 }
 
-function hasRepoColumn(db: Database.Database, name: string): boolean {
-  return (db.pragma('table_info(repositories)') as Array<{ name: string }>).some((column) => column.name === name)
+function hasRepoColumn(db: Database, name: string): boolean {
+  return (sqlitePragma(db, 'table_info(repositories)') as Array<{ name: string }>).some((column) => column.name === name)
 }
 
-function migrateTo25(db: Database.Database): void {
+function migrateTo25(db: Database): void {
   if (!hasRepoColumn(db, 'blocked_at')) db.exec('ALTER TABLE repositories ADD COLUMN blocked_at TEXT')
   if (!hasRepoColumn(db, 'blocked_reason')) db.exec('ALTER TABLE repositories ADD COLUMN blocked_reason TEXT')
   db.exec(`
@@ -517,7 +518,7 @@ function migrateTo25(db: Database.Database): void {
 }
 
 // Keep the migration sequence explicit while avoiding a growing chain of conditional branches.
-const migrations: readonly ((db: Database.Database) => void)[] = [
+const migrations: readonly ((db: Database) => void)[] = [
   migrateTo2,
   migrateTo3,
   migrateTo4,
@@ -544,15 +545,15 @@ const migrations: readonly ((db: Database.Database) => void)[] = [
   migrateTo25,
 ]
 
-function migrateSchema(db: Database.Database, version: number): void {
+function migrateSchema(db: Database, version: number): void {
   if (version === 0) createSchema(db)
   for (const [index, migrate] of migrations.entries()) {
     if (version < index + 2) migrate(db)
   }
 }
 
-export function initializeSchema(db: Database.Database): void {
-  const version = db.pragma('user_version', { simple: true }) as number
+export function initializeSchema(db: Database): void {
+  const version = sqlitePragma(db, 'user_version', { simple: true }) as number
   if (version > schemaVersion) throw new Error(`Unsupported SQLite schema version: ${version}`)
   if (version === schemaVersion) return
   db.transaction(() => migrateSchema(db, version))()

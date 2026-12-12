@@ -42,8 +42,6 @@ jobs:
               - 'awesomeclaudeplugins.com/bunfig.toml'
               - 'awesomeclaudeplugins.com/.bun-version'
               - 'awesomeclaudeplugins.com/.npmrc'
-              - 'awesomeclaudeplugins.com/.nvmrc'
-              - 'awesomeclaudeplugins.com/.node-version'
               - '.github/workflows/ci.yml'
             crawler:
               - 'awesomeclaudeplugins.com/crawler/**'
@@ -59,8 +57,6 @@ jobs:
               - 'awesomeclaudeplugins.com/bunfig.toml'
               - 'awesomeclaudeplugins.com/.bun-version'
               - 'awesomeclaudeplugins.com/.npmrc'
-              - 'awesomeclaudeplugins.com/.nvmrc'
-              - 'awesomeclaudeplugins.com/.node-version'
               - '.github/workflows/ci.yml'
 
   app:
@@ -78,11 +74,6 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      - name: Setup Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: awesomeclaudeplugins.com/ui/.nvmrc
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
@@ -149,12 +140,12 @@ jobs:
           key: ${{ runner.os }}-playwright-${{ hashFiles('awesomeclaudeplugins.com/bun.lock') }}
 
       - name: Install Playwright browsers
-        run: bunx --no-install playwright install --with-deps chromium
+        run: bunx --bun --no-install playwright install --with-deps chromium
         working-directory: awesomeclaudeplugins.com/ui
         if: steps.playwright-cache.outputs.cache-hit != 'true'
 
       - name: Ensure Playwright system dependencies
-        run: bunx --no-install playwright install-deps chromium
+        run: bunx --bun --no-install playwright install-deps chromium
         working-directory: awesomeclaudeplugins.com/ui
         if: steps.playwright-cache.outputs.cache-hit == 'true'
 
@@ -195,11 +186,6 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Setup Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: awesomeclaudeplugins.com/crawler/.nvmrc
-
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
@@ -223,6 +209,10 @@ jobs:
 
       - name: Run crawler unit tests
         run: bun run test
+        working-directory: awesomeclaudeplugins.com/crawler
+
+      - name: Check publication tests with a non-test NODE_ENV
+        run: NODE_ENV=development bun test src/publish/publishRun.test.ts
         working-directory: awesomeclaudeplugins.com/crawler
 
       - name: Typecheck crawler shared contract integration

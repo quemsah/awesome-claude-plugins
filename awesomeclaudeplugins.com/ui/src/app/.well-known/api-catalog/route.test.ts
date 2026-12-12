@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'bun:test'
 import { BASE_URL } from '../../../lib/constants.ts'
 import { API_CATALOG_MEDIA_TYPE, API_CATALOG_PROFILE_URI, apiCatalogLinks } from '../../../lib/discovery.ts'
 import { GET } from './route.ts'

@@ -1,5 +1,5 @@
 /** biome-ignore-all lint/style/useNamingConvention: Test fixtures mirror catalog field names. */
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'bun:test'
 import { PluginSchema } from '../app/types/plugin.type.ts'
 import { RepoSchema } from '../schemas/repo.schema.ts'
 import { getMarketplaceAddCommand, getPluginInstallCommand, isPluginInstallCommandVerified } from './installCommand.ts'

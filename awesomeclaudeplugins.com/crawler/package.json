@@ -3,34 +3,28 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "engines": {
-    "node": ">=26.14.0 <27"
-  },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
-    "typecheck": "tsc --noEmit -p tsconfig.typecheck.json",
-    "typecheck:integration": "tsc --noEmit -p tsconfig.integration.json",
-    "lint": "biome check .",
-    "test": "bun run build && vitest run --exclude 'dist/**' --exclude 'test/integration/**'",
-    "test:integration": "vitest run test/integration",
-    "inspect": "node dist/cli.js inspect",
-    "inspect:progress": "node dist/cli.js inspect-progress",
-    "crawl": "node dist/cli.js crawl",
-    "publish": "node dist/cli.js publish",
-    "maintenance": "node dist/cli.js maintenance",
-    "smoke:sqlite": "node scripts/smoke-sqlite.mjs"
+    "build": "bun --bun tsc -p tsconfig.json",
+    "typecheck": "bun --bun tsc --noEmit -p tsconfig.typecheck.json",
+    "typecheck:integration": "bun --bun tsc --noEmit -p tsconfig.integration.json",
+    "lint": "bun --bun biome check .",
+    "test": "bun run build && bun test --path-ignore-patterns='dist/**' --path-ignore-patterns='test/integration/**'",
+    "test:integration": "bun test test/integration",
+    "inspect": "bun dist/cli.js inspect",
+    "inspect:progress": "bun dist/cli.js inspect-progress",
+    "crawl": "bun dist/cli.js crawl",
+    "publish": "bun dist/cli.js publish",
+    "maintenance": "bun dist/cli.js maintenance",
+    "smoke:sqlite": "bun scripts/smoke-sqlite.mjs"
   },
   "dependencies": {
-    "better-sqlite3": "12.11.1",
     "@awesome-claude-plugins/catalog-contract": "workspace:*",
-    "@awesome-claude-plugins/catalog-snapshot": "workspace:*"
+    "@awesome-claude-plugins/catalog-snapshot": "workspace:*",
+    "yaml": "^2.8.1"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.6",
     "@octokit/openapi-types": "^29.0.1",
-    "@types/better-sqlite3": "^7.6.13",
-    "@types/node": "^26.6.12",
-    "typescript": "^6.0.3",
-    "vitest": "^4.1.10"
+    "typescript": "^6.0.3"
   }
 }

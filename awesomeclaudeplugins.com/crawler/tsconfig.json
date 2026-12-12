@@ -8,7 +8,7 @@
     "strict": true,
     "esModuleInterop": true,
     "skipLibCheck": true,
-    "types": ["node"]
+    "types": ["bun"]
   },
   "include": ["src/**/*.ts"],
   "exclude": ["src/**/*.test.ts"]

@@ -1,5 +1,5 @@
-import { createRequire } from 'node:module'
-import type Database from 'better-sqlite3'
+import type { Statement } from 'bun:sqlite'
+import { openSqliteDatabase } from '@awesome-claude-plugins/catalog-snapshot/sqliteDatabase'
 import type { Repo } from '../schemas/repo.schema.ts'
 import { isArchivedRepo } from './repoMetadata.ts'
 import type { SortOption } from './sortOptions.ts'
@@ -39,10 +39,7 @@ export function createCatalogSearchIndex(repos: readonly Repo[]): CatalogSearchI
   const cached = indexes.get(repos)
   if (cached) return cached
 
-  // Do not load the native SQLite addon for browsing-only server requests.
-  // createRequire supports both native Node ESM and the synchronous Next.js server route.
-  const DatabaseConstructor = createRequire(import.meta.url)('better-sqlite3') as typeof Database
-  const db = new DatabaseConstructor(':memory:')
+  const db = openSqliteDatabase(':memory:')
   db.exec(`
     CREATE VIRTUAL TABLE search USING fts5(text, content='', tokenize='unicode61 tokenchars ''+#''', prefix='1 2 3 4');
     CREATE TABLE metadata (
@@ -92,15 +89,15 @@ export function createCatalogSearchIndex(repos: readonly Repo[]): CatalogSearchI
     ALTER TABLE ranks RENAME TO metadata;
   `)
 
-  const totals = db.prepare<[string], { total: number; pluginsCount: number }>(`
+  const totals = db.prepare<{ total: number; pluginsCount: number }, [string]>(`
     SELECT count(*) AS total, coalesce(sum(plugins), 0) AS pluginsCount
     FROM search JOIN metadata ON metadata.id = search.rowid WHERE search MATCH ?
   `)
-  const pages = new Map<SortOption, Database.Statement<[string, number, string, number, number], { id: number; score: number }>>()
+  const pages = new Map<SortOption, Statement<{ id: number; score: number }, [string, number, string, number, number]>>()
   for (const { sort, column } of sorts) {
     pages.set(
       sort,
-      db.prepare(`
+      db.prepare<{ id: number; score: number }, [string, number, string, number, number]>(`
         WITH cutoff AS MATERIALIZED (
           SELECT ${column} AS value FROM search JOIN metadata ON metadata.id = search.rowid WHERE search MATCH ?
           ORDER BY ${column} LIMIT 1 OFFSET ?

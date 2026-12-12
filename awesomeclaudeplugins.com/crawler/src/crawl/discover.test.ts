@@ -1,5 +1,5 @@
-import Database from 'better-sqlite3'
-import { afterEach, expect, it } from 'vitest'
+import { Database } from 'bun:sqlite'
+import { afterEach, expect, it } from 'bun:test'
 import { GitHubClient, GitHubFatalError, type GitHubReader, GitHubTemporaryError, type SearchPage } from '../github/client.js'
 import type { SizeRange } from '../github/sizeRanges.js'
 import { recordRejectedCandidate } from '../storage/rejectedCandidates.js'
@@ -8,7 +8,7 @@ import { beginRun, listRunErrors } from '../storage/runs.js'
 import { initializeSchema } from '../storage/schema.js'
 import { discover } from './discover.js'
 
-const databases: Database.Database[] = []
+const databases: Database[] = []
 
 it('discovers only the exact root standalone manifest and retains its provenance', async () => {
   const db = database()
@@ -76,7 +76,7 @@ it('records capped standalone searches when a size range cannot be split', async
 const firstRange: SizeRange = [0, 150]
 const secondRange: SizeRange = [150, 200]
 
-function database(): Database.Database {
+function database(): Database {
   const db = new Database(':memory:')
   initializeSchema(db)
   beginRun(db, 'run-1', '2026-09-23T00:00:00Z')
@@ -85,7 +85,7 @@ function database(): Database.Database {
 }
 
 afterEach(() => {
-  for (const db of databases.splice(0)) db.close()
+  for (const db of databases.splice(0)) db.close(true)
 })
 
 function item(url: string, description: string | null = null, path = '.claude-plugin/marketplace.json') {
@@ -112,7 +112,7 @@ function reader(search: GitHubReader['searchCode']): GitHubReader {
   }
 }
 
-function errors(db: Database.Database) {
+function errors(db: Database) {
   return listRunErrors(db, 'run-1')
     .filter(({ query_family }) => query_family === 'marketplace_filename_path')
     .map(({ phase, range_start, range_end, error_type }) => ({ phase, range_start, range_end, error_type }))
@@ -162,7 +162,7 @@ it('discovers the original repository after a transient Code Search secondary li
         return Response.json({ message: 'You have exceeded a secondary rate limit' }, { status: 403 })
       }
       return Response.json(page(query.startsWith('filename:marketplace.json') ? [item('https://github.com/acme/recovered')] : []))
-    }) as typeof fetch,
+    }) as unknown as typeof fetch,
   })
   const metrics = { pagesFetched: 0, totalResults: 0, partitions: 0, incompletePartitions: 0 }
   const result = await discover(db, github, 'run-1', [firstRange], undefined, undefined, undefined, metrics)
@@ -193,7 +193,7 @@ it('stops unvisited Code Search ranges after a shared circuit opens without clai
     fetch: (async (input: RequestInfo | URL) => {
       requests.push(String(input))
       return Response.json({ message: 'You have exceeded a secondary rate limit' }, { status: 403 })
-    }) as typeof fetch,
+    }) as unknown as typeof fetch,
   })
   const metrics = { pagesFetched: 0, totalResults: 0, partitions: 0, incompletePartitions: 0 }
   const result = await discover(db, github, 'run-1', [firstRange, secondRange], undefined, undefined, undefined, metrics)

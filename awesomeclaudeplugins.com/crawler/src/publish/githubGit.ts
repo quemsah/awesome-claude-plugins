@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import type { components } from '@octokit/openapi-types'
+import type { FetchTransport } from '../fetch.js'
 import { isValidGitBranch, isValidGitHubOwner, isValidGitHubRepositoryName, isValidGitSha } from '../github/identifiers.js'
 import { buildRepoDetailsShards, buildSearchIndex, type CatalogRecordInput } from '../output/splitCatalog.js'
 import { throwIfShutdown } from '../shutdown.js'
@@ -79,7 +80,7 @@ export type GitHubGitOptions = {
   owner: string
   repo: string
   branch: string
-  fetch?: typeof fetch
+  fetch?: FetchTransport
   signal?: AbortSignal
 }
 
@@ -127,7 +128,7 @@ export class GitHubGitClient implements GitHubGit {
   private readonly compareHead: string
   private readonly releasesUrl: string
   private readonly token: string
-  private readonly transport: typeof fetch
+  private readonly transport: FetchTransport
   private readonly signal?: AbortSignal
 
   constructor(options: GitHubGitOptions) {

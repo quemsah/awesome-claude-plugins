@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/catalog-memory.yml'
+      - '.github/actions/prepare-catalog-snapshots/action.yml'
       - 'awesomeclaudeplugins.com/ui/scripts/benchmark-catalog-memory.mjs'
       - 'awesomeclaudeplugins.com/ui/scripts/benchmark-catalog-coldstart.mjs'
       - 'awesomeclaudeplugins.com/ui/src/lib/catalog.ts'
@@ -47,10 +48,11 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           path: candidate
           persist-credentials: false
-      - name: Setup Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - name: Setup Node for a legacy baseline
+        if: hashFiles('baseline/awesomeclaudeplugins.com/.nvmrc') != ''
+        uses: actions/setup-node@395ad3262231945c25e8478fd5baf05154b1d79f # v6.1.0
         with:
-          node-version-file: candidate/awesomeclaudeplugins.com/ui/.nvmrc
+          node-version-file: baseline/awesomeclaudeplugins.com/.nvmrc
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
@@ -67,14 +69,14 @@ jobs:
         shell: bash
         working-directory: candidate/awesomeclaudeplugins.com/ui
         run: |
-          node -e '
-            const crypto = require("node:crypto");
-            const Database = require("better-sqlite3");
-            const db1 = new Database("../../../baseline/awesomeclaudeplugins.com/ui/src/data/catalog.sqlite", { readonly: true });
-            const db2 = new Database("src/data/catalog.sqlite", { readonly: true });
+          bun -e '
+            const { createHash } = require("node:crypto");
+            const { Database } = require("bun:sqlite");
+            const db1 = new Database("../../../baseline/awesomeclaudeplugins.com/ui/src/data/catalog.sqlite", { readonly: true, create: false });
+            const db2 = new Database("src/data/catalog.sqlite", { readonly: true, create: false });
 
             function computeCanonicalDigest(db) {
-              const hash = crypto.createHash("sha256");
+              const hash = createHash("sha256");
               const count = db.prepare("SELECT count(*) as c FROM repositories WHERE is_canonical = 1").get()?.c ?? 0;
               hash.update("count:" + count + ";");
               const stmt = db.prepare("SELECT id, owner, repo_name, record_json FROM repositories WHERE is_canonical = 1 ORDER BY id");
@@ -106,7 +108,7 @@ jobs:
           '
       - name: Test RSS comparison gates
         working-directory: candidate/awesomeclaudeplugins.com/ui
-        run: node --test scripts/benchmark-catalog-memory.test.mjs
+        run: bun test scripts/benchmark-catalog-memory.test.mjs
       - name: Measure RAM (three independent processes per revision)
         shell: bash
         run: |
@@ -115,12 +117,14 @@ jobs:
           for iteration in 1 2 3; do
             (
               cd baseline/awesomeclaudeplugins.com/ui
-              node --expose-gc "$GITHUB_WORKSPACE/candidate/awesomeclaudeplugins.com/ui/scripts/benchmark-catalog-memory.mjs" \
+              runtime=(bun)
+              if [[ -f ../.nvmrc ]]; then runtime=(node --expose-gc); fi
+              "${runtime[@]}" "$GITHUB_WORKSPACE/candidate/awesomeclaudeplugins.com/ui/scripts/benchmark-catalog-memory.mjs" \
                 --label main --out "$GITHUB_WORKSPACE/memory-results/main-$iteration.json"
             )
             (
               cd candidate/awesomeclaudeplugins.com/ui
-              node --expose-gc scripts/benchmark-catalog-memory.mjs \
+              bun scripts/benchmark-catalog-memory.mjs \
                 --label pr --out "$GITHUB_WORKSPACE/memory-results/pr-$iteration.json"
             )
           done
@@ -135,7 +139,7 @@ jobs:
           if [[ "$MIGRATION_COMPARISON" == "true" ]]; then
             args+=(--require-import-improvement)
           fi
-          node candidate/awesomeclaudeplugins.com/ui/scripts/benchmark-catalog-memory.mjs "${args[@]}"
+          bun candidate/awesomeclaudeplugins.com/ui/scripts/benchmark-catalog-memory.mjs "${args[@]}"
       - name: Upload raw measurements
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -162,10 +166,11 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           path: candidate
           persist-credentials: false
-      - name: Setup Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - name: Setup Node for a legacy baseline
+        if: hashFiles('baseline/awesomeclaudeplugins.com/.nvmrc') != ''
+        uses: actions/setup-node@395ad3262231945c25e8478fd5baf05154b1d79f # v6.1.0
         with:
-          node-version-file: candidate/awesomeclaudeplugins.com/ui/.nvmrc
+          node-version-file: baseline/awesomeclaudeplugins.com/.nvmrc
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
@@ -180,7 +185,13 @@ jobs:
         uses: ./candidate/.github/actions/prepare-catalog-snapshots
       - name: Build baseline production Next.js
         working-directory: baseline/awesomeclaudeplugins.com
-        run: bun run build:ui
+        shell: bash
+        run: |
+          if [[ -f .nvmrc ]]; then
+            npm --prefix ui run build
+          else
+            bun run build:ui
+          fi
         env:
           NEXT_TELEMETRY_DISABLED: '1'
           GITHUB_API_URL: http://127.0.0.1:3100
@@ -197,13 +208,16 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p coldstart-results
+          baseline_runtime=bun
+          if [[ -f baseline/awesomeclaudeplugins.com/.nvmrc ]]; then baseline_runtime=node; fi
           for first in api home search; do
             for iteration in 1 2 3; do
-              for revision in baseline candidate; do
-                node candidate/awesomeclaudeplugins.com/ui/scripts/benchmark-catalog-coldstart.mjs \
-                  --cwd "$revision/awesomeclaudeplugins.com/ui" --label "$revision" \
-                  --first "$first" --out "coldstart-results/$revision-$first-$iteration.json"
-              done
+              "$baseline_runtime" candidate/awesomeclaudeplugins.com/ui/scripts/benchmark-catalog-coldstart.mjs \
+                --cwd baseline/awesomeclaudeplugins.com/ui --label baseline \
+                --first "$first" --out "coldstart-results/baseline-$first-$iteration.json"
+              bun candidate/awesomeclaudeplugins.com/ui/scripts/benchmark-catalog-coldstart.mjs \
+                --cwd candidate/awesomeclaudeplugins.com/ui --label candidate \
+                --first "$first" --out "coldstart-results/candidate-$first-$iteration.json"
             done
           done
       - name: Publish cold-start comparison
@@ -212,7 +226,7 @@ jobs:
           set -euo pipefail
           baseline_files="$(printf '%s,' coldstart-results/baseline-*.json)"
           candidate_files="$(printf '%s,' coldstart-results/candidate-*.json)"
-          node candidate/awesomeclaudeplugins.com/ui/scripts/benchmark-catalog-coldstart.mjs \
+          bun candidate/awesomeclaudeplugins.com/ui/scripts/benchmark-catalog-coldstart.mjs \
             --baseline "${baseline_files%,}" --candidate "${candidate_files%,}"
       - name: Upload cold-start measurements
         if: always()

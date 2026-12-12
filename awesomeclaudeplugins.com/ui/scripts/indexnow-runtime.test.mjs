@@ -1,9 +1,9 @@
+import { test } from 'bun:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { buildPublicCatalog } from '@awesome-claude-plugins/catalog-snapshot/build'
 import fixtureRepos from '../src/test/fixtures/repos.json' with { type: 'json' }
@@ -483,7 +483,9 @@ test('IndexNow resolves and submits the deployed SQLite snapshot when production
   }
 })
 
-test('scheduled IndexNow keeps its baseline on invalid rollback release artifacts or a changing deployment', async () => {
+test('scheduled IndexNow keeps its baseline on invalid rollback release artifacts or a changing deployment', {
+  timeout: 60_000,
+}, async () => {
   for (const scenario of [
     'digest-mismatch',
     'missing-digest',

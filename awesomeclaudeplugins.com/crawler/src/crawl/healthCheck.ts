@@ -1,4 +1,4 @@
-import type Database from 'better-sqlite3'
+import type { Database } from 'bun:sqlite'
 import type { GitHubReader } from '../github/client.js'
 import { parseRepositoryUrl } from '../github/repositoryUrl.js'
 import type { Log } from '../logging.js'
@@ -11,7 +11,7 @@ export type HealthCheckSummary = { checked: number; deleted: number; renamed: nu
 const HEALTH_CHECK_TIMEOUT_MS = 45_000
 
 export async function healthCheck(
-  db: Database.Database,
+  db: Database,
   reader: GitHubReader,
   runId: string,
   heartbeat: () => void,

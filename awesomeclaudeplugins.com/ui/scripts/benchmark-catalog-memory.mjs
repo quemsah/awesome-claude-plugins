@@ -4,7 +4,7 @@ import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 
-// Run in either revision's ui directory with Node 26; source may be outside that revision.
+// Run the main baseline with node --expose-gc and the candidate with Bun.
 const { values } = parseArgs({
   options: {
     label: { type: 'string' },
@@ -15,6 +15,7 @@ const { values } = parseArgs({
   },
 })
 const mib = 1024 * 1024
+const runtime = typeof Bun === 'undefined' ? { name: 'node', version: process.version } : { name: 'bun', version: Bun.version }
 const round = (n) => Math.round(n * 100) / 100
 const median = (a) => {
   const b = [...a].sort((x, y) => x - y)
@@ -58,7 +59,8 @@ if (values.baseline || values.candidate) {
   }
   md.push(
     '',
-    'Run with Node 26 and --expose-gc on the same runner, with GC before every snapshot.',
+    `Baseline runtime: ${base[0].runtime} ${base[0].runtimeVersion}; candidate runtime: ${pr[0].runtime} ${pr[0].runtimeVersion}.`,
+    'Both revisions run on the same runner, with garbage collection before every snapshot.',
     'The import delta includes catalog initialization, not just the search index.',
     'Both versions use lazy FTS5; this PR changes the resident catalog representation and first-search text loading.',
     'The six queries are distinct; these are standalone-module figures, not Next.js RSS or Railway billing.',
@@ -83,11 +85,16 @@ if (values.baseline || values.candidate) {
   }
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${output}\n`)
 } else {
-  assert(global.gc, 'Run with node --expose-gc')
   assert(values.label && values.out, 'Provide --label and --out')
   const collect = () => {
-    global.gc()
-    global.gc()
+    if (runtime.name === 'bun') {
+      Bun.gc(true)
+      Bun.gc(true)
+    } else {
+      assert(typeof global.gc === 'function', 'Run the main baseline with node --expose-gc')
+      global.gc()
+      global.gc()
+    }
     const m = process.memoryUsage()
     const peak = process.resourceUsage().maxRSS
     return {
@@ -122,7 +129,8 @@ if (values.baseline || values.candidate) {
   const report = {
     label: values.label,
     date: new Date().toISOString(),
-    node: process.version,
+    runtime: runtime.name,
+    runtimeVersion: runtime.version,
     platform: process.platform,
     catalogSize,
     firstResultTotal,

@@ -1,6 +1,6 @@
 /** biome-ignore-all lint/style/useNamingConvention: Catalog fixtures use the published snake_case fields. */
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'bun:test'
 import type { CatalogRepo } from './catalog.ts'
 import { getRepoPageMetadata } from './repoPageMetadata.ts'
 

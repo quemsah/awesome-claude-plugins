@@ -1,6 +1,6 @@
+import type { Database } from 'bun:sqlite'
 import { lstatSync, readdirSync, realpathSync, rmdirSync, unlinkSync } from 'node:fs'
-import { join, resolve } from 'node:path'
-import type Database from 'better-sqlite3'
+import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { Log } from '../logging.js'
 import type { ArtifactPublicationRow, CatalogReleasePointer } from './artifactPublisher.js'
 
@@ -34,7 +34,17 @@ function expectedPath(root: string, row: ArtifactPublicationRow): string | null 
 
 function safeFileSize(root: string, path: string, databasePath: string): number | null {
   const stat = lstatSync(path)
-  if (!stat.isFile() || stat.nlink !== 1 || realpathSync(path) !== path || !path.startsWith(`${root}/`)) return null
+  const pathFromRoot = relative(root, path)
+  if (
+    !stat.isFile() ||
+    stat.nlink !== 1 ||
+    realpathSync(path) !== path ||
+    !pathFromRoot ||
+    pathFromRoot.startsWith(`..${sep}`) ||
+    pathFromRoot === '..' ||
+    isAbsolute(pathFromRoot)
+  )
+    return null
   if (resolve(databasePath) === path || realpathSync(databasePath) === path) return null
   return stat.size
 }
@@ -97,9 +107,9 @@ function cleanupRunTemps(root: string, runId: string, databasePath: string, now:
  * Keep the newest three confirmed releases, all unconfirmed artifacts, and the database.
  * Never recursively remove directories or touch remote releases.
  */
-export function cleanupPublishedArtifacts(db: Database.Database, root = ARTIFACT_ROOT, now = Date.now()): CleanupResult {
+export function cleanupPublishedArtifacts(db: Database, root = ARTIFACT_ROOT, now = Date.now()): CleanupResult {
   const result: CleanupResult = { removed: 0, bytesFreed: 0, skipped: 0, errors: 0 }
-  if (db.memory || !db.name) return result
+  if (db.filename === ':memory:' || !db.filename) return result
   try {
     if (realpathSync(root) !== root) return result
   } catch {
@@ -126,7 +136,7 @@ export function cleanupPublishedArtifacts(db: Database.Database, root = ARTIFACT
           continue
         }
         try {
-          const bytes = safeFileSize(root, path, db.name)
+          const bytes = safeFileSize(root, path, db.filename)
           if (bytes === null) {
             result.skipped++
             continue
@@ -150,14 +160,14 @@ export function cleanupPublishedArtifacts(db: Database.Database, root = ARTIFACT
           WHERE status IN ('failed', 'published') AND pending_commit_sha IS NULL
         `)
           .all() as { run_id: string }[]
-        for (const { run_id: runId } of terminal) cleanupRunTemps(root, runId, db.name, now, result)
+        for (const { run_id: runId } of terminal) cleanupRunTemps(root, runId, db.filename, now, result)
       }
       return result
     })
     .immediate()
 }
 
-export function maintainPublishedArtifacts(db: Database.Database, log: Log): void {
+export function maintainPublishedArtifacts(db: Database, log: Log): void {
   // Production uses the canonical per-run artifact directory. Do not touch custom outputs.
   if (!process.env.RAILWAY_ENVIRONMENT_ID) return
   try {

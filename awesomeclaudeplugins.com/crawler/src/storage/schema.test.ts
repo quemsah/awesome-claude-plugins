@@ -1,7 +1,8 @@
+import { Database } from 'bun:sqlite'
+import { afterEach, expect, it } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
-import Database from 'better-sqlite3'
-import { afterEach, expect, it } from 'vitest'
+import { sqlitePragma } from '@awesome-claude-plugins/catalog-snapshot/sqlitePragma'
 import { openDatabase } from './db.js'
 import { initializeSchema } from './schema.js'
 
@@ -22,15 +23,15 @@ it('upgrades an existing v20 catalog to v21 without resetting marketplace metada
   try {
     initializeSchema(db)
     db.exec('DROP INDEX IF EXISTS repositories_health_queue')
-    const columns = db.pragma('table_info(repositories)') as Array<{ name: string }>
+    const columns = sqlitePragma(db, 'table_info(repositories)') as Array<{ name: string }>
     if (columns.some(({ name }) => name === 'last_health_check_at')) db.exec('ALTER TABLE repositories DROP COLUMN last_health_check_at')
     db.prepare(`
       INSERT INTO repositories (html_url, plugins_count, marketplace_etag, marketplace_oid, createdAt, updatedAt)
       VALUES ('https://github.com/example/large', 75, 'recrawled-etag', 'recrawled-oid', 'before', 'before')
     `).run()
-    db.pragma('user_version = 20')
+    sqlitePragma(db, 'user_version = 20')
     initializeSchema(db)
-    expect(db.pragma('user_version', { simple: true })).toBe(25)
+    expect(sqlitePragma(db, 'user_version', { simple: true })).toBe(25)
     expect(db.prepare('SELECT html_url, last_health_check_at, marketplace_etag, marketplace_oid FROM repositories').get()).toEqual({
       html_url: 'https://github.com/example/large',
       last_health_check_at: null,
@@ -41,7 +42,7 @@ it('upgrades an existing v20 catalog to v21 without resetting marketplace metada
       name: 'repositories_health_queue',
     })
   } finally {
-    db.close()
+    db.close(true)
   }
 })
 
@@ -66,7 +67,7 @@ it('upgrades a populated #404 v16 catalog without losing its catalog timestamps'
       'DROP TABLE discovery_candidates; DROP TABLE repository_search_partitions; DROP TABLE rejected_repository_candidates; PRAGMA user_version = 16;',
     )
     initializeSchema(db)
-    expect(db.pragma('user_version', { simple: true })).toBe(25)
+    expect(sqlitePragma(db, 'user_version', { simple: true })).toBe(25)
     expect(
       db.prepare('SELECT catalog_updated_at, plugins_count, license, archived, repo_updated, plugins_json FROM repositories').get(),
     ).toEqual({
@@ -81,10 +82,10 @@ it('upgrades a populated #404 v16 catalog without losing its catalog timestamps'
       name: 'repository_search_partitions',
     })
     expect(
-      (db.pragma('table_info(repository_search_partitions)') as Array<{ name: string }>).some(({ name }) => name === 'next_page'),
+      (sqlitePragma(db, 'table_info(repository_search_partitions)') as Array<{ name: string }>).some(({ name }) => name === 'next_page'),
     ).toBe(true)
   } finally {
-    db.close()
+    db.close(true)
   }
 })
 
@@ -100,12 +101,12 @@ it('persists rejected candidates across reopened database connections and migrat
       '2026-10-30T12:00:00Z',
     )
     initializeSchema(db)
-    expect(db.pragma('user_version', { simple: true })).toBe(25)
+    expect(sqlitePragma(db, 'user_version', { simple: true })).toBe(25)
     expect(db.prepare('SELECT github_node_id FROM rejected_repository_candidates').get()).toEqual({
       github_node_id: 'node-rejected',
     })
   } finally {
-    db.close()
+    db.close(true)
   }
 })
 
@@ -123,7 +124,7 @@ it('upgrades v13 without changing Code Search checkpoints or existing enrichment
       PRAGMA user_version = 13;
     `)
     initializeSchema(db)
-    expect(db.pragma('user_version', { simple: true })).toBe(25)
+    expect(sqlitePragma(db, 'user_version', { simple: true })).toBe(25)
     expect(db.prepare('SELECT * FROM discovery_ranges ORDER BY query_family').all()).toEqual([
       { query_family: 'marketplace_filename_path', root_start: 0, root_end: 400000, range_start: 0, range_end: 50 },
       { query_family: 'marketplace_path_literal', root_start: 0, root_end: 400000, range_start: 51, range_end: 400000 },
@@ -133,7 +134,7 @@ it('upgrades v13 without changing Code Search checkpoints or existing enrichment
       marketplace_etag: 'etag',
     })
   } finally {
-    db.close()
+    db.close(true)
   }
 })
 
@@ -170,7 +171,7 @@ it('adds a page cursor to existing v17 repository search partitions without rese
 
     initializeSchema(db)
 
-    expect(db.pragma('user_version', { simple: true })).toBe(25)
+    expect(sqlitePragma(db, 'user_version', { simple: true })).toBe(25)
     expect(
       db.prepare('SELECT status, total_count, pages_fetched, candidate_count, next_page FROM repository_search_partitions').get(),
     ).toEqual({
@@ -181,13 +182,13 @@ it('adds a page cursor to existing v17 repository search partitions without rese
       next_page: 1,
     })
   } finally {
-    db.close()
+    db.close(true)
   }
 })
 
 it('initializes all tables and remains idempotent on reopen', () => {
   const db = database()
-  const path = db.name
+  const path = db.filename
   const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all()
   expect(tables).toEqual([
     { name: 'artifact_publications' },
@@ -202,7 +203,7 @@ it('initializes all tables and remains idempotent on reopen', () => {
     { name: 'settings' },
     { name: 'stats' },
   ])
-  expect(db.pragma('user_version', { simple: true })).toBe(25)
+  expect(sqlitePragma(db, 'user_version', { simple: true })).toBe(25)
   const columns = db.prepare('PRAGMA table_info(repositories)').all() as Array<{ name: string }>
   expect(columns.map((row) => row.name)).toEqual(
     expect.arrayContaining([
@@ -224,13 +225,13 @@ it('initializes all tables and remains idempotent on reopen', () => {
   const runColumns = db.prepare('PRAGMA table_info(runs)').all() as Array<{ name: string }>
   expect(runColumns.map((row) => row.name)).toEqual(expect.arrayContaining(['phase', 'phase_started_at', 'phase_total', 'phase_processed']))
   db.prepare("INSERT INTO repositories (id, html_url, createdAt, updatedAt) VALUES (400, NULL, '2024-01-01', '2024-01-02')").run()
-  db.close()
+  db.close(true)
 
   const reopened = openDatabase(path)
   expect(reopened.prepare('SELECT id, html_url, createdAt, updatedAt FROM repositories').all()).toEqual([
     { id: 400, html_url: null, createdAt: '2024-01-01', updatedAt: '2024-01-02' },
   ])
-  reopened.close()
+  reopened.close(true)
 })
 
 it('migrates populated v1 runs, imported IDs and historical stats atomically and only once', () => {
@@ -260,7 +261,7 @@ it('migrates populated v1 runs, imported IDs and historical stats atomically and
     `)
     initializeSchema(db)
     initializeSchema(db)
-    expect(db.pragma('user_version', { simple: true })).toBe(25)
+    expect(sqlitePragma(db, 'user_version', { simple: true })).toBe(25)
     expect(db.prepare('SELECT id, createdAt FROM repositories').all()).toEqual([{ id: 53000, createdAt: 'before' }])
     expect(db.prepare('SELECT catalog_updated_at FROM repositories WHERE id = 53000').get()).toMatchObject({
       catalog_updated_at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/),
@@ -270,17 +271,17 @@ it('migrates populated v1 runs, imported IDs and historical stats atomically and
       { run_id: 'old', warning_count: 3, draft_date: null, draft_id: null, draft_size: null, draft_hash: null },
     ])
   } finally {
-    db.close()
+    db.close(true)
   }
 })
 
 it('upgrades a populated v2 database without changing drafts or pending commit SHAs', () => {
   const db = database()
-  const path = db.name
+  const path = db.filename
   db.prepare(
     "INSERT INTO runs (run_id, status, started_at, heartbeat_at, completed_at, draft_hash, pending_commit_sha) VALUES ('pending', 'completed', 'now', 'now', 'now', ?, ?)",
   ).run('a'.repeat(64), 'b'.repeat(40))
-  db.close()
+  db.close(true)
   const old = new Database(path)
   old.exec(`
     DROP INDEX repositories_html_url_nocase_unique;
@@ -296,20 +297,20 @@ it('upgrades a populated v2 database without changing drafts or pending commit S
     ALTER TABLE run_errors DROP COLUMN query_family;
     PRAGMA user_version = 2;
   `)
-  old.close()
+  old.close(true)
   const migrated = openDatabase(path)
-  expect(migrated.pragma('user_version', { simple: true })).toBe(25)
+  expect(sqlitePragma(migrated, 'user_version', { simple: true })).toBe(25)
   expect(migrated.prepare("SELECT draft_hash, pending_commit_sha FROM runs WHERE run_id = 'pending'").get()).toEqual({
     draft_hash: 'a'.repeat(64),
     pending_commit_sha: 'b'.repeat(40),
   })
   expect(migrated.prepare('SELECT run_id FROM publication_lease').get()).toEqual({ run_id: 'pending' })
-  migrated.close()
+  migrated.close(true)
 })
 
 it('upgrades main schema v5 while preserving its marketplace ETag', () => {
   const db = database()
-  const path = db.name
+  const path = db.filename
   db.prepare(
     "INSERT INTO repositories (html_url, createdAt, updatedAt) VALUES ('https://github.com/acme/catalog', 'before', 'before')",
   ).run()
@@ -325,12 +326,12 @@ it('upgrades main schema v5 while preserving its marketplace ETag', () => {
     ALTER TABLE run_errors DROP COLUMN query_family;
     PRAGMA user_version = 5;
   `)
-  db.close()
+  db.close(true)
 
   const migrated = openDatabase(path)
-  expect(migrated.pragma('user_version', { simple: true })).toBe(25)
+  expect(sqlitePragma(migrated, 'user_version', { simple: true })).toBe(25)
   expect(migrated.prepare('SELECT marketplace_etag FROM repositories').get()).toEqual({ marketplace_etag: 'W/"marketplace"' })
-  expect((migrated.pragma('table_info(repositories)') as Array<{ name: string }>).map((column) => column.name)).toEqual(
+  expect((sqlitePragma(migrated, 'table_info(repositories)') as Array<{ name: string }>).map((column) => column.name)).toEqual(
     expect.arrayContaining([
       'github_node_id',
       'marketplace_oid',
@@ -340,7 +341,7 @@ it('upgrades main schema v5 while preserving its marketplace ETag', () => {
       'marketplace_failed_parser_version',
     ]),
   )
-  migrated.close()
+  migrated.close(true)
 })
 
 it('permits multiple absent URLs, but enforces case-insensitive distinct populated URLs and preserves imported IDs', () => {
@@ -360,13 +361,13 @@ it('permits multiple absent URLs, but enforces case-insensitive distinct populat
       { id: 102, html_url: 'https://github.com/example/new' },
     ])
   } finally {
-    db.close()
+    db.close(true)
   }
 })
 
 it('deduplicates case-variant repository URLs without mixing identity or reviving a stale description', () => {
   const db = database()
-  const path = db.name
+  const path = db.filename
   db.exec(`
     DROP INDEX repositories_html_url_nocase_unique;
     ALTER TABLE repositories DROP COLUMN marketplace_failed_parser_version;
@@ -405,10 +406,10 @@ it('deduplicates case-variant repository URLs without mixing identity or revivin
     INSERT INTO run_errors (run_id, phase, repository_id, error_type, retry_count, occurred_at)
     VALUES ('migration-run', 'enrich', 701, 'temporary_error', 1, 'now')
   `).run()
-  db.close()
+  db.close(true)
 
   const migrated = openDatabase(path)
-  expect(migrated.pragma('user_version', { simple: true })).toBe(25)
+  expect(sqlitePragma(migrated, 'user_version', { simple: true })).toBe(25)
   expect(
     migrated
       .prepare(
@@ -436,12 +437,12 @@ it('deduplicates case-variant repository URLs without mixing identity or revivin
       .prepare("INSERT INTO repositories (html_url, createdAt, updatedAt) VALUES ('https://github.com/TEAM/REPO', 'later', 'later')")
       .run(),
   ).toThrow(/UNIQUE/)
-  migrated.close()
+  migrated.close(true)
 })
 
 it('invalidates cached marketplace counts when upgrading from v10', () => {
   const db = database()
-  const path = db.name
+  const path = db.filename
   db.prepare(`
     INSERT INTO repositories (
       html_url, plugins_count, marketplace_oid, marketplace_etag, createdAt, updatedAt
@@ -461,10 +462,10 @@ it('invalidates cached marketplace counts when upgrading from v10', () => {
     ALTER TABLE run_errors DROP COLUMN query_family;
     PRAGMA user_version = 10;
   `)
-  db.close()
+  db.close(true)
 
   const migrated = openDatabase(path)
-  expect(migrated.pragma('user_version', { simple: true })).toBe(25)
+  expect(sqlitePragma(migrated, 'user_version', { simple: true })).toBe(25)
   expect(
     migrated
       .prepare('SELECT plugins_count, marketplace_oid, marketplace_etag FROM repositories WHERE html_url = ?')
@@ -474,12 +475,12 @@ it('invalidates cached marketplace counts when upgrading from v10', () => {
     marketplace_oid: 'marketplace-oid',
     marketplace_etag: null,
   })
-  migrated.close()
+  migrated.close(true)
 })
 
 it('invalidates cached marketplace counts when upgrading from v12', () => {
   const db = database()
-  const path = db.name
+  const path = db.filename
   db.prepare(`
     INSERT INTO repositories (
       html_url, plugins_count, marketplace_oid, marketplace_etag, createdAt, updatedAt
@@ -487,12 +488,12 @@ it('invalidates cached marketplace counts when upgrading from v12', () => {
       'https://github.com/acme/catalog', 3, 'marketplace-oid', 'W/"marketplace"', 'before', 'before'
     )
   `).run()
-  db.pragma('user_version = 12')
-  db.close()
+  sqlitePragma(db, 'user_version = 12')
+  db.close(true)
 
   const migrated = openDatabase(path)
   try {
-    expect(migrated.pragma('user_version', { simple: true })).toBe(25)
+    expect(sqlitePragma(migrated, 'user_version', { simple: true })).toBe(25)
     expect(
       migrated
         .prepare('SELECT plugins_count, marketplace_oid, marketplace_etag FROM repositories WHERE html_url = ?')
@@ -503,7 +504,7 @@ it('invalidates cached marketplace counts when upgrading from v12', () => {
       marketplace_etag: null,
     })
   } finally {
-    migrated.close()
+    migrated.close(true)
   }
 })
 
@@ -526,8 +527,8 @@ it.each([
   ],
 ])('upgrades the v9 schema from the %s to v13', (_lineage, schemaChanges) => {
   const db = database()
-  const path = db.name
-  db.close()
+  const path = db.filename
+  db.close(true)
   const legacy = new Database(path)
   legacy.exec(`
     ${schemaChanges}
@@ -542,20 +543,20 @@ it.each([
     ALTER TABLE run_errors DROP COLUMN query_family;
     PRAGMA user_version = 9;
   `)
-  legacy.close()
+  legacy.close(true)
 
   const migrated = openDatabase(path)
-  expect(migrated.pragma('user_version', { simple: true })).toBe(25)
-  const repositoryColumns = (migrated.pragma('table_info(repositories)') as Array<{ name: string }>).map((column) => column.name)
+  expect(sqlitePragma(migrated, 'user_version', { simple: true })).toBe(25)
+  const repositoryColumns = (sqlitePragma(migrated, 'table_info(repositories)') as Array<{ name: string }>).map((column) => column.name)
   expect(repositoryColumns).toEqual(expect.arrayContaining(['marketplace_failed_oid', 'marketplace_failed_parser_version']))
-  const runColumns = (migrated.pragma('table_info(runs)') as Array<{ name: string }>).map((column) => column.name)
+  const runColumns = (sqlitePragma(migrated, 'table_info(runs)') as Array<{ name: string }>).map((column) => column.name)
   expect(runColumns).toEqual(expect.arrayContaining(['phase', 'phase_started_at', 'phase_total', 'phase_processed']))
-  migrated.close()
+  migrated.close(true)
 })
 
 it('migrates v10 discovery ranges to the current family and leaves old errors unclassified', () => {
   const db = database()
-  const path = db.name
+  const path = db.filename
   db.exec(`
     DROP TABLE discovery_ranges;
     CREATE TABLE discovery_ranges (
@@ -574,11 +575,11 @@ it('migrates v10 discovery ranges to the current family and leaves old errors un
     INSERT INTO run_errors (run_id, phase, error_type, retry_count, occurred_at)
       VALUES ('old-search', 'search', 'temporary-error', 1, 'then');
   `)
-  db.close()
+  db.close(true)
 
   const migrated = openDatabase(path)
   try {
-    expect(migrated.pragma('user_version', { simple: true })).toBe(25)
+    expect(sqlitePragma(migrated, 'user_version', { simple: true })).toBe(25)
     expect(
       migrated
         .prepare('SELECT query_family, root_start, root_end, range_start, range_end FROM discovery_ranges ORDER BY range_start')
@@ -589,7 +590,7 @@ it('migrates v10 discovery ranges to the current family and leaves old errors un
     ])
     expect(migrated.prepare("SELECT query_family FROM run_errors WHERE run_id = 'old-search'").get()).toEqual({ query_family: null })
   } finally {
-    migrated.close()
+    migrated.close(true)
   }
 })
 
@@ -609,16 +610,16 @@ it('preserves stats dates and IDs, and prevents duplicate dates or negative size
       run_id: null,
     })
   } finally {
-    db.close()
+    db.close(true)
   }
 })
 
 it('configures SQLite durability and enforces foreign keys', () => {
   const db = database()
   try {
-    expect(db.pragma('journal_mode', { simple: true })).toBe('wal')
-    expect(db.pragma('foreign_keys', { simple: true })).toBe(1)
-    expect(db.pragma('busy_timeout', { simple: true })).toBeGreaterThanOrEqual(5000)
+    expect(sqlitePragma(db, 'journal_mode', { simple: true })).toBe('wal')
+    expect(sqlitePragma(db, 'foreign_keys', { simple: true })).toBe(1)
+    expect(sqlitePragma(db, 'busy_timeout', { simple: true })).toBeGreaterThanOrEqual(5000)
     expect(() =>
       db
         .prepare(
@@ -627,7 +628,7 @@ it('configures SQLite durability and enforces foreign keys', () => {
         .run(),
     ).toThrow(/FOREIGN KEY/)
   } finally {
-    db.close()
+    db.close(true)
   }
 })
 
@@ -646,7 +647,7 @@ it('upgrades populated v15 repository metadata through v16 to v21 without resett
       PRAGMA user_version = 15;
     `)
     initializeSchema(db)
-    expect(db.pragma('user_version', { simple: true })).toBe(25)
+    expect(sqlitePragma(db, 'user_version', { simple: true })).toBe(25)
     expect(db.prepare('SELECT createdAt, repo_updated, license, archived FROM repositories').get()).toEqual({
       createdAt: '2024-01-01T00:00:00.000Z',
       repo_updated: '2024-01-03T00:00:00Z',
@@ -659,9 +660,9 @@ it('upgrades populated v15 repository metadata through v16 to v21 without resett
       catalog_updated_at: '2024-01-04T00:00:00.000Z',
     })
     initializeSchema(db)
-    expect(db.pragma('user_version', { simple: true })).toBe(25)
+    expect(sqlitePragma(db, 'user_version', { simple: true })).toBe(25)
   } finally {
-    db.close()
+    db.close(true)
   }
 })
 
@@ -675,9 +676,9 @@ it('upgrades v19 to v20 by invalidating marketplace cache for repositories with 
         ('https://github.com/example/small', 5, 'etag-small', 'oid-small', 'before', 'before'),
         ('https://github.com/example/large', 45, 'etag-large', 'oid-large', 'before', 'before')
     `).run()
-    db.pragma('user_version = 19')
+    sqlitePragma(db, 'user_version = 19')
     initializeSchema(db)
-    expect(db.pragma('user_version', { simple: true })).toBe(25)
+    expect(sqlitePragma(db, 'user_version', { simple: true })).toBe(25)
 
     const small = db.prepare('SELECT marketplace_etag, marketplace_oid FROM repositories WHERE plugins_count = 5').get()
     expect(small).toEqual({ marketplace_etag: 'etag-small', marketplace_oid: 'oid-small' })
@@ -685,7 +686,7 @@ it('upgrades v19 to v20 by invalidating marketplace cache for repositories with 
     const large = db.prepare('SELECT marketplace_etag, marketplace_oid FROM repositories WHERE plugins_count = 45').get()
     expect(large).toEqual({ marketplace_etag: null, marketplace_oid: null })
   } finally {
-    db.close()
+    db.close(true)
   }
 })
 
@@ -698,10 +699,10 @@ it('upgrades a populated v22 database to v24 creating artifact_publications with
       PRAGMA user_version = 22;
     `)
     initializeSchema(db)
-    expect(db.pragma('user_version', { simple: true })).toBe(25)
+    expect(sqlitePragma(db, 'user_version', { simple: true })).toBe(25)
     const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'artifact_publications'").get()
     expect(tables).toEqual({ name: 'artifact_publications' })
-    const columns = (db.pragma('table_info(artifact_publications)') as Array<{ name: string }>).map((c) => c.name)
+    const columns = (sqlitePragma(db, 'table_info(artifact_publications)') as Array<{ name: string }>).map((c) => c.name)
     expect(columns).toEqual([
       'run_id',
       'snapshot_id',
@@ -717,7 +718,7 @@ it('upgrades a populated v22 database to v24 creating artifact_publications with
       'release_pointer',
     ])
   } finally {
-    db.close()
+    db.close(true)
   }
 })
 
@@ -743,12 +744,12 @@ it('upgrades a v23 database missing artifact_url and release_pointer to v24', ()
       PRAGMA user_version = 23;
     `)
     initializeSchema(db)
-    expect(db.pragma('user_version', { simple: true })).toBe(25)
-    const columns = (db.pragma('table_info(artifact_publications)') as Array<{ name: string }>).map((c) => c.name)
+    expect(sqlitePragma(db, 'user_version', { simple: true })).toBe(25)
+    const columns = (sqlitePragma(db, 'table_info(artifact_publications)') as Array<{ name: string }>).map((c) => c.name)
     expect(columns).toContain('artifact_url')
     expect(columns).toContain('release_pointer')
   } finally {
-    db.close()
+    db.close(true)
   }
 })
 
@@ -757,16 +758,16 @@ it('upgrades a v24 database missing blocked_at and blocked_reason to v25', () =>
   try {
     initializeSchema(db)
     db.exec('DROP INDEX IF EXISTS repositories_blocked_at')
-    const columns = db.pragma('table_info(repositories)') as Array<{ name: string }>
+    const columns = sqlitePragma(db, 'table_info(repositories)') as Array<{ name: string }>
     if (columns.some(({ name }) => name === 'blocked_at')) db.exec('ALTER TABLE repositories DROP COLUMN blocked_at')
     if (columns.some(({ name }) => name === 'blocked_reason')) db.exec('ALTER TABLE repositories DROP COLUMN blocked_reason')
     db.prepare(`
       INSERT INTO repositories (html_url, plugins_count, createdAt, updatedAt)
       VALUES ('https://github.com/example/repo', 1, 'before', 'before')
     `).run()
-    db.pragma('user_version = 24')
+    sqlitePragma(db, 'user_version = 24')
     initializeSchema(db)
-    expect(db.pragma('user_version', { simple: true })).toBe(25)
+    expect(sqlitePragma(db, 'user_version', { simple: true })).toBe(25)
     expect(db.prepare('SELECT html_url, blocked_at, blocked_reason FROM repositories').get()).toEqual({
       html_url: 'https://github.com/example/repo',
       blocked_at: null,
@@ -776,6 +777,6 @@ it('upgrades a v24 database missing blocked_at and blocked_reason to v25', () =>
       name: 'repositories_blocked_at',
     })
   } finally {
-    db.close()
+    db.close(true)
   }
 })

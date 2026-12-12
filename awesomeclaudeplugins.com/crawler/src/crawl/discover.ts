@@ -1,4 +1,4 @@
-import type Database from 'better-sqlite3'
+import type { Database } from 'bun:sqlite'
 import { GitHubFatalError, type GitHubReader, GitHubTemporaryError } from '../github/client.js'
 import { parseRepositoryUrl } from '../github/repositoryUrl.js'
 import { type DiscoveryQueryFamily, discoverySearchFamilies } from '../github/searchFamilies.js'
@@ -67,7 +67,7 @@ type CoverageState = {
 type DiscoveryWriter = ReturnType<typeof createDiscoveryWriter>
 
 function warn(
-  db: Database.Database,
+  db: Database,
   state: RangeState,
   category: DiscoveryWarningCategory,
   retryCount = 0,
@@ -114,7 +114,7 @@ async function searchPage(
   reader: GitHubReader,
   query: string,
   page: number,
-  db: Database.Database,
+  db: Database,
   state: RangeState,
 ): Promise<Awaited<ReturnType<GitHubReader['searchCode']>> | null> {
   try {
@@ -148,7 +148,7 @@ async function searchPage(
 }
 
 function processItems(
-  db: Database.Database,
+  db: Database,
   writeDiscovery: DiscoveryWriter,
   result: Awaited<ReturnType<GitHubReader['searchCode']>>,
   state: RangeState,
@@ -191,19 +191,14 @@ function adjustSuccessfulRanges(summary: DiscoverySummary, queryFamily: Discover
   summary.families[queryFamily].successfulRanges += change
 }
 
-function recordPageWarnings(
-  db: Database.Database,
-  result: Awaited<ReturnType<GitHubReader['searchCode']>>,
-  page: number,
-  state: RangeState,
-): void {
+function recordPageWarnings(db: Database, result: Awaited<ReturnType<GitHubReader['searchCode']>>, page: number, state: RangeState): void {
   if (result.total_count >= 1000) warn(db, state, 'saturated')
   if (result.incomplete_results) warn(db, state, 'incomplete-results')
   if (page === 10 && result.items.length === 100) warn(db, state, 'page-limit')
 }
 
 async function splitRange(
-  db: Database.Database,
+  db: Database,
   reader: GitHubReader,
   runId: string,
   queryFamily: DiscoveryQueryFamily,
@@ -224,7 +219,7 @@ async function splitRange(
 }
 
 async function splitSaturatedRange(
-  db: Database.Database,
+  db: Database,
   reader: GitHubReader,
   runId: string,
   queryFamily: DiscoveryQueryFamily,
@@ -254,7 +249,7 @@ async function searchCompletePage(
   reader: GitHubReader,
   query: string,
   page: number,
-  db: Database.Database,
+  db: Database,
   state: RangeState,
   onProgress: (() => void) | undefined,
 ): Promise<Awaited<ReturnType<GitHubReader['searchCode']>> | null> {
@@ -270,7 +265,7 @@ async function retryUnexpectedShortPage(
   reader: GitHubReader,
   query: string,
   page: number,
-  db: Database.Database,
+  db: Database,
   state: RangeState,
   onProgress: (() => void) | undefined,
   result: Awaited<ReturnType<GitHubReader['searchCode']>>,
@@ -289,7 +284,7 @@ async function retryUnexpectedShortPage(
 }
 
 async function recoverIncompleteRange(
-  db: Database.Database,
+  db: Database,
   reader: GitHubReader,
   runId: string,
   queryFamily: DiscoveryQueryFamily,
@@ -326,7 +321,7 @@ type SearchRangePageResult =
   | { kind: 'result'; result: Awaited<ReturnType<GitHubReader['searchCode']>> }
 
 async function loadSearchRangePage(
-  db: Database.Database,
+  db: Database,
   reader: GitHubReader,
   runId: string,
   queryFamily: DiscoveryQueryFamily,
@@ -398,7 +393,7 @@ async function loadSearchRangePage(
 }
 
 type RangeFinish = {
-  db: Database.Database
+  db: Database
   reader: GitHubReader
   runId: string
   queryFamily: DiscoveryQueryFamily
@@ -455,7 +450,7 @@ async function finishSearchRange({
 }
 
 async function searchRange(
-  db: Database.Database,
+  db: Database,
   reader: GitHubReader,
   runId: string,
   queryFamily: DiscoveryQueryFamily,
@@ -543,7 +538,7 @@ async function searchRange(
 }
 
 export async function discover(
-  db: Database.Database,
+  db: Database,
   reader: GitHubReader,
   runId: string,
   ranges: readonly SizeRange[] = [[0, 400_000]],

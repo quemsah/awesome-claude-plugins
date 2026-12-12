@@ -1,4 +1,4 @@
-import type Database from 'better-sqlite3'
+import type { Database } from 'bun:sqlite'
 import { type GitHubReader, GitHubTemporaryError, type RepositorySearchPage } from '../github/client.js'
 import {
   buildRepositorySearchQuery,
@@ -149,7 +149,7 @@ function scheduleCreatedWork(entries: Work[]): Work[] {
 }
 
 type SearchContext = {
-  db: Database.Database
+  db: Database
   reader: GitHubReader
   runId: string
   onProgress?: () => void
@@ -166,7 +166,7 @@ type SearchContext = {
   rollingBudget: number
 }
 
-function prepareRepositoryWork(db: Database.Database, runId: string, at: string, reconcileExpiredGaps: boolean): Work[] {
+function prepareRepositoryWork(db: Database, runId: string, at: string, reconcileExpiredGaps: boolean): Work[] {
   const work: Work[] = []
   const refreshBefore = Date.parse(at) - 90 * 86_400_000
   const activePushedStart = rollingPushedWindow(at).start
@@ -524,7 +524,7 @@ async function scanRepositoryPartition(context: SearchContext, index: number, re
 }
 
 export async function discoverRepositories(
-  db: Database.Database,
+  db: Database,
   reader: GitHubReader,
   runId: string,
   onProgress?: () => void,

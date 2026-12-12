@@ -1,6 +1,6 @@
+import { expect, it } from 'bun:test'
 import { readdirSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { expect, it } from 'vitest'
 import { getPluginInstallCommand } from '../../lib/installCommand.ts'
 import { getMarketplaceName, MarketplacePluginsSchema } from './plugin.type.ts'
 
@@ -29,6 +29,7 @@ it.each(fixtures)('matches marketplace contract v$version for $name: $expected.r
   const result = MarketplacePluginsSchema.safeParse(fixture.input)
   expect(result.success).toBe(fixture.expected.valid)
   if (result.success) {
+    if (fixture.expected.pluginsCount === null) throw new Error(`Valid fixture ${fixture.name} requires a plugin count`)
     expect(result.data.plugins.length).toBe(fixture.expected.pluginsCount)
     if (fixture.expected.pluginNames) expect(result.data.plugins.map((plugin) => plugin.id)).toEqual(fixture.expected.pluginNames)
     if (fixture.expected.pluginDisplayNames)
@@ -39,11 +40,13 @@ it.each(fixtures)('matches marketplace contract v$version for $name: $expected.r
       expect(result.data.plugins[0]).toMatchObject(expected)
     }
     if (fixture.expected.installCommand) {
+      const marketplaceName = getMarketplaceName(fixture.input)
+      if (!marketplaceName) throw new Error(`Fixture ${fixture.name} requires a marketplace name`)
       expect(
         getPluginInstallCommand({
           pluginName: result.data.plugins[0]?.name,
           pluginId: result.data.plugins[0]?.id,
-          marketplaceName: getMarketplaceName(fixture.input),
+          marketplaceName,
         })
       ).toBe(fixture.expected.installCommand)
     }

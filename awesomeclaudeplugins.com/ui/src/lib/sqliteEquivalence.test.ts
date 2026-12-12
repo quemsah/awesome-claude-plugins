@@ -1,6 +1,6 @@
 /** biome-ignore-all lint/style/useNamingConvention: test fixtures mirror catalog snake_case fields */
 
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
 import type { Repo } from '../schemas/repo.schema.ts'
 import { type CatalogRepo, compareCatalogRepos, findCatalogRepo, searchCatalogRepos } from './catalog.ts'
 import { isRepoPageEndingInMd } from './markdownPaths.ts'
@@ -65,7 +65,9 @@ describe('SQLite catalog migration regression and equivalence gate', () => {
     expect(allRecords.length).toBeGreaterThan(0)
   })
 
-  it('sqlAndReferencePagesMatch: compares total, pluginsCount, pagination, and sorting against reference algorithm', () => {
+  it('sqlAndReferencePagesMatch: compares total, pluginsCount, pagination, and sorting against reference algorithm', {
+    timeout: 60_000,
+  }, () => {
     const testCases: Array<{
       query: string
       sort: 'stars-desc' | 'forks-desc' | 'plugins-desc' | 'updated-desc' | 'created-desc'

@@ -1,7 +1,7 @@
+import type { Database } from 'bun:sqlite'
 import { randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type Database from 'better-sqlite3'
 import { ConfigurationError, parseConfig, type RuntimeConfig } from './config.js'
 import { CrawlError } from './crawl/runCrawl.js'
 import { GitHubClient, type GitHubReader } from './github/client.js'
@@ -36,8 +36,8 @@ export type CliDependencies = {
   env?: NodeJS.ProcessEnv
   now?: () => Date
   runId?: () => string
-  open?: (path: string) => Database.Database
-  openReadonly?: (path: string) => Database.Database
+  open?: (path: string) => Database
+  openReadonly?: (path: string) => Database
   reader?: (config: RuntimeConfig, log: RateLog, signal?: AbortSignal) => GitHubReader
   git?: (config: RuntimeConfig, signal?: AbortSignal) => GitHubGit
   notifier?: (config: RuntimeConfig) => Notifier | undefined
@@ -129,7 +129,7 @@ function parseCommand(value: string | undefined): CliCommand {
 }
 
 async function notifyBlockedCrawl(
-  db: Database.Database,
+  db: Database,
   category: 'active_run' | 'publication_locked',
   config: RuntimeConfig,
   dependencies: CliDependencies,
@@ -172,7 +172,7 @@ async function notifyBlockedCrawl(
 const STALE_RUN_THRESHOLD_MS = 2 * 60 * 60 * 1000
 
 async function ensureCrawlAvailable(
-  db: Database.Database,
+  db: Database,
   config: RuntimeConfig,
   dependencies: CliDependencies,
   now: () => Date,
@@ -264,7 +264,7 @@ function rateTracker(checkpoint?: (buckets: GitHubRateBuckets) => void): {
 }
 
 async function runCrawl(
-  db: Database.Database,
+  db: Database,
   config: RuntimeConfig,
   dependencies: CliDependencies,
   options: Pick<ParsedOptions, 'dryRun' | 'reconcileExpiredGaps'>,
@@ -321,7 +321,7 @@ async function runCrawl(
 }
 
 async function runCrawlCommand(
-  db: Database.Database,
+  db: Database,
   config: RuntimeConfig,
   dependencies: CliDependencies,
   options: Pick<ParsedOptions, 'dryRun' | 'reconcileExpiredGaps'>,
@@ -383,7 +383,7 @@ async function runCrawlCommand(
 }
 
 async function runPublishCommand(
-  db: Database.Database,
+  db: Database,
   config: RuntimeConfig,
   dependencies: CliDependencies,
   options: Pick<ParsedOptions, 'publishId' | 'recoverPublication'>,
@@ -407,7 +407,7 @@ async function runPublishCommand(
 }
 
 async function runLocalCommand(
-  db: Database.Database,
+  db: Database,
   command: CliCommand,
   parsed: ParsedOptions,
   now: () => Date,
@@ -463,7 +463,7 @@ export async function runCli(argv: string[], dependencies: CliDependencies = {})
       await runPublishCommand(db, config, dependencies, parsed, now, output)
     }
   } finally {
-    db.close()
+    db.close(true)
   }
 }
 

@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest'
+import { expect, it } from 'bun:test'
 import { isPluginSummaries, MAX_PLUGIN_SUMMARIES, parsePluginSummariesJson, serializePluginSummaries } from './pluginSummaries.js'
 
 it('accepts empty arrays and summaries at their UTF-16 bounds', () => {

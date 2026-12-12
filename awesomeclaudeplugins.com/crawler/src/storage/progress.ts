@@ -1,4 +1,4 @@
-import type Database from 'better-sqlite3'
+import type { Database } from 'bun:sqlite'
 import type { GitHubRateBuckets } from '../github/rateBudget.js'
 import { hasCanonicalIdentity, isPublishableRepository, listCoreComplete } from './repositories.js'
 import { getSetting } from './runs.js'
@@ -55,11 +55,11 @@ type RepositoryBreakdown = {
   latestUpdatedAt: string | null
 }
 
-function repositoryBreakdown(db: Database.Database): RepositoryBreakdown {
+function repositoryBreakdown(db: Database): RepositoryBreakdown {
   return db.prepare('SELECT COUNT(*) AS total, MAX(updatedAt) AS latestUpdatedAt FROM repositories').get() as RepositoryBreakdown
 }
 
-function storedRateBuckets(db: Database.Database, runId: string): GitHubRateBuckets | null {
+function storedRateBuckets(db: Database, runId: string): GitHubRateBuckets | null {
   const raw = getSetting(db, `run_rate_metrics_${runId}`)
   if (raw === null) return null
   try {
@@ -71,7 +71,7 @@ function storedRateBuckets(db: Database.Database, runId: string): GitHubRateBuck
   }
 }
 
-function publicationState(db: Database.Database, currentPublishableSize: number): CrawlProgressInspection['publication'] {
+function publicationState(db: Database, currentPublishableSize: number): CrawlProgressInspection['publication'] {
   const latest = db.prepare('SELECT size FROM stats ORDER BY id DESC LIMIT 1').get() as { size: number } | undefined
   const lastPublishedSize = latest?.size ?? null
   return {
@@ -82,11 +82,11 @@ function publicationState(db: Database.Database, currentPublishableSize: number)
 }
 
 /** Returns persisted progress for the latest crawl without modifying the database. */
-export function inspectProgress(db: Database.Database): CrawlProgressInspection {
+export function inspectProgress(db: Database): CrawlProgressInspection {
   return db.transaction(() => inspectProgressSnapshot(db))()
 }
 
-function inspectProgressSnapshot(db: Database.Database): CrawlProgressInspection {
+function inspectProgressSnapshot(db: Database): CrawlProgressInspection {
   const run =
     (db
       .prepare(`

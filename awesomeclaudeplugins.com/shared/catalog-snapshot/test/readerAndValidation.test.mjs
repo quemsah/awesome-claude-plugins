@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import { mkdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { after, describe, it } from 'node:test'
+import { afterAll, describe, it } from 'bun:test'
 import { fileURLToPath } from 'node:url'
-import Database from 'better-sqlite3'
+import { Database } from 'bun:sqlite'
 import { buildPublicCatalog } from '../src/build.js'
 import {
   CorruptedSnapshotError,
@@ -23,7 +23,7 @@ const inputStats = JSON.parse(readFileSync(join(fixturesDir, 'input-stats.json')
 const tempDbPath = join(__dirname, 'test-reader-and-validation.sqlite')
 
 describe('readerAndValidation', () => {
-  after(() => {
+  afterAll(() => {
     try {
       rmSync(tempDbPath, { force: true })
     } catch {}
@@ -72,7 +72,7 @@ describe('readerAndValidation', () => {
     try {
       testDb.prepare('UPDATE catalog_metadata SET schema_version = 99 WHERE id = 1').run()
     } finally {
-      testDb.close()
+    testDb.close(true)
     }
     assert.throws(
       () => openPublicCatalog(tempDbPath),
@@ -84,7 +84,7 @@ describe('readerAndValidation', () => {
     try {
       restoreDb.prepare('UPDATE catalog_metadata SET schema_version = 1 WHERE id = 1').run()
     } finally {
-      restoreDb.close()
+    restoreDb.close(true)
     }
 
     // Snapshot ID mismatch throws SnapshotMismatchError
@@ -444,7 +444,7 @@ describe('readerAndValidation', () => {
     try {
       db.prepare('UPDATE repo_fts SET text = ? WHERE rowid = 1').run('tampered missing search terms')
     } finally {
-      db.close()
+      db.close(true)
     }
     assert.throws(
       () => buildPublicCatalog(

@@ -1,15 +1,15 @@
+import { Database } from 'bun:sqlite'
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import Database from 'better-sqlite3'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { updateEnriched, upsertDiscovery } from '../storage/repositories.js'
 import { initializeSchema } from '../storage/schema.js'
 import { buildPublicCatalogFromCrawler, formatPublicCatalogRecord } from './publicCatalog.js'
 
 describe('publicCatalog', () => {
   let tempDir: string
-  let db: Database.Database
+  let db: Database
 
   beforeEach(() => {
     tempDir = mkdtempSync(join(tmpdir(), 'public-catalog-test-'))
@@ -18,7 +18,7 @@ describe('publicCatalog', () => {
   })
 
   afterEach(() => {
-    db.close()
+    db.close(true)
     rmSync(tempDir, { recursive: true, force: true })
   })
 
@@ -127,7 +127,7 @@ describe('publicCatalog', () => {
       const stats = catalogDb.prepare('SELECT * FROM statistics ORDER BY source_order').all()
       expect(stats).toHaveLength(2)
     } finally {
-      catalogDb.close()
+      catalogDb.close(true)
     }
   })
 

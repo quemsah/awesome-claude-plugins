@@ -1,4 +1,4 @@
-import type Database from 'better-sqlite3'
+import type { Database } from 'bun:sqlite'
 import type { DiscoveryQueryFamily } from '../github/searchFamilies.js'
 import { assertValidStatsDraft, type StatsRecord } from '../output/statsDraft.js'
 
@@ -69,14 +69,14 @@ export class RunNotActiveError extends Error {
   }
 }
 
-export function getPublicationLease(db: Database.Database): { run_id: string; owner: string } | null {
+export function getPublicationLease(db: Database): { run_id: string; owner: string } | null {
   return (
     (db.prepare('SELECT run_id, owner FROM publication_lease WHERE slot = 1').get() as { run_id: string; owner: string } | undefined) ??
     null
   )
 }
 
-export function claimPublicationLease(db: Database.Database, runId: string, owner: string, recover = false): void {
+export function claimPublicationLease(db: Database, runId: string, owner: string, recover = false): void {
   db.transaction(() => {
     if (getActiveRun(db)) throw new PublicationLeaseError('active_run')
     const run = getRun(db, runId)
@@ -91,7 +91,7 @@ export function claimPublicationLease(db: Database.Database, runId: string, owne
   })()
 }
 
-export function releasePublicationLease(db: Database.Database, runId: string, owner: string): void {
+export function releasePublicationLease(db: Database, runId: string, owner: string): void {
   const result = db.prepare('DELETE FROM publication_lease WHERE slot = 1 AND run_id = ? AND owner = ?').run(runId, owner)
   if (result.changes !== 1) throw new PublicationLeaseError('publication_locked')
 }
@@ -104,26 +104,26 @@ function assertSha(sha: string): void {
   if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error('commit SHA must be a 40-character lowercase hex string')
 }
 
-export function beginRun(db: Database.Database, runId: string, startedAt: string): void {
+export function beginRun(db: Database, runId: string, startedAt: string): void {
   db.transaction(() => {
     if (getPublicationLease(db)) throw new PublicationLeaseError('publication_locked')
     db.prepare("INSERT INTO runs (run_id, status, started_at, heartbeat_at) VALUES (?, 'running', ?, ?)").run(runId, startedAt, startedAt)
   })()
 }
 
-export function getRun(db: Database.Database, runId: string): RunRow | null {
+export function getRun(db: Database, runId: string): RunRow | null {
   return (db.prepare('SELECT * FROM runs WHERE run_id = ?').get(runId) as RunRow | undefined) ?? null
 }
 
-export function getActiveRun(db: Database.Database): RunRow | null {
+export function getActiveRun(db: Database): RunRow | null {
   return (db.prepare("SELECT * FROM runs WHERE status = 'running'").get() as RunRow | undefined) ?? null
 }
 
-export function heartbeatRun(db: Database.Database, runId: string, at: string): boolean {
+export function heartbeatRun(db: Database, runId: string, at: string): boolean {
   return db.prepare("UPDATE runs SET heartbeat_at = ? WHERE run_id = ? AND status = 'running'").run(at, runId).changes !== 0
 }
 
-export function startRunPhase(db: Database.Database, runId: string, phase: RunPhase, at: string, total: number | null = null): void {
+export function startRunPhase(db: Database, runId: string, phase: RunPhase, at: string, total: number | null = null): void {
   if (total !== null && (!Number.isSafeInteger(total) || total < 0)) throw new Error('phase total must be nonnegative or null')
   const result = db
     .prepare(`
@@ -135,7 +135,7 @@ export function startRunPhase(db: Database.Database, runId: string, phase: RunPh
   if (result.changes !== 1) throw new RunNotActiveError(runId)
 }
 
-export function advanceRunPhase(db: Database.Database, runId: string, processed: number, at: string): void {
+export function advanceRunPhase(db: Database, runId: string, processed: number, at: string): void {
   if (!Number.isSafeInteger(processed) || processed < 0) throw new Error('processed progress must be nonnegative')
   if (processed === 0) return
   const result = db
@@ -152,7 +152,7 @@ export function advanceRunPhase(db: Database.Database, runId: string, processed:
   if (result.changes !== 1) throw new RunNotActiveError(runId)
 }
 
-export function runWhileActive<T>(db: Database.Database, runId: string, operation: () => T): T {
+export function runWhileActive<T>(db: Database, runId: string, operation: () => T): T {
   return db
     .transaction(() => {
       const active = db.prepare("SELECT 1 FROM runs WHERE run_id = ? AND status = 'running'").get(runId)
@@ -162,7 +162,7 @@ export function runWhileActive<T>(db: Database.Database, runId: string, operatio
     .immediate()
 }
 
-export function completeRun(db: Database.Database, runId: string, at: string, warningCount: number): boolean {
+export function completeRun(db: Database, runId: string, at: string, warningCount: number): boolean {
   if (!Number.isSafeInteger(warningCount) || warningCount < 0) throw new Error('warningCount must be nonnegative')
   return (
     db
@@ -173,7 +173,7 @@ export function completeRun(db: Database.Database, runId: string, at: string, wa
   )
 }
 
-export function failRun(db: Database.Database, runId: string, at: string, lastError: string): boolean {
+export function failRun(db: Database, runId: string, at: string, lastError: string): boolean {
   assertCategory(lastError, 'last_error')
   return (
     db
@@ -182,11 +182,11 @@ export function failRun(db: Database.Database, runId: string, at: string, lastEr
   )
 }
 
-export function terminateRun(db: Database.Database, runId: string, at: string): boolean {
+export function terminateRun(db: Database, runId: string, at: string): boolean {
   return failRun(db, runId, at, 'terminated')
 }
 
-export function recoverStaleRun(db: Database.Database, cutoffAt: string, recoveredAt: string): RunRow | null {
+export function recoverStaleRun(db: Database, cutoffAt: string, recoveredAt: string): RunRow | null {
   const cutoff = Date.parse(cutoffAt)
   if (!Number.isFinite(cutoff)) throw new Error('Stale-run cutoff must be a valid date')
 
@@ -211,7 +211,7 @@ export function recoverStaleRun(db: Database.Database, cutoffAt: string, recover
     .immediate()
 }
 
-export function recoverStoppedCrawl(db: Database.Database, runId: string, at: string): void {
+export function recoverStoppedCrawl(db: Database, runId: string, at: string): void {
   db.transaction(() => {
     if (getPublicationLease(db)) throw new PublicationLeaseError('publication_locked')
     if (getRun(db, runId)?.status !== 'running') throw new Error('Recovery requires a running crawl')
@@ -220,7 +220,7 @@ export function recoverStoppedCrawl(db: Database.Database, runId: string, at: st
   })()
 }
 
-export function prepareRunErrorWriter(db: Database.Database) {
+export function prepareRunErrorWriter(db: Database) {
   const insert = db.prepare(`
     INSERT INTO run_errors (run_id, phase, query_family, repository_id, range_start, range_end, error_type, retry_count, occurred_at)
     VALUES (@run_id, @phase, @query_family, @repository_id, @range_start, @range_end, @error_type, @retry_count, @occurred_at)
@@ -239,23 +239,23 @@ export function prepareRunErrorWriter(db: Database.Database) {
   }
 }
 
-export function recordRunError(db: Database.Database, error: RunErrorInput): void {
+export function recordRunError(db: Database, error: RunErrorInput): void {
   prepareRunErrorWriter(db)(error)
 }
 
-export function listRunErrors(db: Database.Database, runId: string): RunErrorRow[] {
+export function listRunErrors(db: Database, runId: string): RunErrorRow[] {
   return db.prepare('SELECT * FROM run_errors WHERE run_id = ? ORDER BY id').all(runId) as RunErrorRow[]
 }
 
-export function getSetting(db: Database.Database, key: string): string | null {
+export function getSetting(db: Database, key: string): string | null {
   return (db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value: string } | undefined)?.value ?? null
 }
 
-export function setSetting(db: Database.Database, key: string, value: string): void {
+export function setSetting(db: Database, key: string, value: string): void {
   db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, value)
 }
 
-export function setPendingCommit(db: Database.Database, runId: string, sha: string, previousSha: string | null = null): boolean {
+export function setPendingCommit(db: Database, runId: string, sha: string, previousSha: string | null = null): boolean {
   assertSha(sha)
   const run = getRun(db, runId)
   if (run?.status !== 'completed') return false
@@ -268,7 +268,7 @@ export function setPendingCommit(db: Database.Database, runId: string, sha: stri
   )
 }
 
-export function clearPendingCommit(db: Database.Database, runId: string, sha: string): boolean {
+export function clearPendingCommit(db: Database, runId: string, sha: string): boolean {
   assertSha(sha)
   return (
     db
@@ -277,7 +277,7 @@ export function clearPendingCommit(db: Database.Database, runId: string, sha: st
   )
 }
 
-export function saveRunDraft(db: Database.Database, runId: string, draft: RunDraft): boolean {
+export function saveRunDraft(db: Database, runId: string, draft: RunDraft): boolean {
   assertValidStatsDraft(draft)
   if (!/^[a-f0-9]{64}$/.test(draft.hash)) throw new Error('Draft hash must be a SHA-256 digest')
   const run = getRun(db, runId)
@@ -298,7 +298,7 @@ export function saveRunDraft(db: Database.Database, runId: string, draft: RunDra
   return true
 }
 
-export function markPublished(db: Database.Database, runId: string, publication: Publication, owner?: string): boolean {
+export function markPublished(db: Database, runId: string, publication: Publication, owner?: string): boolean {
   assertSha(publication.commitSha)
   if (!Number.isSafeInteger(publication.size) || publication.size < 0) throw new Error('Publication size must be nonnegative')
   return db.transaction(() => {

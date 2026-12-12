@@ -1,5 +1,6 @@
-import Database from 'better-sqlite3'
-import { afterEach, expect, it } from 'vitest'
+import { Database } from 'bun:sqlite'
+import { afterEach, expect, it } from 'bun:test'
+import { sqlitePragma } from '@awesome-claude-plugins/catalog-snapshot/sqlitePragma'
 import { GitHubClient, GitHubFatalError, type GitHubReader, GitHubTemporaryError, type RepositorySearchPage } from '../github/client.js'
 import {
   historicalWindows,
@@ -21,7 +22,7 @@ import { beginRun, completeRun } from '../storage/runs.js'
 import { initializeSchema } from '../storage/schema.js'
 import { discoverRepositories } from './discoverRepositories.js'
 
-const databases: Database.Database[] = []
+const databases: Database[] = []
 const at = '2026-10-30T12:00:00Z'
 const firstQuery = repositorySearchQueries[0]
 const firstPushed = `${firstQuery.queryText} pushed:2026-10-01..2026-10-30`
@@ -29,7 +30,7 @@ const firstCreated = `${firstQuery.queryText} created:2008-01-01..2008-12-31`
 
 function database() {
   const db = new Database(':memory:')
-  db.pragma('foreign_keys = ON')
+  sqlitePragma(db, 'foreign_keys = ON')
   initializeSchema(db)
   beginRun(db, 'run', at)
   databases.push(db)
@@ -37,7 +38,7 @@ function database() {
 }
 
 afterEach(() => {
-  for (const db of databases.splice(0)) db.close()
+  for (const db of databases.splice(0)) db.close(true)
 })
 
 function item(name: string, extra: Partial<RepositorySearchPage['items'][number]> = {}) {
@@ -64,7 +65,7 @@ function reader(searchRepositories: GitHubReader['searchRepositories']): GitHubR
   }
 }
 
-function checkpoint(db: Database.Database, queryId = firstQuery.queryId, key = 'pushed:2026-10-01..2026-10-30') {
+function checkpoint(db: Database, queryId = firstQuery.queryId, key = 'pushed:2026-10-01..2026-10-30') {
   return db
     .prepare('SELECT * FROM repository_search_partitions WHERE query_version = ? AND query_id = ? AND partition_key = ?')
     .get(repositorySearchQueryVersion, queryId, key)

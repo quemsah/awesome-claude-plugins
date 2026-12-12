@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest'
+import { expect, it } from 'bun:test'
 import { openDatabase } from '../storage/db.js'
 import { listPublishable, updateEnriched, upsertDiscovery } from '../storage/repositories.js'
 import { renderMarkdownPaths, renderRepos, renderStats } from './catalogSnapshot.js'
@@ -53,7 +53,7 @@ it('renders only canonical, fully enriched repositories in original id and publi
     )
     expect(JSON.parse(result)).toHaveLength(listPublishable(db).length)
   } finally {
-    db.close()
+    db.close(true)
   }
 })
 
@@ -78,7 +78,7 @@ it('publishes validated plugin names and descriptions collected from manifests',
     const stats = '[{"id":1,"date":"2026-09-23T21:00:00.000Z","size":1}]'
     expect(() => validateSnapshot(snapshot, stats, { expectedSize: 1 })).not.toThrow()
   } finally {
-    db.close()
+    db.close(true)
   }
 })
 it('renders the markdown repository path sidecar from the publishable catalog', () => {
@@ -113,7 +113,7 @@ it('renders the markdown repository path sidecar from the publishable catalog', 
 
     expect(renderMarkdownPaths(listPublishable(db))).toBe('["Alpha/AGENTS.MD","zeta/spec.md"]\n')
   } finally {
-    db.close()
+    db.close(true)
   }
 })
 
@@ -132,7 +132,7 @@ it('renders historical stats by original id without including storage metadata o
       '[{"id":2,"date":"2026-01-01T00:00:00.000Z","size":0},{"id":7,"date":"2026-01-02T00:00:00.000Z","size":40958}]\n',
     )
   } finally {
-    db.close()
+    db.close(true)
   }
 })
 
@@ -163,7 +163,7 @@ it('renders exactly one draft after historical records without persisting it on 
       /stats\[0\]\.size/,
     )
   } finally {
-    db.close()
+    db.close(true)
   }
 })
 
@@ -176,7 +176,7 @@ it('refuses to render the same draft twice after it has been persisted', () => {
     `).run()
     expect(() => renderStats(db, { id: 304, date: '2026-09-23T21:00:00.000Z', size: 1 })).toThrow(/draft.*already|duplicate.*draft/i)
   } finally {
-    db.close()
+    db.close(true)
   }
 })
 
@@ -190,7 +190,7 @@ it('rejects a draft with a different ID but an already-published timestamp befor
     expect(() => renderStats(db, { id: 304, date: '2026-09-23T21:00:00.000Z', size: 2 })).toThrow(/draft.*date.*already|duplicate.*date/i)
     expect(JSON.parse(renderStats(db))).toEqual([{ id: 303, date: '2026-09-23T21:00:00.000Z', size: 1 }])
   } finally {
-    db.close()
+    db.close(true)
   }
 })
 
@@ -201,7 +201,7 @@ it.each(['invalid', '2026-09-23T21:00:00+03:00', '2026-02-30T00:00:00.000Z'])(
     try {
       expect(() => renderStats(db, { id: 304, date, size: 1 })).toThrow(/draft date.*ISO UTC/i)
     } finally {
-      db.close()
+      db.close(true)
     }
   },
 )
@@ -211,7 +211,7 @@ it.each([-1, 1.5, Number.NaN])('rejects an invalid draft size before generating 
   try {
     expect(() => renderStats(db, { id: 304, date: '2026-09-23T21:00:00.000Z', size })).toThrow(/draft size.*non-negative safe integer/i)
   } finally {
-    db.close()
+    db.close(true)
   }
 })
 
@@ -247,7 +247,7 @@ it('publishes normalized GitHub freshness and first-seen date without changing l
     const stats = '[{"id":1,"date":"2026-10-30T12:00:00.000Z","size":1}]'
     expect(() => validateSnapshot(renderRepos(rows), stats)).not.toThrow()
   } finally {
-    db.close()
+    db.close(true)
   }
 })
 
@@ -290,7 +290,7 @@ it('omits malformed GitHub timestamps rather than interpreting them as midnight 
     db.prepare('UPDATE repositories SET repo_updated = ? WHERE id = ?').run('2024-02-29T12:34:56.789+02:00', id)
     expect(JSON.parse(renderRepos(listPublishable(db)))[0]).toHaveProperty('pushed_at', '2024-02-29T10:34:56.789Z')
   } finally {
-    db.close()
+    db.close(true)
   }
 })
 
@@ -317,6 +317,6 @@ it('preserves old published bytes with catalog_updated_at and plugins but no new
     expect(old).toHaveProperty('catalog_updated_at')
     for (const key of ['pushed_at', 'catalog_added_at', 'license', 'archived']) expect(old).not.toHaveProperty(key)
   } finally {
-    db.close()
+    db.close(true)
   }
 })

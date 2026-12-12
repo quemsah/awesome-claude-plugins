@@ -1,17 +1,15 @@
 /** biome-ignore-all lint/style/useNamingConvention: catalog fixtures mirror snake_case fields */
 
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, mock } from 'bun:test'
 
-const { searchCatalogRepos } = vi.hoisted(() => ({
-  searchCatalogRepos: vi.fn(() => ({
-    repos: [{ id: 1, owner: 'demo', repo_name: 'plugin' }],
-    total: 1,
-    hasMore: false,
-    pluginsCount: 1,
-  })),
+const searchCatalogRepos = mock(() => ({
+  repos: [{ id: 1, owner: 'demo', repo_name: 'plugin' }],
+  total: 1,
+  hasMore: false,
+  pluginsCount: 1,
 }))
 
-vi.mock('../../../lib/catalog.ts', () => ({
+mock.module('../../../lib/catalog.ts', () => ({
   getBrowsePageCount: () => 2,
   searchCatalogRepos,
 }))

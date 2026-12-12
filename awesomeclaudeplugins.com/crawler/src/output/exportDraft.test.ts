@@ -1,7 +1,7 @@
+import { afterEach, expect, it } from 'bun:test'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, expect, it } from 'vitest'
 import { prepareDraft } from '../publish/publishRun.js'
 import { openDatabase } from '../storage/db.js'
 import { populateFixture } from '../storage/fixtureDb.js'
@@ -41,7 +41,7 @@ it('exports exactly the verified README and JSON files to a new directory withou
     expect(db.serialize()).toEqual(before)
     expect(() => exportDraftSnapshot(db, 'prepared', out)).toThrow()
   } finally {
-    db.close()
+    db.close(true)
   }
 })
 
@@ -54,7 +54,7 @@ it('refuses a changed draft before creating the output directory', async () => {
     expect(existsSync(out)).toBe(false)
     expect(() => readFileSync(join(out, 'README.md'), 'utf8')).toThrow()
   } finally {
-    db.close()
+    db.close(true)
   }
 })
 
@@ -63,7 +63,7 @@ it('refuses to export under the live UI directory', async () => {
   try {
     expect(() => exportDraftSnapshot(db, 'prepared', join(import.meta.dirname, '../../../ui/src/data/draft'))).toThrow()
   } finally {
-    db.close()
+    db.close(true)
   }
 })
 
@@ -81,7 +81,7 @@ it('exports verified SQLite artifact and catalog-release.json alongside snapshot
     const pointer = JSON.parse(readFileSync(join(out, 'ui/catalog-release.json'), 'utf8')) as { snapshotId?: string }
     expect(pointer.snapshotId).toBeDefined()
   } finally {
-    db.close()
+    db.close(true)
   }
 })
 
@@ -99,7 +99,7 @@ it('refuses to export if the SQLite artifact is missing', async () => {
     expect(() => exportDraftSnapshot(db, 'prepared', out)).toThrow(DraftExportError)
     expect(existsSync(out)).toBe(false)
   } finally {
-    db.close()
+    db.close(true)
   }
 })
 
@@ -117,6 +117,6 @@ it('refuses to export if the SQLite artifact SHA-256 mismatches', async () => {
     expect(() => exportDraftSnapshot(db, 'prepared', out)).toThrow(DraftExportError)
     expect(existsSync(out)).toBe(false)
   } finally {
-    db.close()
+    db.close(true)
   }
 })

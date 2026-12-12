@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'bun:test'
 import { FALLBACK_LAST_MODIFIED, getLatestValidStatsDate } from './catalogDates.ts'
 
 describe('getLatestValidStatsDate', () => {

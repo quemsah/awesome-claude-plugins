@@ -1,4 +1,4 @@
-import type Database from 'better-sqlite3'
+import type { Database } from 'bun:sqlite'
 import type { DiscoveryQueryFamily } from '../github/searchFamilies.js'
 import type { SizeRange } from '../github/sizeRanges.js'
 
@@ -18,7 +18,7 @@ function isExactPartition(root: SizeRange, ranges: readonly SizeRange[]): boolea
   return nextStart === rootEnd + 1
 }
 
-export function listCachedDiscoveryRanges(db: Database.Database, queryFamily: DiscoveryQueryFamily, root: SizeRange): SizeRange[] | null {
+export function listCachedDiscoveryRanges(db: Database, queryFamily: DiscoveryQueryFamily, root: SizeRange): SizeRange[] | null {
   const [rootStart, rootEnd] = root
   const rows = db
     .prepare(
@@ -33,7 +33,7 @@ export function listCachedDiscoveryRanges(db: Database.Database, queryFamily: Di
 }
 
 export function replaceCachedDiscoveryRanges(
-  db: Database.Database,
+  db: Database,
   queryFamily: DiscoveryQueryFamily,
   root: SizeRange,
   ranges: readonly SizeRange[],

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'bun:test'
 import { TelegramNotificationError, TelegramNotifier, type TelegramSummary, truncateTelegramMessage } from './telegram.js'
 
 const token = '12345:private-bot-secret'
@@ -29,7 +29,7 @@ function harness(responses: Array<Response | Error>) {
       if (!response) throw new Error('Unexpected fetch')
       if (response instanceof Error) throw response
       return response
-    }) as typeof fetch,
+    }) as unknown as typeof fetch,
   })
   return { notifier, requests }
 }
@@ -270,7 +270,7 @@ describe('TelegramNotifier', () => {
       fetch: (async (input: RequestInfo | URL) => {
         requests.push(String(input))
         return response
-      }) as typeof fetch,
+      }) as unknown as typeof fetch,
     })
 
     await expect(notifier.notifyStart(summary)).rejects.toMatchObject({ category: 'terminated' })
@@ -366,7 +366,7 @@ it('treats shutdown during a successful Telegram JSON parse as termination', asy
     botToken: token,
     chatId: '-100123456789',
     signal: shutdown.signal,
-    fetch: (async () => response) as typeof fetch,
+    fetch: (async () => response) as unknown as typeof fetch,
   })
 
   await expect(notifier.notifyStart(summary)).rejects.toMatchObject({ category: 'terminated' })
@@ -392,7 +392,7 @@ it('treats shutdown during the final Telegram 429 JSON parse as termination', as
       const response = responses.shift()
       if (!response) throw new Error('Unexpected request')
       return response
-    }) as typeof fetch,
+    }) as unknown as typeof fetch,
   })
 
   await expect(notifier.notifyStart(summary)).rejects.toMatchObject({ category: 'terminated' })

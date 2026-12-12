@@ -1,6 +1,6 @@
 /** biome-ignore-all lint/style/useNamingConvention: Test fixture mirrors catalog field names. */
 
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'bun:test'
 import { buildAboutMarkdown, buildHomeMarkdown, buildRepoMarkdown } from './markdown.ts'
 
 const catalogQuality = {

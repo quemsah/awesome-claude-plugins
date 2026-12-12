@@ -1,11 +1,11 @@
+import type { Database } from 'bun:sqlite'
+import { afterEach, expect, it } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
-import type Database from 'better-sqlite3'
-import { afterEach, expect, it } from 'vitest'
 import { openDatabase } from './db.js'
 import * as repositoryStorage from './repositories.js'
 
-const databases: Database.Database[] = []
+const databases: Database[] = []
 const directories: string[] = []
 
 function database() {
@@ -34,7 +34,7 @@ const enriched = {
 }
 
 afterEach(() => {
-  for (const db of databases.splice(0)) db.close()
+  for (const db of databases.splice(0)) db.close(true)
   for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true })
 })
 

@@ -1,4 +1,4 @@
-import type Database from 'better-sqlite3'
+import type { Database } from 'bun:sqlite'
 import { GitHubFatalError, type GitHubReader, GitHubTemporaryError } from '../github/client.js'
 import { repositorySearchQueries } from '../github/repositorySearchQueries.js'
 import { discoverySearchFamilies } from '../github/searchFamilies.js'
@@ -116,7 +116,7 @@ function failureCategory(error: unknown): CrawlFailureCategory {
   return 'crawl_error'
 }
 
-function beginCrawl(db: Database.Database, runId: string, now: () => string): void {
+function beginCrawl(db: Database, runId: string, now: () => string): void {
   try {
     beginRun(db, runId, now())
   } catch (error) {
@@ -131,7 +131,7 @@ function beginCrawl(db: Database.Database, runId: string, now: () => string): vo
 type RepositorySearchResult = Awaited<ReturnType<typeof discoverRepositories>>
 
 async function discoverOptionalRepositories(
-  db: Database.Database,
+  db: Database,
   reader: GitHubReader,
   runId: string,
   options: RunCrawlOptions,
@@ -191,7 +191,7 @@ async function discoverOptionalRepositories(
 }
 
 async function crawlAndComplete(
-  db: Database.Database,
+  db: Database,
   reader: GitHubReader,
   runId: string,
   options: RunCrawlOptions,
@@ -330,7 +330,7 @@ async function crawlAndComplete(
   return { runId, status: 'completed', discovery, enrichment, healthCheck: health, warningCount, errorCategories }
 }
 
-function failCrawl(db: Database.Database, runId: string, error: unknown, category: CrawlFailureCategory, now: () => string): CrawlError {
+function failCrawl(db: Database, runId: string, error: unknown, category: CrawlFailureCategory, now: () => string): CrawlError {
   const failure = error instanceof CrawlError ? error : new CrawlError(category, { cause: error })
   if (category === 'run_not_active') return failure
   let persistenceError: unknown
@@ -355,12 +355,7 @@ function failCrawl(db: Database.Database, runId: string, error: unknown, categor
   return persistenceError ? new CrawlError('database_error', { cause: persistenceError }) : failure
 }
 
-export async function runCrawl(
-  db: Database.Database,
-  reader: GitHubReader,
-  runId: string,
-  options: RunCrawlOptions = {},
-): Promise<CrawlSummary> {
+export async function runCrawl(db: Database, reader: GitHubReader, runId: string, options: RunCrawlOptions = {}): Promise<CrawlSummary> {
   const now = () => (options.now ?? (() => new Date()))().toISOString()
   // The caller's stale-run threshold must allow for a single rate-limited request (or a full 50-row batch).
   if (options.started) {

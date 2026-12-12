@@ -1,5 +1,5 @@
 /** biome-ignore-all lint/style/useNamingConvention: Test fixtures mirror GitHub API field names. */
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'bun:test'
 import { GitHubRepositorySchema } from './github.schema.ts'
 
 const validRepository = {

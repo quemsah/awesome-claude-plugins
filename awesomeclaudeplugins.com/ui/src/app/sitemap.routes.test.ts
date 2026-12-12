@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'bun:test'
 import { BASE_URL } from '../lib/constants.ts'
 import { buildSitemapEntries, getSitemapShardCount, SITEMAP_SHARD_SIZE } from '../lib/sitemap.ts'
 import { GET as getSitemapShard } from './sitemap/[id]/route.ts'

@@ -1,4 +1,10 @@
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'bun:test'
+
+let freshImportId = 0
+
+async function importFreshCatalog(): Promise<typeof import('./catalog.ts')> {
+  return (await import(`./catalog.ts?catalog-search-sharing=${freshImportId++}`)) as typeof import('./catalog.ts')
+}
 
 describe('catalog search index lifetime', () => {
   it('reuses one index when separate server bundles import catalog.ts', async () => {
@@ -7,20 +13,17 @@ describe('catalog search index lifetime', () => {
     const previous = holder[key]
     try {
       delete holder[key]
-      vi.resetModules()
-      const first = await import('./catalog.ts')
+      const first = await importFreshCatalog()
       const total = first.searchCatalogRepos('superpowers', 'stars-desc').total
       const entry = holder[key]
       expect(entry).toBeDefined()
 
-      vi.resetModules()
-      const second = await import('./catalog.ts')
+      const second = await importFreshCatalog()
       expect(second.searchCatalogRepos('superpowers', 'stars-desc').total).toBe(total)
       expect(holder[key]).toBe(entry)
     } finally {
       if (previous === undefined) delete holder[key]
       else holder[key] = previous
-      vi.resetModules()
     }
   })
   it('keeps non-searchable queries empty without loading SQLite', async () => {
@@ -29,8 +32,7 @@ describe('catalog search index lifetime', () => {
     const previous = holder[key]
     try {
       delete holder[key]
-      vi.resetModules()
-      const { searchCatalogRepos } = await import('./catalog.ts')
+      const { searchCatalogRepos } = await importFreshCatalog()
       const { hasSearchableTerms } = await import('./fuzzySearch.ts')
 
       for (const query of ['c', 'c?', '?', '!!!', '   !!!   ', '+', '#']) {
@@ -52,7 +54,6 @@ describe('catalog search index lifetime', () => {
     } finally {
       if (previous === undefined) delete holder[key]
       else holder[key] = previous
-      vi.resetModules()
     }
   })
 })

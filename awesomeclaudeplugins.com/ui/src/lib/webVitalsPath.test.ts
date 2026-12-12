@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'bun:test'
 import { toRouteTemplate, UNMATCHED_ROUTE } from './webVitalsPath.ts'
 
 const ROUTE_TEMPLATES = new Set(['/', '/about', '/privacy', '/stats', '/browse/[page]', '/[owner]/[repo]', UNMATCHED_ROUTE])

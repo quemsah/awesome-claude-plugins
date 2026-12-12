@@ -1,4 +1,4 @@
-import type Database from 'better-sqlite3'
+import type { Database } from 'bun:sqlite'
 import {
   type DateWindow,
   historicalWindows,
@@ -28,7 +28,7 @@ export type RepositorySearchPartition = {
   saturated: number
 }
 
-export function ensureRepositorySearchPartition(db: Database.Database, queryId: string, window: DateWindow): RepositorySearchPartition {
+export function ensureRepositorySearchPartition(db: Database, queryId: string, window: DateWindow): RepositorySearchPartition {
   const key = partitionKey(window)
   db.prepare(`
     INSERT OR IGNORE INTO repository_search_partitions
@@ -42,7 +42,7 @@ export function ensureRepositorySearchPartition(db: Database.Database, queryId: 
     .get(repositorySearchQueryVersion, queryId, key) as RepositorySearchPartition
 }
 
-export function saveRepositorySearchPartition(db: Database.Database, partition: RepositorySearchPartition): void {
+export function saveRepositorySearchPartition(db: Database, partition: RepositorySearchPartition): void {
   db.prepare(`
     UPDATE repository_search_partitions SET
       status = @status, last_attempt_at = @last_attempt_at, last_completed_at = @last_completed_at,
@@ -67,7 +67,7 @@ function gapKey(queryId: string, start: string, end: string): string {
   return `${queryId}/${partitionKey({ field: 'pushed', start, end })}`
 }
 
-export function expiredPushedGaps(db: Database.Database): Record<string, ExpiredGap> {
+export function expiredPushedGaps(db: Database): Record<string, ExpiredGap> {
   const saved = getSetting(db, gapSetting)
   if (!saved) return {}
   const parsed = JSON.parse(saved) as Record<string, ExpiredGap | { firstDate: string; lastDate: string; expiredLeaves: number }>
@@ -90,11 +90,11 @@ export function expiredPushedGaps(db: Database.Database): Record<string, Expired
   return gaps
 }
 
-export function expiredPushedGapCount(db: Database.Database): number {
+export function expiredPushedGapCount(db: Database): number {
   return Object.keys(expiredPushedGaps(db)).length
 }
 
-export function clearVerifiedExpiredGap(db: Database.Database, queryId: string, window: DateWindow): void {
+export function clearVerifiedExpiredGap(db: Database, queryId: string, window: DateWindow): void {
   const gaps = expiredPushedGaps(db)
   const key = gapKey(queryId, window.start, window.end)
   if (!Object.hasOwn(gaps, key)) return
@@ -103,7 +103,7 @@ export function clearVerifiedExpiredGap(db: Database.Database, queryId: string, 
 }
 
 /** A saturated expired leaf needs smaller exact gaps, not a falsely cleared parent. */
-export function splitExpiredGap(db: Database.Database, queryId: string, parent: DateWindow, children: readonly DateWindow[]): void {
+export function splitExpiredGap(db: Database, queryId: string, parent: DateWindow, children: readonly DateWindow[]): void {
   const gaps = expiredPushedGaps(db)
   const key = gapKey(queryId, parent.start, parent.end)
   if (!Object.hasOwn(gaps, key)) return
@@ -123,7 +123,7 @@ export function splitExpiredGap(db: Database.Database, queryId: string, parent: 
 
 /** Prune expired checkpoints only after atomically recording their exact dates,
  * pagination cursor and latest attempt for a later explicitly enabled replay. */
-export function pruneExpiredPushedPartitions(db: Database.Database, activeWindowStart: string): number {
+export function pruneExpiredPushedPartitions(db: Database, activeWindowStart: string): number {
   return db.transaction(() => {
     const rows = db
       .prepare(`SELECT query_id, date_start, date_end, next_page, total_count, last_attempt_at
@@ -160,7 +160,7 @@ export function pruneExpiredPushedPartitions(db: Database.Database, activeWindow
 }
 
 /** Pending leaves from earlier rolling roots remain resumable as the 30-day window moves. */
-export function pendingPushedPartitions(db: Database.Database): RepositorySearchPartition[] {
+export function pendingPushedPartitions(db: Database): RepositorySearchPartition[] {
   const currentQueries = new Set(repositorySearchQueries.map(({ queryId }) => queryId))
   return (
     db
@@ -207,7 +207,7 @@ function collectCoverageLeaves(rows: readonly RepositorySearchPartition[], at: s
 }
 
 /** Read current-catalog leaves plus unfinished leaves from shifted rolling roots; ignore obsolete query versions. */
-export function repositorySearchCoverage(db: Database.Database, at: string) {
+export function repositorySearchCoverage(db: Database, at: string) {
   const rows = db
     .prepare('SELECT * FROM repository_search_partitions WHERE query_version = ?')
     .all(repositorySearchQueryVersion) as RepositorySearchPartition[]

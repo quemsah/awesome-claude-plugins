@@ -1,6 +1,6 @@
+import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { GET as getCatalog } from '../app/api/catalog/route.ts'
 import { GET as getFeedJson } from '../app/feed.json/route.ts'
 import { GET as getLlmsTxt } from '../app/llms.txt/route.ts'

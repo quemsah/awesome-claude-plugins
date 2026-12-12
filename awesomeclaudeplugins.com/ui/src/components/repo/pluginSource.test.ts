@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'bun:test'
 import type { PluginSource as PluginSourceType } from '../../app/types/plugin.type.ts'
 import { PluginSource } from './PluginSource.tsx'
 

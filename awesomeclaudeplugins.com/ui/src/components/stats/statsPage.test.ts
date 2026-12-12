@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'bun:test'
 import type { StatsItem } from '../../schemas/stats.schema.ts'
 import { calculateTrend } from './StatsPage.tsx'
 

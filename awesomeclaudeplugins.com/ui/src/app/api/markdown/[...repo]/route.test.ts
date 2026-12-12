@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'bun:test'
 import * as markdownRoute from './route.ts'
 
 const CATALOG_REPO = ['ykdojo', 'claude-code-tips']

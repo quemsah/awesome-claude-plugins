@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
-import { after, describe, it } from 'node:test'
+import { afterAll, describe, it } from 'bun:test'
 import { fileURLToPath } from 'node:url'
 import { buildPublicCatalog } from '../src/build.js'
 import { openPublicCatalog } from '../src/read.js'
@@ -14,7 +14,7 @@ const inputStats = JSON.parse(readFileSync(join(fixturesDir, 'input-stats.json')
 const tempDbPath = join(__dirname, 'test-manifest-kinds-summaries.sqlite')
 
 describe('manifestKindsAndSummaries', () => {
-  after(() => {
+  afterAll(() => {
     try {
       rmSync(tempDbPath, { force: true })
     } catch {}

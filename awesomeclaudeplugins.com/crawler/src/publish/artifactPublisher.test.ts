@@ -1,8 +1,8 @@
+import { Database } from 'bun:sqlite'
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import Database from 'better-sqlite3'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { updateEnriched, upsertDiscovery } from '../storage/repositories.js'
 import { beginRun, completeRun } from '../storage/runs.js'
 import { initializeSchema } from '../storage/schema.js'
@@ -17,7 +17,7 @@ import {
 
 describe('artifactPublisher', () => {
   let tempDir: string
-  let db: Database.Database
+  let db: Database
 
   beforeEach(() => {
     tempDir = mkdtempSync(join(tmpdir(), 'artifact-publisher-test-'))
@@ -26,7 +26,7 @@ describe('artifactPublisher', () => {
   })
 
   afterEach(() => {
-    db.close()
+    db.close(true)
     rmSync(tempDir, { recursive: true, force: true })
   })
 

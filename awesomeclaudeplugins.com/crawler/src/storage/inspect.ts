@@ -1,4 +1,5 @@
-import type Database from 'better-sqlite3'
+import type { Database } from 'bun:sqlite'
+import { sqlitePragma } from '@awesome-claude-plugins/catalog-snapshot/sqlitePragma'
 import { readDiscoverySource } from './discoverySources.js'
 import { repositorySearchCoverage } from './repositorySearch.js'
 
@@ -38,7 +39,7 @@ function repositorySourceStatus(repo: SourceState, coverage: RepositoryCoverage)
   }
 }
 
-export function inspect(db: Database.Database, now = new Date()) {
+export function inspect(db: Database, now = new Date()) {
   const code = readDiscoverySource(db, 'code_search')
   const repo = readDiscoverySource(db, 'repo_search')
   const coverage = repositorySearchCoverage(db, now.toISOString())
@@ -62,7 +63,7 @@ export function inspect(db: Database.Database, now = new Date()) {
       code_search: codeSourceStatus(code, now),
       repo_search: repositorySourceStatus(repo, coverage),
     },
-    integrity: db.pragma('integrity_check', { simple: true }) as string,
-    foreignKeyViolations: db.pragma('foreign_key_check') as { table: string; rowid: number | null; parent: string; fkid: number }[],
+    integrity: sqlitePragma(db, 'integrity_check', { simple: true }) as string,
+    foreignKeyViolations: sqlitePragma(db, 'foreign_key_check') as { table: string; rowid: number | null; parent: string; fkid: number }[],
   }
 }

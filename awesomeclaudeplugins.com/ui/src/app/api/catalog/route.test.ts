@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, setDefaultTimeout } from 'bun:test'
 import { searchCatalogRepos } from '../../../lib/catalog.ts'
 import { CATALOG_PAGE_SIZE } from '../../../lib/catalogPagination.ts'
 import { MAX_QUERY_LENGTH } from '../../../lib/searchQuery.ts'
@@ -36,8 +36,9 @@ function serverRender(query: string, page: number): CatalogPayload {
 
 // Building the Fuse index and sorting the catalog costs seconds per query, so these stay well
 // above the default 5s test timeout.
-// biome-ignore lint/correctness/usePlaywrightValidDescribeCallback: Vitest supports describe(name, options, factory) for suite timeouts.
-describe('/api/catalog parity with the server initial render', { timeout: 120_000 }, () => {
+setDefaultTimeout(120_000)
+
+describe('/api/catalog parity with the server initial render', () => {
   it.each([
     ['hyphenated', 'claude-plugin'],
     ['hyphenated multi-word', 'claude-code review-plugin'],

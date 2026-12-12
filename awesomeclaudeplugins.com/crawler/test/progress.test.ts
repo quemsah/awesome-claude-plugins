@@ -1,6 +1,6 @@
+import { afterEach, describe, expect, it, vi } from 'bun:test'
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it, vi } from 'vitest'
 import { runCli } from '../src/cli.js'
 import { openDatabase } from '../src/storage/db.js'
 import { populateFixture } from '../src/storage/fixtureDb.js'
@@ -82,7 +82,7 @@ describe('crawl progress inspection', () => {
         knownInvalidSkipped: 0,
       },
     })
-    db.close()
+    db.close(true)
   })
 
   it('exposes persisted retry cost and known-invalid skips for the active run', () => {
@@ -122,7 +122,7 @@ describe('crawl progress inspection', () => {
         },
       },
     })
-    db.close()
+    db.close(true)
   })
 
   it('does not treat discovery node-id refreshes as enrichment progress', () => {
@@ -146,7 +146,7 @@ describe('crawl progress inspection', () => {
         updatedPercent: null,
       },
     })
-    db.close()
+    db.close(true)
   })
 
   it('separates missing marketplace data and invalid canonical identity', () => {
@@ -170,7 +170,7 @@ describe('crawl progress inspection', () => {
         delta: -2,
       },
     })
-    db.close()
+    db.close(true)
   })
 
   it('does not classify invalid metrics as invalid identity', () => {
@@ -187,7 +187,7 @@ describe('crawl progress inspection', () => {
         invalidMetrics: 1,
       },
     })
-    db.close()
+    db.close(true)
   })
 
   it('does not double-count a repository that fails and later succeeds in the same run', () => {
@@ -212,7 +212,7 @@ describe('crawl progress inspection', () => {
         pendingThisRun: 4,
       },
     })
-    db.close()
+    db.close(true)
   })
 
   it('exposes progress through a read-only CLI command without GitHub credentials', async () => {
@@ -223,7 +223,7 @@ describe('crawl progress inspection', () => {
     startRunPhase(setup, 'current-run', 'enrichment', '2026-09-24T08:50:00.000Z', 5)
     setup.prepare("UPDATE repositories SET updatedAt = '2026-09-24T09:00:00.000Z' WHERE id = 1").run()
     advanceRunPhase(setup, 'current-run', 1, '2026-09-24T09:00:01.000Z')
-    setup.close()
+    setup.close(true)
     const output = vi.fn()
 
     await runCli(['inspect-progress'], {
@@ -252,7 +252,7 @@ describe('crawl progress inspection', () => {
 
     const verified = openDatabase(path)
     expect(verified.prepare('SELECT COUNT(*) AS count FROM repositories').get()).toEqual({ count: 5 })
-    verified.close()
+    verified.close(true)
   })
 
   it('does not create a missing database while inspecting progress', async () => {
@@ -289,6 +289,6 @@ describe('crawl progress inspection', () => {
       },
       errors: null,
     })
-    db.close()
+    db.close(true)
   })
 })

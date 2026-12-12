@@ -1,6 +1,6 @@
 /** biome-ignore-all lint/style/useNamingConvention: Test fixture mirrors catalog field names. */
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'bun:test'
 import type { Repo } from '../schemas/repo.schema.ts'
 import { createCatalogSearchIndex } from './fuzzySearch.ts'
 import { sortOptionValues } from './sortOptions.ts'

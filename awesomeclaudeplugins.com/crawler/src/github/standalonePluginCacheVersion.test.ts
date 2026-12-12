@@ -1,6 +1,6 @@
+import { expect, it } from 'bun:test'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import { expect, it } from 'vitest'
 import { STANDALONE_PLUGIN_PARSER_VERSION } from './standalonePlugin.js'
 
 it('invalidates standalone validators when the shared parser changes', () => {

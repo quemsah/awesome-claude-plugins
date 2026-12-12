@@ -1,5 +1,5 @@
-import Database from 'better-sqlite3'
-import { afterEach, expect, it } from 'vitest'
+import { Database } from 'bun:sqlite'
+import { afterEach, expect, it } from 'bun:test'
 import {
   historicalWindows,
   repositorySearchQueries,
@@ -11,7 +11,7 @@ import { ensureRepositorySearchPartition, saveRepositorySearchPartition } from '
 import { setSetting } from './runs.js'
 import { initializeSchema } from './schema.js'
 
-const databases: Database.Database[] = []
+const databases: Database[] = []
 const at = '2026-10-30T12:00:00Z'
 function database() {
   const db = new Database(':memory:')
@@ -20,7 +20,7 @@ function database() {
   return db
 }
 afterEach(() => {
-  for (const db of databases.splice(0)) db.close()
+  for (const db of databases.splice(0)) db.close(true)
 })
 
 it('reports never-run bounded sources without creating checkpoints', () => {
