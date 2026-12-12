@@ -3,7 +3,9 @@ import { resolve } from 'node:path'
 const coverage = Bun.argv.includes('--coverage')
 const sequential = Bun.argv.includes('--sequential-groups')
 const parallel = !sequential && (Bun.argv.includes('--parallel-groups') || (coverage && !!process.env.CI))
-const requestedGroups = Bun.argv.slice(2).filter((argument) => !['--coverage', '--parallel-groups', '--sequential-groups'].includes(argument))
+const requestedGroups = Bun.argv
+  .slice(2)
+  .filter((argument) => !['--coverage', '--parallel-groups', '--sequential-groups'].includes(argument))
 const groups = {
   unit: [
     '--parallel',
