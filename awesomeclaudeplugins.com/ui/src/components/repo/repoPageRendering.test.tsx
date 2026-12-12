@@ -40,8 +40,14 @@ it('renders a safe back link without requiring browser storage', () => {
 })
 
 it('renders repository structured data as JSON-LD without raw markup injection', () => {
-  const markup = renderToStaticMarkup(createElement(RepoStructuredData, { description: 'Review <tools>', repo }))
-  expect(markup).toContain('application/ld+json')
-  expect(markup).toContain('review-tools')
-  expect(markup).not.toContain('Review <tools>')
+  const description = 'Review <tools> </script><script>alert("injected")</script>'
+  const markup = renderToStaticMarkup(createElement(RepoStructuredData, { description, repo }))
+  const scripts = [...markup.matchAll(/<script type="application\/ld\+json">([^<]*)<\/script>/g)]
+  expect(scripts).toHaveLength(2)
+  expect(markup.match(/<script\b/g)).toHaveLength(2)
+  expect(markup).not.toContain(description)
+  const nodes = scripts.map((match) => JSON.parse(match[1] ?? ''))
+  expect(nodes).toContainEqual(
+    expect.objectContaining({ '@type': 'SoftwareSourceCode', name: 'review-tools', description })
+  )
 })
