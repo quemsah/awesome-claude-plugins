@@ -47,14 +47,33 @@ it('shows standalone load instructions without an install command', () => {
   expect(html).toContain('Load locally')
   expect(html).toContain('git clone https://github.com/owner/repo.git ./repo')
   expect(html).toContain('claude --plugin-dir ./repo')
-  expect(html).not.toContain('Install command unavailable')
+  expect(html).not.toContain('/plugin install')
+  expect(html).not.toContain('Copy installation command')
+  expect(html).not.toContain('Copy install command unavailable')
+  expect(html).toContain('Copy local loading instructions')
 })
 
-it('omits actions when repository identity or plugin name is missing', () => {
+it('keeps the verified marketplace fallback when repository identity is missing', () => {
+  const html = renderToStaticMarkup(
+    createElement(PluginCard, {
+      marketplaceName: 'example-marketplace',
+      plugin: { name: 'Example plugin', id: 'example-plugin' } satisfies Plugin,
+      repoPath: 'owner',
+    })
+  )
+
+  expect(html).toContain('/plugin install example-plugin@example-marketplace')
+  expect(html).toContain('aria-label="Copy installation command"')
+  expect(html).not.toContain('--marketplace owner/')
+  expect(html).not.toContain('unverified')
+})
+
+it('omits actions for incomplete standalone identity or missing marketplace plugin name', () => {
   const incompleteRepository = renderToStaticMarkup(
     createElement(PluginCard, {
-      plugin: { name: 'Example plugin' } satisfies Plugin,
+      plugin: { name: 'Standalone plugin' } satisfies Plugin,
       repoPath: 'owner',
+      manifestKind: 'standalone-plugin',
     })
   )
   const missingName = renderToStaticMarkup(
@@ -64,7 +83,11 @@ it('omits actions when repository identity or plugin name is missing', () => {
     })
   )
 
-  expect(incompleteRepository).not.toContain('Install command unavailable')
+  expect(incompleteRepository).not.toContain('Load locally')
+  expect(incompleteRepository).not.toContain('Copy local loading instructions')
+  expect(incompleteRepository).not.toContain('/plugin install')
   expect(missingName).toContain('Unnamed Plugin')
-  expect(missingName).not.toContain('Install command unavailable')
+  expect(missingName).not.toContain('/plugin install')
+  expect(missingName).not.toContain('Copy installation command')
+  expect(missingName).not.toContain('Copy install command unavailable')
 })

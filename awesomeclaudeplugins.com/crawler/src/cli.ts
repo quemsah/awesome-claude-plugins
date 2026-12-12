@@ -105,9 +105,10 @@ function parsePublishOptions(args: string[]): Pick<ParsedOptions, 'publishId' | 
 
 function parseRunId(args: string[], command: 'recover-crawl' | 'export'): string {
   const expectedLength = command === 'export' ? 4 : 3
-  const valid = args.length === expectedLength && args[0] === '--run-id' && /^[A-Za-z0-9_-]{1,100}$/.test(args[1] ?? '')
-  if (command === 'recover-crawl' && valid && args[2] === '--confirm-stopped') return args[1]
-  if (command === 'export' && valid && args[2] === '--output-dir' && args[3]) return args[1]
+  const runId = args[1]
+  const valid = args.length === expectedLength && args[0] === '--run-id' && /^[A-Za-z0-9_-]{1,100}$/.test(runId ?? '')
+  if (command === 'recover-crawl' && valid && runId !== undefined && args[2] === '--confirm-stopped') return runId
+  if (command === 'export' && valid && runId !== undefined && args[2] === '--output-dir' && args[3]) return runId
   throw new Error(`${command} requires --run-id <id> ${command === 'export' ? '--output-dir <absolute-path>' : '--confirm-stopped'}`)
 }
 

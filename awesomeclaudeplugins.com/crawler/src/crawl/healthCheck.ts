@@ -43,7 +43,11 @@ export async function healthCheck(
   const worker = async () => {
     try {
       while (!signal.aborted && cursor < rows.length) {
-        const row = rows[cursor++]
+        const row = rows[cursor]
+        cursor++
+        if (row === undefined) {
+          throw new RangeError(`Health check row ${cursor - 1} is missing`)
+        }
         heartbeat()
         if (!getRepositoryById(db, row.id)) continue
         const identity = row.html_url ? parseRepositoryUrl(row.html_url) : null

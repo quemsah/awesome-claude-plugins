@@ -56,6 +56,12 @@ type Work = {
   gapRecovery?: boolean
 }
 
+function requireWork(work: readonly Work[], index: number): Work {
+  const entry = work[index]
+  if (!entry) throw new RangeError(`Repository search work item ${index} is missing`)
+  return entry
+}
+
 function compareLastAttempt(left: Work, right: Work): number {
   const leftAttempt = left.partition.last_attempt_at
   const rightAttempt = right.partition.last_attempt_at
@@ -388,7 +394,8 @@ function persistSearchPage(
 
 function splitSaturatedPartition(context: SearchContext, index: number): void {
   const { db, runId, work, activePushedStart } = context
-  const { query, window, partition, gapRecovery } = work[index]
+  const entry = requireWork(work, index)
+  const { query, window, partition, gapRecovery } = entry
   const children = splitDateWindow(window)
   if (!children) return
   runWhileActive(db, runId, () => {
@@ -403,7 +410,7 @@ function splitSaturatedPartition(context: SearchContext, index: number): void {
           query,
           window: child,
           partition: ensureRepositorySearchPartition(db, query.queryId, child),
-          resumedRolling: work[index].resumedRolling,
+          resumedRolling: entry.resumedRolling,
           ...(gapRecovery === undefined ? {} : { gapRecovery }),
         })),
     )
@@ -433,7 +440,7 @@ function repositoryPageStopReason(
 }
 
 function repositoryPartitionLimits(work: readonly Work[], index: number, maxRequests: number, rollingBudget: number) {
-  const { window, partition } = work[index]
+  const { window, partition } = requireWork(work, index)
   const requestLimit =
     window.field === 'pushed' &&
     work.some((entry, pendingIndex) => pendingIndex > index && entry.window.field === 'created' && entry.partition.status !== 'split')
@@ -446,7 +453,8 @@ function repositoryPartitionLimits(work: readonly Work[], index: number, maxRequ
 async function scanRepositoryPartition(context: SearchContext, index: number, reporter: SearchReporter): Promise<void> {
   const { db, reader, runId, onProgress, now, log, summary, work, completed, attempted, maxRequests, rollingBudget } = context
   const { warnings, emitPartition } = reporter
-  const { query, window, partition } = work[index]
+  const entry = requireWork(work, index)
+  const { query, window, partition } = entry
   if (summary.pagesFetched >= maxRequests) return
   log?.({
     level: 'info',
@@ -485,7 +493,7 @@ async function scanRepositoryPartition(context: SearchContext, index: number, re
       result = await reader.searchRepositories(buildRepositorySearchQuery(query, window), page, options)
     } catch (error) {
       if (!(error instanceof GitHubTemporaryError) || error.status === 401 || error.status === 422) {
-        emitPartition(work[index], 'fatal-error')
+        emitPartition(entry, 'fatal-error')
         throw error
       }
       reason = 'temporary-error'
@@ -516,10 +524,10 @@ async function scanRepositoryPartition(context: SearchContext, index: number, re
     runWhileActive(db, runId, () => saveRepositorySearchPartition(db, partition))
   }
   if (partition.status === 'complete') {
-    if (work[index].gapRecovery) runWhileActive(db, runId, () => clearVerifiedExpiredGap(db, query.queryId, window))
+    if (entry.gapRecovery) runWhileActive(db, runId, () => clearVerifiedExpiredGap(db, query.queryId, window))
     completed.add(partition)
   } else if (partition.status !== 'split') warnings.add(reason)
-  emitPartition(work[index], reason)
+  emitPartition(entry, reason)
   onProgress?.()
 }
 

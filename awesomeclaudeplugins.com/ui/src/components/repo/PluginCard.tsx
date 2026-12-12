@@ -56,17 +56,18 @@ function PluginCardHeader({ plugin }: { plugin: Plugin }) {
 }
 
 function PluginCardAction({ marketplaceName, owner, plugin, repoName, repoPath, manifestKind }: PluginCardActionProps) {
-  if (!(owner && repoName)) return null
-  if (manifestKind === 'standalone-plugin') return <StandalonePluginLoad owner={owner} repoName={repoName} />
+  if (manifestKind === 'standalone-plugin') {
+    return owner && repoName ? <StandalonePluginLoad owner={owner} repoName={repoName} /> : null
+  }
   if (!plugin.name) return null
 
   return (
     <InstallCommand
       {...(marketplaceName === undefined ? {} : { marketplaceName })}
-      owner={owner}
+      {...(owner === undefined ? {} : { owner })}
       {...(plugin.id === undefined ? {} : { pluginId: plugin.id })}
       pluginName={plugin.name}
-      repoName={repoName}
+      {...(repoName === undefined ? {} : { repoName })}
       repoPath={repoPath}
     />
   )

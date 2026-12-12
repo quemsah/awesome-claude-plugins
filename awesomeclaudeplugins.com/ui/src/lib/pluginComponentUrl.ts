@@ -18,6 +18,7 @@ function isValidPathSegment(segment?: string): boolean {
 function normalizeGitHubRepository(value: string): string | null {
   if (!GITHUB_REPO_PATH_PATTERN.test(value)) return null
   const [owner, repo] = value.split('/')
+  if (!(owner && repo)) return null
   const repoName = repo.replace(GIT_SUFFIX_PATTERN, '')
   if (!(isValidPathSegment(owner) && isValidPathSegment(repoName))) {
     return null

@@ -18,11 +18,12 @@ export const revalidate = 3_600
 
 export async function generateMetadata({ params }: RouteParams): Promise<Metadata> {
   const { repo } = await params
-  if (repo.length !== 2) {
+  const [owner, repoName] = repo
+  if (repo.length !== 2 || !owner || !repoName) {
     return {}
   }
 
-  const catalogRepo = findCatalogRepo(repo.join('/'))
+  const catalogRepo = findCatalogRepo(`${owner}/${repoName}`)
   if (!(catalogRepo?.owner && catalogRepo.repo_name)) {
     return {}
   }
@@ -65,12 +66,13 @@ export async function generateMetadata({ params }: RouteParams): Promise<Metadat
 
 export default async function RepoPage({ params }: RouteParams) {
   const { repo } = await params
+  const [owner, repoName] = repo
 
-  if (repo.length !== 2) {
+  if (repo.length !== 2 || !owner || !repoName) {
     notFound()
   }
 
-  const repoPath = repo.join('/')
+  const repoPath = `${owner}/${repoName}`
   const catalogRepo = findCatalogRepo(repoPath)
   if (!catalogRepo) {
     notFound()
@@ -100,10 +102,10 @@ export default async function RepoPage({ params }: RouteParams) {
         apiBaseUrl={GITHUB_API_URL}
         {...(catalogRepo.plugins === undefined ? {} : { catalogPlugins: catalogRepo.plugins })}
         {...(catalogRepo.manifest_kind === undefined ? {} : { manifestKind: catalogRepo.manifest_kind })}
-        owner={repo[0]}
+        owner={owner}
         rawBaseUrl={GITHUB_RAW_URL}
         repo={repository}
-        repoName={repo[1]}
+        repoName={repoName}
         repoPath={repoPath}
       />
     </>
