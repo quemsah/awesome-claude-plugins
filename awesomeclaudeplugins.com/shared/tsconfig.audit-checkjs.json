@@ -1,0 +1,33 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "allowJs": true,
+    "checkJs": true,
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "types": [
+      "bun"
+    ]
+  },
+  "files": [
+    "catalog-contract/src/catalog.js",
+    "catalog-contract/src/identity.js",
+    "catalog-contract/src/index.js",
+    "catalog-contract/src/marketplace.js",
+    "catalog-contract/src/standalonePlugin.js",
+    "catalog-snapshot/src/build.js",
+    "catalog-snapshot/src/errors.js",
+    "catalog-snapshot/src/fingerprint.js",
+    "catalog-snapshot/src/index.js",
+    "catalog-snapshot/src/read.js",
+    "catalog-snapshot/src/sqliteDatabase.js",
+    "catalog-snapshot/src/sqlitePragma.js"
+  ],
+  "include": [
+    "catalog-contract/src/**/*.d.ts",
+    "catalog-snapshot/src/**/*.d.ts"
+  ]
+}
