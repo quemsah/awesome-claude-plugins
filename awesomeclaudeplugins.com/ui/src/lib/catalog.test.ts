@@ -229,7 +229,7 @@ describe('legacy plugin metadata and ordering fallbacks', () => {
 
   it('normalizes legacy summaries when current plugin metadata is empty', () => {
     const legacy = { ...base, plugins: [{ name: ' ' }], plugin_summaries: [null, 42, { name: '  plugin  ', description: '  summary  ' }, { name: ' ' }] }
-    expect(formatCatalogRepo(legacy).plugins).toEqual([{ name: 'plugin', description: 'summary' }])
+    expect(formatCatalogRepo(legacy as unknown as CatalogRepo).plugins).toEqual([{ name: 'plugin', description: 'summary' }])
   })
 
   it('prefers useful current plugin metadata over legacy summaries', () => {
