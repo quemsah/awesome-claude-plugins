@@ -131,11 +131,13 @@ describe('web vital input boundaries', () => {
       { body: 'null', length: '4', status: 400 },
     ]
     for (const { body, length, status } of cases) {
-      const response = await POST(new Request('http://localhost/api/vitals', {
-        method: 'POST',
-        headers: { 'content-length': length, 'x-forwarded-for': '198.51.100.30' },
-        body,
-      }))
+      const response = await POST(
+        new Request('http://localhost/api/vitals', {
+          method: 'POST',
+          headers: { 'content-length': length, 'x-forwarded-for': '198.51.100.30' },
+          body,
+        })
+      )
       expect(response.status).toBe(status)
     }
     expect(info).not.toHaveBeenCalled()
@@ -143,7 +145,13 @@ describe('web vital input boundaries', () => {
 
   it('rejects unsafe context and malformed metric values', async () => {
     const info = mockInfo()
-    for (const invalid of [{ path: 'relative' }, { release: 'bad\nrelease' }, { navigationType: 'x'.repeat(129) }, { value: '12' }, { rating: 'x'.repeat(33) }]) {
+    for (const invalid of [
+      { path: 'relative' },
+      { release: 'bad\nrelease' },
+      { navigationType: 'x'.repeat(129) },
+      { value: '12' },
+      { rating: 'x'.repeat(33) },
+    ]) {
       expect((await post({ ...BASE_METRIC, ...invalid }, '198.51.100.31')).status).toBe(400)
     }
     expect(info).not.toHaveBeenCalled()
