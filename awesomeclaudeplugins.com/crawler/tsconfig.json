@@ -2,6 +2,7 @@
   "compilerOptions": {
     "noImplicitOverride": true,
     "noImplicitReturns": true,
+    "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true,
     "target": "ES2022",
     "module": "NodeNext",
