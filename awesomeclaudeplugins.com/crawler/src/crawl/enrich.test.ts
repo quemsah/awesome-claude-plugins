@@ -1072,7 +1072,14 @@ it('falls back to REST without negative-caching a stale metadata OID when the Gr
 
   const log = vi.fn()
   const counts = await enrichRepositories(db, client, 'crawl-1', undefined, undefined, log)
-  expect(log).toHaveBeenCalledWith(expect.objectContaining({ event: 'crawl.marketplace_oid_changed_during_read', marketplaceOid: metadataOid, contentOid, fallback: 'REST' }))
+  expect(log).toHaveBeenCalledWith(
+    expect.objectContaining({
+      event: 'crawl.marketplace_oid_changed_during_read',
+      marketplaceOid: metadataOid,
+      contentOid,
+      fallback: 'REST',
+    }),
+  )
 
   expect(counts).toMatchObject({ updated: 1, conclusive: 1, warnings: 0 })
   expect(getMarketplace).toHaveBeenCalledOnce()
@@ -1829,7 +1836,9 @@ it('splits a timed-out marketplace GraphQL batch before falling back to REST', a
 
   const log = vi.fn()
   const counts = await enrichRepositories(db, client, 'crawl-1', undefined, undefined, log)
-  expect(log).toHaveBeenCalledWith(expect.objectContaining({ event: 'crawl.graphql_marketplace_batch_fallback', fallback: 'split', batchSize: 2 }))
+  expect(log).toHaveBeenCalledWith(
+    expect.objectContaining({ event: 'crawl.graphql_marketplace_batch_fallback', fallback: 'split', batchSize: 2 }),
+  )
 
   expect(counts).toMatchObject({ updated: 2, conclusive: 2, warnings: 0 })
   expect(getMarketplaceBlobsByNodeId.mock.calls.map(([nodeIds]) => nodeIds)).toEqual([['node-one', 'node-two'], ['node-one'], ['node-two']])
@@ -2576,7 +2585,9 @@ it('aborts on fatal reader errors while retaining earlier per-row updates', asyn
 
   const log = vi.fn()
   await expect(enrichRepositories(db, client, 'crawl-1', undefined, undefined, log)).rejects.toBeInstanceOf(GitHubFatalError)
-  expect(log).toHaveBeenCalledWith(expect.objectContaining({ event: 'crawl.request_failed', request: 'GET /repos/team/second', status: 401 }))
+  expect(log).toHaveBeenCalledWith(
+    expect.objectContaining({ event: 'crawl.request_failed', request: 'GET /repos/team/second', status: 401 }),
+  )
   expect(db.prepare('SELECT owner FROM repositories WHERE id = ?').get(first)).toEqual({ owner: 'team' })
   expect(db.prepare('SELECT owner FROM repositories WHERE id = ?').get(second)).toEqual({ owner: null })
   expect(getRun(db, 'crawl-1')).toMatchObject({ phase: 'enrichment', phase_total: 2, phase_processed: 1 })
@@ -3537,7 +3548,11 @@ it('logs a fatal legacy marketplace request without publishing partial metadata'
   const log = vi.fn()
   await expect(enrichRepositories(db, client, 'crawl-1', undefined, undefined, log)).rejects.toBeInstanceOf(GitHubFatalError)
   expect(log).toHaveBeenCalledWith(
-    expect.objectContaining({ event: 'crawl.request_failed', request: 'GET /repos/team/repo/contents/.claude-plugin/marketplace.json', status: 401 }),
+    expect.objectContaining({
+      event: 'crawl.request_failed',
+      request: 'GET /repos/team/repo/contents/.claude-plugin/marketplace.json',
+      status: 401,
+    }),
   )
   expect(db.prepare('SELECT owner FROM repositories WHERE id = ?').get(id)).toEqual({ owner: null })
 })
@@ -3583,5 +3598,7 @@ it('rejects invalid candidate limits before starting enrichment', async () => {
   const db = database()
   const client = reader()
   await expect(enrichRepositories(db, client, 'crawl-1', undefined, undefined, undefined, -1)).rejects.toThrow('maxPendingCandidates')
-  await expect(enrichRepositories(db, client, 'crawl-1', undefined, undefined, undefined, 0, 1.5)).rejects.toThrow('maxReadyRefreshCandidates')
+  await expect(enrichRepositories(db, client, 'crawl-1', undefined, undefined, undefined, 0, 1.5)).rejects.toThrow(
+    'maxReadyRefreshCandidates',
+  )
 })
