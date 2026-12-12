@@ -3600,3 +3600,38 @@ it('rejects invalid candidate limits before starting enrichment', async () => {
     'maxReadyRefreshCandidates',
   )
 })
+
+it('logs the identity when removing a previously enriched row with a blank repository URL', async () => {
+  const db = database()
+  const id = upsertDiscovery(db, 'https://github.com/team/repo', null)
+  ready(db, id)
+  db.prepare('UPDATE repositories SET html_url = NULL WHERE id = ?').run(id)
+  const log = vi.fn()
+  const counts = await enrichRepositories(db, reader(), 'crawl-1', undefined, undefined, log)
+  expect(counts.deletedBlankUrl).toBe(1)
+  expect(db.prepare('SELECT id FROM repositories WHERE id = ?').get(id)).toBeNull()
+  expect(log).toHaveBeenCalledWith(
+    expect.objectContaining({ event: 'crawl.repository_removed', category: 'repository_blank_url', repository: 'team/repo' }),
+  )
+})
+
+it('recovers a single unavailable GraphQL marketplace blob through REST', async () => {
+  const db = database()
+  const nodeId = 'node-blob-unavailable'
+  const id = upsertDiscovery(db, 'https://github.com/team/repo', null, undefined, nodeId)
+  const getMarketplace = vi.fn(async () => ({ kind: 'found' as const, data: { plugins: [1, 2] } }))
+  const client = graphQLFallbackReader(nodeId, getMarketplace)
+  client.getMarketplaceBlobsByNodeId = async () => ({
+    kind: 'temporary-error',
+    status: 503,
+    reason: 'GitHub unavailable',
+  })
+  const log = vi.fn()
+  const counts = await enrichRepositories(db, client, 'crawl-1', undefined, undefined, log)
+  expect(counts).toMatchObject({ conclusive: 1, newReady: 1 })
+  expect(getMarketplace).toHaveBeenCalledTimes(1)
+  expect(db.prepare('SELECT plugins_count FROM repositories WHERE id = ?').get(id)).toEqual({ plugins_count: 2 })
+  expect(log).toHaveBeenCalledWith(
+    expect.objectContaining({ event: 'crawl.graphql_marketplace_batch_fallback', fallback: 'REST', batchSize: 1 }),
+  )
+})
