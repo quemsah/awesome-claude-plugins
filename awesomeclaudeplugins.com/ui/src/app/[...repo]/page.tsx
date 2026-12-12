@@ -16,14 +16,18 @@ type RouteParams = {
 
 export const revalidate = 3_600
 
+function repositoryIdentity(repo: string[]): { owner: string; repoName: string; repoPath: string } | null {
+  const [owner, repoName] = repo
+  if (repo.length !== 2 || !owner || !repoName) return null
+  return { owner, repoName, repoPath: `${owner}/${repoName}` }
+}
+
 export async function generateMetadata({ params }: RouteParams): Promise<Metadata> {
   const { repo } = await params
-  const [owner, repoName] = repo
-  if (repo.length !== 2 || !owner || !repoName) {
-    return {}
-  }
+  const identity = repositoryIdentity(repo)
+  if (!identity) return {}
 
-  const catalogRepo = findCatalogRepo(`${owner}/${repoName}`)
+  const catalogRepo = findCatalogRepo(identity.repoPath)
   if (!(catalogRepo?.owner && catalogRepo.repo_name)) {
     return {}
   }
@@ -66,13 +70,9 @@ export async function generateMetadata({ params }: RouteParams): Promise<Metadat
 
 export default async function RepoPage({ params }: RouteParams) {
   const { repo } = await params
-  const [owner, repoName] = repo
-
-  if (repo.length !== 2 || !owner || !repoName) {
-    notFound()
-  }
-
-  const repoPath = `${owner}/${repoName}`
+  const identity = repositoryIdentity(repo)
+  if (!identity) notFound()
+  const { owner, repoName, repoPath } = identity
   const catalogRepo = findCatalogRepo(repoPath)
   if (!catalogRepo) {
     notFound()
