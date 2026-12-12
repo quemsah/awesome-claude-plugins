@@ -54,6 +54,8 @@ test('sqlite baseline replacement rolls back its delete and metadata update when
     saveBaseline(dbPath, previous)
     const db = openSqliteDatabase(dbPath)
     try {
+      const historicalUpdatedAt = '2000-01-01T00:00:00.000Z'
+      db.prepare("UPDATE metadata SET value = ? WHERE key = 'updated_at'").run(historicalUpdatedAt)
       db.exec(`
         CREATE TRIGGER reject_baseline_record
         BEFORE INSERT ON records
@@ -63,6 +65,7 @@ test('sqlite baseline replacement rolls back its delete and metadata update when
         END;
       `)
       const previousUpdatedAt = db.prepare("SELECT value FROM metadata WHERE key = 'updated_at'").get()
+      assert.equal(previousUpdatedAt.value, historicalUpdatedAt)
 
       assert.throws(
         () =>

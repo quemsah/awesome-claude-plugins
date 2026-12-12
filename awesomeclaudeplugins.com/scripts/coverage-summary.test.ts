@@ -59,7 +59,7 @@ test("inventory excludes tests and declarations and matches cross-package source
 const lcov = "SF:src/a.ts\nDA:1,1\nend_of_record\n";
 const junit = '<testsuites tests="1" failures="1" time="0.1"><testsuite tests="1" failures="1"/></testsuites>';
 
-function runSummary(uiOutcome: string, snapshotOutcome: string, groups: string[], missingJunit = false) {
+function runSummary(uiOutcome: string, snapshotOutcome: string, groups: string[], missingJunit = false, contractOutcome = "skipped") {
 	const workspace = mkdtempSync(join(tmpdir(), "coverage-summary-"));
 	try {
 		const summaryPath = join(workspace, "summary.md");
@@ -72,10 +72,18 @@ function runSummary(uiOutcome: string, snapshotOutcome: string, groups: string[]
 		writeFileSync(join(workspace, "ui/src/a.ts"), "export const a = 1;");
 		writeFileSync(join(workspace, "ui/src/b.ts"), "export const b = 2;");
 		git(["add", "ui/src"]);
+		if (groups.includes("shared/catalog-contract/coverage/test")) {
+			mkdirSync(join(workspace, "shared/catalog-contract/src"), { recursive: true });
+			writeFileSync(join(workspace, "shared/catalog-contract/src/index.js"), "export const contract = true;");
+			git(["add", "shared/catalog-contract/src"]);
+		}
 		for (const group of groups) {
 			const dir = join(workspace, group);
 			mkdirSync(dir, { recursive: true });
-			writeFileSync(join(dir, "lcov.info"), lcov);
+			const report = group === "shared/catalog-contract/coverage/test"
+				? lcov.replace("src/a.ts", "src/index.js")
+				: lcov;
+			writeFileSync(join(dir, "lcov.info"), report);
 			if (!missingJunit) writeFileSync(join(dir, "junit.xml"), junit);
 		}
 		const result = Bun.spawnSync([process.execPath, join(import.meta.dir, "coverage-summary.ts"), "app"], {
@@ -84,6 +92,7 @@ function runSummary(uiOutcome: string, snapshotOutcome: string, groups: string[]
 				...process.env,
 				UI_COVERAGE_OUTCOME: uiOutcome,
 				SNAPSHOT_COVERAGE_OUTCOME: snapshotOutcome,
+				CONTRACT_COVERAGE_OUTCOME: contractOutcome,
 				GITHUB_STEP_SUMMARY: summaryPath,
 			},
 		});
@@ -92,6 +101,14 @@ function runSummary(uiOutcome: string, snapshotOutcome: string, groups: string[]
 		rmSync(workspace, { recursive: true, force: true });
 	}
 }
+
+test("app coverage reports the standalone shared catalog contract suite", () => {
+	const result = runSummary("skipped", "skipped", ["shared/catalog-contract/coverage/test"], false, "success");
+	expect(result.exitCode).toBe(0);
+	expect(result.summary).toContain("| shared/catalog-contract/test | 1 total; 1 failed;");
+	expect(result.summary).toContain("1/1 (100.0%)");
+	expect(result.summary).not.toContain("- shared/catalog-contract/src/index.js");
+});
 
 test("failed coverage keeps available reports and marks unstarted suites", () => {
 	const result = runSummary("failure", "skipped", ["ui/coverage/unit"]);

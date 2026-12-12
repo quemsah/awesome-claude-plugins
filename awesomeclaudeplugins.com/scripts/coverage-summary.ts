@@ -284,11 +284,13 @@ const sharedRoots = ["shared/catalog-contract/src", "shared/catalog-snapshot/src
 function suitesFor(job: CoverageJob): { suites: Suite[]; roots: string[] } {
 	const ui = process.env.UI_COVERAGE_OUTCOME ?? "success";
 	const snapshot = process.env.SNAPSHOT_COVERAGE_OUTCOME ?? "success";
+	const contract = process.env.CONTRACT_COVERAGE_OUTCOME ?? "success";
 	const crawler = process.env.CRAWLER_COVERAGE_OUTCOME ?? "success";
 	if (job === "app") return {
 		suites: [
 			...["unit", "catalog-data", "scripts"].map((group) => ({ packagePath: "ui", group, outcome: ui })),
 			{ packagePath: "shared/catalog-snapshot", group: "test", outcome: snapshot },
+			{ packagePath: "shared/catalog-contract", group: "test", outcome: contract },
 		],
 		roots: ["ui/src", "ui/scripts", ...sharedRoots],
 	};
