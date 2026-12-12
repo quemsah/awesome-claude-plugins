@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { calculateCatalogFingerprint } from '@awesome-claude-plugins/catalog-snapshot'
+import { requiredTestValue } from '../../test/helpers/assertions.js'
 import { formatPublicCatalogRecord, renderRepos } from '../output/catalogSnapshot.js'
 import { getHistoricalStats } from '../output/publicCatalog.js'
 import { renderReadme } from '../output/readme.js'
@@ -266,8 +267,14 @@ it('defaults to no writes; a prepared draft publishes exactly four files in one 
     `PATCH ${commit} force:false`,
   ])
   expect(git.files).toHaveLength(1)
-  expect(Object.keys(git.files[0]).sort()).toEqual(['catalogReleaseJson', 'markdownPathsJson', 'readme', 'reposJson', 'statsJson'])
-  const { readme, reposJson, statsJson, markdownPathsJson, catalogReleaseJson } = git.files[0]
+  expect(Object.keys(requiredTestValue(git.files[0])).sort()).toEqual([
+    'catalogReleaseJson',
+    'markdownPathsJson',
+    'readme',
+    'reposJson',
+    'statsJson',
+  ])
+  const { readme, reposJson, statsJson, markdownPathsJson, catalogReleaseJson } = requiredTestValue(git.files[0])
   if (!catalogReleaseJson || !markdownPathsJson || !statsJson) {
     throw new Error('Expected files to be defined')
   }
@@ -279,7 +286,7 @@ it('defaults to no writes; a prepared draft publishes exactly four files in one 
       .update(JSON.stringify([readme, reposJson, statsJson, markdownPathsJson]), 'utf8')
       .digest('hex'),
   )
-  expect(git.files[0].readme).toContain('Last updated: 02.07.2025 with 1 total repositories indexed.')
+  expect(requiredTestValue(git.files[0]).readme).toContain('Last updated: 02.07.2025 with 1 total repositories indexed.')
   expect(JSON.parse(markdownPathsJson)).toEqual([])
   expect(JSON.parse(statsJson)).toEqual([
     { id: 264, date: '2024-01-01T00:00:00.000Z', size: 4 },
@@ -331,10 +338,10 @@ it('prepares and publishes in sqlite-native mode without rendering legacy json f
   const commit = await publishRun(db, git, 'r1', { writeEnabled: true, ...paths })
   expect(commit).toBe(git.head)
   expect(git.files).toHaveLength(1)
-  expect(Object.keys(git.files[0]).sort()).toEqual(['catalogReleaseJson', 'readme'])
-  expect(git.files[0].reposJson).toBeUndefined()
-  expect(git.files[0].statsJson).toBeUndefined()
-  expect(git.files[0].markdownPathsJson).toBeUndefined()
+  expect(Object.keys(requiredTestValue(git.files[0])).sort()).toEqual(['catalogReleaseJson', 'readme'])
+  expect(requiredTestValue(git.files[0]).reposJson).toBeUndefined()
+  expect(requiredTestValue(git.files[0]).statsJson).toBeUndefined()
+  expect(requiredTestValue(git.files[0]).markdownPathsJson).toBeUndefined()
   expect(db.prepare('SELECT state FROM artifact_publications WHERE run_id = ?').get('r1')).toEqual({
     state: 'uploaded',
   })
@@ -356,7 +363,7 @@ it('accepts a legacy three-file draft hash when recovering a draft prepared befo
   const commit = await publishRun(db, git, 'r1', { writeEnabled: true })
   expect(commit).toBe(git.head)
   expect(git.files).toHaveLength(1)
-  expect(git.files[0].markdownPathsJson).toBe(files.markdownPathsJson)
+  expect(requiredTestValue(git.files[0]).markdownPathsJson).toBe(files.markdownPathsJson)
 })
 
 it('still rejects catalog changes when a persisted draft uses the legacy three-file hash', async () => {
@@ -411,7 +418,7 @@ it.each([true, false])('publishes a frozen pre-metadata draft with plugins and s
   expect(prepareDraft(db, 'r1', new Date('2027-01-01')).hash).toBe(savedHash)
   expect(readDraftSnapshot(db, 'r1').reposJson).toBe(preUpgradeReposJson)
   await publishRun(db, git, 'r1', { writeEnabled: true })
-  expect(git.files[0].reposJson).toBe(preUpgradeReposJson)
+  expect(requiredTestValue(git.files[0]).reposJson).toBe(preUpgradeReposJson)
 })
 
 it('recovers the previous eight-field multiline catalog serialization', async () => {
@@ -431,7 +438,7 @@ it('recovers the previous eight-field multiline catalog serialization', async ()
   expect(readDraftSnapshot(db, 'r1').reposJson).toBe(previousReposJson)
 
   await publishRun(db, git, 'r1', { writeEnabled: true })
-  expect(git.files[0].reposJson).toBe(previousReposJson)
+  expect(requiredTestValue(git.files[0]).reposJson).toBe(previousReposJson)
 })
 
 it('preserves an old catalog serialization when recovering an unpublished pending commit', async () => {
@@ -453,7 +460,7 @@ it('preserves an old catalog serialization when recovering an unpublished pendin
   git.failure = 'patch-before'
   await expect(publishRun(db, git, 'r1', { writeEnabled: true })).rejects.toThrowError(PublicationError)
   const pending = requiredPendingCommit(db, 'r1')
-  expect(git.files[0].reposJson).toBe(oldReposJson)
+  expect(requiredTestValue(git.files[0]).reposJson).toBe(oldReposJson)
   git.failure = null
   expect(await publishRun(db, git, 'r1', { writeEnabled: true, recover: true })).toBe(pending)
   expect(getRun(db, 'r1')).toMatchObject({ status: 'published', commit_sha: pending, pending_commit_sha: null })
@@ -475,8 +482,8 @@ it('reconciles a visible legacy-format pending commit after a later catalog muta
   await expect(publishRun(db, git, 'r1', { writeEnabled: true })).rejects.toThrowError(PublicationError)
   const pending = requiredPendingCommit(db, 'r1')
   expect(pending).toBe(git.head)
-  expect(git.files[0].reposJson).toBe(oldReposJson)
-  expect(JSON.parse(git.files[0].reposJson as string)[0]).not.toHaveProperty('catalog_updated_at')
+  expect(requiredTestValue(git.files[0]).reposJson).toBe(oldReposJson)
+  expect(JSON.parse(requiredTestValue(git.files[0]).reposJson as string)[0]).not.toHaveProperty('catalog_updated_at')
 
   db.prepare('UPDATE repositories SET description = ? WHERE id = 18').run('genuinely changed')
   db.exec('DROP TRIGGER reject_publication')
@@ -810,7 +817,7 @@ it('uploads and verifies release asset before creating and committing release po
 
   expect(git.head).toBe(commit)
   expect(git.uploadedAssets).toHaveLength(1)
-  expect(git.uploadedAssets[0].assetName).toBe('catalog.sqlite')
+  expect(requiredTestValue(git.uploadedAssets[0]).assetName).toBe('catalog.sqlite')
   expect(existsSync(releasePointerPath)).toBe(true)
   const pointer = JSON.parse(readFileSync(releasePointerPath, 'utf8'))
   expect(pointer.artifactUrl).toContain('releases/download')
@@ -909,7 +916,7 @@ it('resets a failed publication to prepared and completes publication on retry',
   expect(commit).toBe(git.head)
   expect(git.patches).toBe(1)
   expect((db.prepare("SELECT state FROM artifact_publications WHERE run_id = 'r1'").get() as { state: string }).state).toBe('uploaded')
-  expect(git.files[0].catalogReleaseJson).toBeDefined()
+  expect(requiredTestValue(git.files[0]).catalogReleaseJson).toBeDefined()
 })
 
 it('refuses to commit when uploadReleaseAsset is not provided on the git client', async () => {

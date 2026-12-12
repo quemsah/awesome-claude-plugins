@@ -1,6 +1,7 @@
 import { expect, it } from 'bun:test'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
+import { requiredTestValue } from '../../test/helpers/assertions.js'
 import { MARKETPLACE_INVALID_CONTENT_CACHE_VERSION } from './marketplace.js'
 
 const PARSER_BLOB_SHA_BY_CACHE_VERSION: Readonly<Record<number, string>> = {
@@ -27,7 +28,7 @@ it('requires an invalid-content cache version bump when marketplace parsing sema
 
   const parserPath = new URL('../../../shared/catalog-contract/src/marketplace.js', import.meta.url)
   const actualSha = gitBlobSha(readFileSync(parserPath))
-  const expectedSha = PARSER_BLOB_SHA_BY_CACHE_VERSION[MARKETPLACE_INVALID_CONTENT_CACHE_VERSION]
+  const expectedSha = requiredTestValue(PARSER_BLOB_SHA_BY_CACHE_VERSION[MARKETPLACE_INVALID_CONTENT_CACHE_VERSION])
 
   expect(
     expectedSha,

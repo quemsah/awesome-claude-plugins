@@ -2,6 +2,7 @@ import { Database } from 'bun:sqlite'
 import { afterEach, expect, it, vi } from 'bun:test'
 import { createServer } from 'node:http'
 import { GitHubClient } from '../github/client.js'
+import { parseRepositoryUrl } from '../github/repositoryUrl.js'
 import { getRepositoryById, listForHealthCheck, listPublishable, updateEnriched, upsertDiscovery } from '../storage/repositories.js'
 import { beginRun, failRun, listRunErrors } from '../storage/runs.js'
 import { initializeSchema } from '../storage/schema.js'
@@ -43,11 +44,12 @@ function client(respond: (url: string, init?: RequestInit) => Response | Promise
 
 function seed(db: Database, url = 'https://github.com/old/project') {
   const id = upsertDiscovery(db, url, 'old project', '2020-01-01T00:00:00.000Z')
-  const [, , , owner, repo] = url.split('/')
+  const identity = parseRepositoryUrl(url)
+  if (!identity) throw new Error(`Test repository URL is invalid: ${url}`)
   updateEnriched(db, id, {
-    owner,
-    repo_name: repo,
-    owner_url: `https://github.com/${owner}`,
+    owner: identity.owner,
+    repo_name: identity.repo,
+    owner_url: `https://github.com/${identity.owner}`,
     description: 'old project',
     stargazers_count: 5,
     forks_count: 2,

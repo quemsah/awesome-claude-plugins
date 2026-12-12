@@ -256,6 +256,20 @@ it('rejects dot-segment identities even when their stored URL matches the raw ow
   expect(listPublishable(db)).toEqual([])
 })
 
+it('rejects a canonical health-check URL without both repository path segments', () => {
+  const db = database()
+  const id = repositoryStorage.upsertDiscovery(db, 'https://github.com/example/repo', null)
+
+  expect(() => repositoryStorage.recordHealthCheck(db, id, '2026-11-05T12:00:00.000Z', 'https://github.com/example')).toThrow(
+    'Canonical repository URL is missing owner or repository',
+  )
+  expect(db.prepare('SELECT owner, repo_name, last_health_check_at FROM repositories WHERE id = ?').get(id)).toEqual({
+    owner: null,
+    repo_name: null,
+    last_health_check_at: null,
+  })
+})
+
 it('stores nullable GitHub metadata without changing the first discovery date', () => {
   const db = database()
   const id = repositoryStorage.upsertDiscovery(db, 'https://github.com/example/metadata', null, '2024-01-02T00:00:00.000Z')
