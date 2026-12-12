@@ -84,6 +84,7 @@ export type RepoResult<T> =
     }
   | {
       kind: 'invalid-content'
+      etag?: string
       failure: 'invalid-json' | 'invalid-manifest'
       status: number
       reason: string
@@ -1328,6 +1329,7 @@ export class GitHubClient implements GitHubReader {
     finalAttempt: boolean,
   ): Promise<ResponseAction<T>> {
     const manifestType = parse === parseStandalonePlugin ? 'plugin' : 'marketplace'
+    const invalidEtag = manifestType === 'plugin' ? safeEntityTag(response.headers.get('etag')) : undefined
     let text: string
     try {
       text = await response.text()
@@ -1352,6 +1354,7 @@ export class GitHubClient implements GitHubReader {
           kind: 'result',
           result: {
             kind: 'invalid-content',
+            ...(invalidEtag ? { etag: invalidEtag } : {}),
             failure: 'invalid-json',
             status: response.status,
             reason: `Invalid ${manifestType} JSON`,
@@ -1381,6 +1384,7 @@ export class GitHubClient implements GitHubReader {
           kind: 'result',
           result: {
             kind: 'invalid-content',
+            ...(invalidEtag ? { etag: invalidEtag } : {}),
             failure: 'invalid-manifest',
             status: response.status,
             reason: error.message,
