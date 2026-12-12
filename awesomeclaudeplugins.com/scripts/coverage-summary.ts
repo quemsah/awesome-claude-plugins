@@ -35,20 +35,20 @@ function startSource(path: string, line: string, current?: SourceRecord): Source
 	return { source, lines: new Map(), executableLines: 0, coveredLines: 0 };
 }
 
-function addLine(path: string, line: string, current: SourceRecord | undefined, seenLines: Set<number>) {
+function addLine(path: string, line: string, current: SourceRecord | undefined) {
 	if (!current)
 		throw new Error(`${path}: DA: record appears before an SF: record`);
 	const match = dataRecordPattern.exec(line);
 	if (!match) throw new Error(`${path}: malformed DA: record: ${line}`);
 	const lineNumber = Number(match[1]);
-	if (seenLines.has(lineNumber))
+	if (current.lines.has(lineNumber))
 		throw new Error(
 			`${path}: duplicate DA: line ${lineNumber} in ${current.source}`,
 		);
-	seenLines.add(lineNumber);
-	current.lines.set(lineNumber, Number(match[2]) > 0);
+	const hit = Number(match[2]) > 0;
+	current.lines.set(lineNumber, hit);
 	current.executableLines++;
-	if (Number(match[2]) > 0) current.coveredLines++;
+	if (hit) current.coveredLines++;
 }
 
 function finishSource(path: string, current?: SourceRecord): SourceRecord {
@@ -76,7 +76,6 @@ function addFunctionCount(path: string, line: string, current?: SourceRecord) {
 function readRecords(path: string, contents: string): SourceRecord[] {
 	const records: SourceRecord[] = [];
 	let current: SourceRecord | undefined;
-	const seenLines = new Set<number>();
 
 	for (const rawLine of contents.split(lineBreakPattern)) {
 		const line = rawLine.trim();
@@ -84,9 +83,8 @@ function readRecords(path: string, contents: string): SourceRecord[] {
 
 		if (line.startsWith("SF:")) {
 			current = startSource(path, line, current);
-			seenLines.clear();
 		} else if (line.startsWith("DA:")) {
-			addLine(path, line, current, seenLines);
+			addLine(path, line, current);
 		} else if (line.startsWith("FNF:") || line.startsWith("FNH:")) {
 			addFunctionCount(path, line, current);
 		} else if (line === "end_of_record") {
@@ -352,13 +350,15 @@ function inRoots(source: string, roots: string[]): boolean {
 export function evaluateGate(job: string, merged: MergedLines, tracked: string[]) {
 	const scopes = job === "app"
 		? [
-			{ name: "Frontend overall", minimum: thresholds.frontendOverall, roots: ["ui/src"] },
-			{ name: "Frontend business logic", minimum: thresholds.frontendBusinessLogic, roots: ["ui/src/lib", "ui/src/hooks", "ui/src/schemas", "ui/src/app/api"] },
-			{ name: "Shared packages", minimum: thresholds.shared, roots: sharedRoots },
+			{ name: "Frontend overall", minimum: thresholds.frontendOverall, target: thresholds.frontendOverallTarget, roots: ["ui/src"] },
+			{ name: "Frontend business logic", minimum: thresholds.frontendBusinessLogic, target: thresholds.frontendBusinessLogic, roots: ["ui/src/lib", "ui/src/hooks", "ui/src/schemas", "ui/src/app/api"] },
+			{ name: "Shared packages", minimum: thresholds.shared, target: thresholds.shared, roots: sharedRoots },
 		]
-		: [{ name: "Crawler", minimum: thresholds.crawler, roots: ["crawler/src", "crawler/scripts"] }];
+		: [{ name: "Crawler", minimum: thresholds.crawler, target: thresholds.crawler, roots: ["crawler/src", "crawler/scripts"] }];
 	const eligible = new Set(missingSources(tracked, new Set()));
-	return scopes.map(({ name, minimum, roots }) => {
+	return scopes.map(({ name, minimum, target, roots }) => {
+		if (!Number.isFinite(minimum) || !Number.isFinite(target) || minimum <= 0 || target < minimum || target > 100)
+			throw new Error(`Invalid coverage thresholds for ${name}`);
 		const counts = { covered: 0, total: 0 };
 		const uncovered: string[] = [];
 		for (const [source, lines] of merged) {
@@ -374,8 +374,8 @@ export function evaluateGate(job: string, merged: MergedLines, tracked: string[]
 		const hasAllShared = name !== "Shared packages" || roots.every((root) =>
 			[...merged.keys()].some((source) => eligible.has(source) && inRoots(source, [root])),
 		);
-		const passed = counts.total > 0 && hasAllShared && counts.covered * 100 >= minimum * counts.total;
-		return { name, minimum, counts, passed, missing, uncovered, hasAllShared };
+		const meets = (limit: number) => counts.total > 0 && hasAllShared && counts.covered * 100 >= limit * counts.total;
+		return { name, minimum, target, counts, passed: meets(minimum), targetMet: meets(target), missing, uncovered, hasAllShared };
 	});
 }
 
@@ -426,9 +426,10 @@ async function main() {
 		"### Coverage gate (unique measured source lines)",
 		"",
 		...(incomplete ? ["Not evaluated: incomplete test run."] : [
-			"| Scope | Lines covered | Minimum | Status | Missing files | Zero-hit files |",
-			"| --- | ---: | ---: | --- | ---: | ---: |",
-			...gates.map((gate) => `| ${gate.name} | ${formatCounts(gate.counts)} | ${gate.minimum}% | ${gate.passed ? "PASS" : "FAIL"} | ${gate.missing.length} | ${gate.uncovered.length} |`),
+			"| Scope | Lines covered | Blocking minimum | Target | Status | Missing files | Zero-hit files |",
+			"| --- | ---: | ---: | ---: | --- | ---: | ---: |",
+			...gates.map((gate) => `| ${gate.name} | ${formatCounts(gate.counts)} | ${gate.minimum}% | ${gate.target}% | ${!gate.passed ? "FAIL" : gate.targetMet ? "PASS" : "PASS (below target)"} | ${gate.missing.length} | ${gate.uncovered.length} |`),
+			"",
 			...gates.filter((gate) => !gate.hasAllShared).map((gate) => `${gate.name}: both shared packages must have measured sources.`),
 			...new Set(gates.flatMap((gate) => gate.uncovered).sort().map((source) => `- Zero-hit file: ${source}`)),
 		]),

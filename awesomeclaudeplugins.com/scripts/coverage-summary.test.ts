@@ -97,6 +97,7 @@ test("failed coverage keeps available reports and marks unstarted suites", () =>
 	const result = runSummary("failure", "skipped", ["ui/coverage/unit"]);
 	expect(result.exitCode).toBe(0);
 	expect(result.summary).toContain("## Bun coverage (partial run)");
+	expect(result.summary).toContain("Not evaluated: incomplete test run.");
 	expect(result.summary).toContain("| ui/unit | 1 total; 1 failed;");
 	expect(result.summary).toContain("| ui/catalog-data | unavailable / not run");
 	expect(result.summary).toContain("| shared/catalog-snapshot/test | skipped |");
@@ -148,11 +149,23 @@ test("app gates isolate business logic, frontend and shared sources; empty scope
 		["crawler/src/foreign.ts", new Map([[1, true]])],
 	]);
 	expect(evaluateGate("app", merged, tracked)).toMatchObject([
-		{ name: "Frontend overall", minimum: 75, passed: false, counts: { covered: 1, total: 2 } },
+		{ name: "Frontend overall", minimum: 56.3, target: 75, passed: false, counts: { covered: 1, total: 2 } },
 		{ name: "Frontend business logic", minimum: 85, passed: true },
 		{ name: "Shared packages", minimum: 90, passed: false, hasAllShared: false },
 	]);
 	merged.set("shared/catalog-snapshot/src/index.js", new Map([[1, true]]));
 	expect(evaluateGate("app", merged, tracked)[2]).toMatchObject({ passed: true, counts: { covered: 2, total: 2 } });
 	expect(evaluateGate("crawler", new Map(), tracked)[0]).toMatchObject({ passed: false, counts: { total: 0 } });
+});
+
+test("frontend overall ratchet enforces the measured floor without claiming the target is met", () => {
+	const source = "ui/src/lib/a.ts";
+	const lines = new Map(Array.from({ length: 1000 }, (_, i) => [i + 1, i < 562] as const));
+	const merged = new Map([[source, lines]]);
+	const overall = () => evaluateGate("app", merged, [source])[0];
+	expect(overall()).toMatchObject({ minimum: 56.3, target: 75, passed: false, targetMet: false });
+	lines.set(563, true);
+	expect(overall()).toMatchObject({ passed: true, targetMet: false });
+	for (let i = 564; i <= 750; i++) lines.set(i, true);
+	expect(overall()).toMatchObject({ passed: true, targetMet: true });
 });
