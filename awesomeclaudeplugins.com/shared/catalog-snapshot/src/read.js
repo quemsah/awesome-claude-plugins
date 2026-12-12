@@ -7,9 +7,29 @@ import {
   SnapshotMismatchError,
 } from './errors.js'
 
+/** @typedef {import('bun:sqlite').Database} Database */
+/** @typedef {import('./index.d.ts').CatalogMetadata} CatalogMetadata */
+/** @typedef {import('./index.d.ts').ExpectedSnapshot} ExpectedSnapshot */
+/** @typedef {import('./index.d.ts').StatRecord} StatRecord */
+/** @typedef {import('./storageTypes.d.ts').MetadataRow} MetadataRow */
+/** @typedef {import('./storageTypes.d.ts').StoredCatalogRecord} StoredCatalogRecord */
+/** @typedef {import('@awesome-claude-plugins/catalog-contract').PluginSummary} PluginSummary */
+/** @typedef {{ record_json: string }} RecordRow */
+/** @template Row @typedef {import('bun:sqlite').Statement<Row, import('bun:sqlite').SQLQueryBindings[]>} Query */
+
+/** @param {string} json @returns {StoredCatalogRecord} */
+function parseRecord(json) {
+  // record_json is written by the snapshot builder and retains the catalog contract.
+  return /** @type {StoredCatalogRecord} */ (JSON.parse(json))
+}
+
 const WORD_OR_TOKEN_CHAR = /[\p{L}\p{N}\p{M}+#]/u
 const LETTER_OR_NUMBER_CHAR = /[\p{L}\p{N}\p{M}]/u
 
+/**
+ * @param {unknown} query
+ * @returns {string[]}
+ */
 function getSearchTerms(query) {
   if (typeof query !== 'string') return []
   const terms = []
@@ -35,13 +55,18 @@ function getSearchTerms(query) {
     terms.push(current)
   }
 
-  return terms.length === 0 || (terms.length === 1 && [...terms[0]].length < 2) ? [] : terms
+  return terms.length === 0 || (terms.length === 1 && [...(terms[0] ?? '')].length < 2) ? [] : terms
 }
 
 const MAX_PAGINATION_VALUE = 2 ** 31 - 1
 // The public catalog API has always limited pageSize to 100.
 const MAX_PAGE_SIZE = 100
 
+/**
+ * @param {unknown} value
+ * @param {number} fallback
+ * @param {number} min
+ */
 function toInteger(value, fallback, min) {
   const number = Number(value ?? fallback)
   return Number.isFinite(number)
@@ -67,6 +92,9 @@ const rankColumns = {
 
 export const SUPPORTED_SCHEMA_VERSION = 1
 
+/**
+ * @param {StoredCatalogRecord} record
+ */
 function toCardRecord(record) {
   const card = { ...record }
   delete card.plugins
@@ -76,10 +104,19 @@ function toCardRecord(record) {
   return card
 }
 
+/**
+ * @param {StoredCatalogRecord} record
+ * @returns {StoredCatalogRecord}
+ */
 function formatFullRecord(record) {
   // Match catalog.ts:formatCatalogRepo for a full API page without mutating
   // the published record stored in SQLite.
+  /**
+   * @param {{ name?: string | undefined, description?: string | undefined } | null | undefined} candidate
+   * @returns {PluginSummary | null}
+   */
   const clean = (candidate) => {
+    /** @type {PluginSummary} */
     const result = {}
     if (typeof candidate?.name === 'string' && candidate.name.trim()) {
       result.name = candidate.name.trim()
@@ -89,12 +126,13 @@ function formatFullRecord(record) {
     }
     return Object.keys(result).length > 0 ? result : null
   }
+  /** @type {PluginSummary[] | undefined} */
   let summaries
   if (Array.isArray(record.plugins) && record.plugins.length > 0) {
-    summaries = record.plugins.map(clean).filter(Boolean)
+    summaries = record.plugins.map(clean).filter((value) => value !== null)
   }
   if (!summaries?.length && Array.isArray(record.plugin_summaries) && record.plugin_summaries.length > 0) {
-    summaries = record.plugin_summaries.map(clean).filter(Boolean)
+    summaries = record.plugin_summaries.map(clean).filter((value) => value !== null)
   }
   if (!summaries?.length && (typeof record.plugin_name === 'string' || typeof record.plugin_description === 'string')) {
     const standalone = clean({ name: record.plugin_name, description: record.plugin_description })
@@ -103,6 +141,9 @@ function formatFullRecord(record) {
   return summaries?.length ? { ...record, plugins: summaries } : record
 }
 
+/**
+ * @param {string} path
+ */
 function openDatabase(path) {
   try {
     const db = openSqliteDatabase(path, { readonly: true, create: false })
@@ -118,10 +159,16 @@ function openDatabase(path) {
   }
 }
 
+/**
+ * @param {Database} db
+ * @param {ExpectedSnapshot} [expected]
+ * @returns {MetadataRow}
+ */
 function readAndValidateMetadata(db, expected = {}) {
+  /** @type {MetadataRow | null} */
   let metadataRow
   try {
-    metadataRow = db.prepare('SELECT * FROM catalog_metadata WHERE id = 1').get()
+    metadataRow = /** @type {MetadataRow | null} */ (db.prepare('SELECT * FROM catalog_metadata WHERE id = 1').get())
   } catch (error) {
     db.close(true)
     throw new IncompatibleSchemaError('Missing or corrupt catalog_metadata table', { cause: error })
@@ -166,6 +213,9 @@ function readAndValidateMetadata(db, expected = {}) {
   return metadataRow
 }
 
+/**
+ * @param {Database} db
+ */
 function verifyRequiredTables(db) {
   try {
     db.prepare('SELECT 1 FROM repositories LIMIT 1').get()
@@ -191,11 +241,12 @@ export function openPublicCatalog(path, expected = {}) {
     throw new CorruptedSnapshotError(`Database file does not exist: ${path}`)
   }
 
-  let db = openDatabase(path)
+  const db = openDatabase(path)
   let databaseOpen = true
   const metadataRow = readAndValidateMetadata(db, expected)
   verifyRequiredTables(db)
 
+  /** @type {CatalogMetadata} */
   const metadata = {
     schema_version: metadataRow.schema_version,
     generator_version: metadataRow.generator_version,
@@ -207,27 +258,31 @@ export function openPublicCatalog(path, expected = {}) {
     canonical_count: metadataRow.canonical_count,
     plugins_count: metadataRow.plugins_count,
     stats_count: metadataRow.stats_count,
-    provenance: metadataRow.provenance_json ? JSON.parse(metadataRow.provenance_json) : undefined,
+    provenance: metadataRow.provenance_json ? /** @type {CatalogMetadata['provenance']} */ (JSON.parse(metadataRow.provenance_json)) : undefined,
   }
 
+  /** @type {Query<RecordRow>} */
   const lookupStmt = db.prepare(`
     SELECT record_json FROM repositories
     WHERE canonical_key = ? AND is_canonical = 1
     LIMIT 1
   `)
 
+  /** @type {Query<RecordRow>} */
   const lookupBySourceOrderStmt = db.prepare(`
     SELECT record_json FROM repositories
     WHERE source_order = ?
     LIMIT 1
   `)
 
+  /** @type {Query<RecordRow>} */
   const lookupByIdStmt = db.prepare(`
     SELECT record_json FROM repositories
     WHERE id = ? AND is_canonical = 1
     LIMIT 1
   `)
 
+  /** @type {Query<RecordRow>} */
   const lookupByIdAndPathStmt = db.prepare(`
     SELECT record_json FROM repositories
     WHERE id = ? AND canonical_key = ? AND is_canonical = 1
@@ -252,11 +307,13 @@ export function openPublicCatalog(path, expected = {}) {
     LIMIT 1
   `)
 
+  /** @type {Query<{ count: number }>} */
   const countIndexableStmt = db.prepare(`
     SELECT count(*) as count FROM repositories
     WHERE is_canonical = 1 AND plugins_count IS NOT NULL
   `)
 
+  /** @type {Query<{ owner: string, repo_name: string, catalog_updated_at: string | null }>} */
   const sitemapStmt = db.prepare(`
     SELECT owner, repo_name, catalog_updated_at
     FROM repositories
@@ -265,6 +322,7 @@ export function openPublicCatalog(path, expected = {}) {
     LIMIT ? OFFSET ?
   `)
 
+  /** @type {Query<StatRecord>} */
   const allStatsStmt = db.prepare(`
     SELECT id, date, size
     FROM statistics
@@ -275,28 +333,29 @@ export function openPublicCatalog(path, expected = {}) {
     getRepoByPath(path) {
       if (!path || typeof path !== 'string') return undefined
       const row = lookupStmt.get(path.toLowerCase())
-      return row ? JSON.parse(row.record_json) : undefined
+      return row ? parseRecord(row.record_json) : undefined
     },
 
     getRecordBySourceOrder(sourceOrder) {
       if (typeof sourceOrder !== 'number' || sourceOrder < 0) return undefined
       const row = lookupBySourceOrderStmt.get(sourceOrder)
-      return row ? JSON.parse(row.record_json) : undefined
+      return row ? parseRecord(row.record_json) : undefined
     },
 
     getRecordById(id, canonicalPath) {
       if (typeof id !== 'number' || !Number.isSafeInteger(id)) return undefined
       if (canonicalPath && typeof canonicalPath === 'string') {
         const row = lookupByIdAndPathStmt.get(id, canonicalPath.toLowerCase())
-        if (row) return JSON.parse(row.record_json)
+        if (row) return parseRecord(row.record_json)
       }
       const row = lookupByIdStmt.get(id)
-      return row ? JSON.parse(row.record_json) : undefined
+      return row ? parseRecord(row.record_json) : undefined
     },
 
     *iteratePublishedRecords(batchSize = 1000) {
       let lastSourceOrder = -1
       const batchLimit = toInteger(batchSize, 1000, 1)
+      /** @type {Query<RecordRow & { source_order: number }>} */
       const stmt = db.prepare(`
         SELECT record_json, source_order
         FROM repositories
@@ -310,7 +369,7 @@ export function openPublicCatalog(path, expected = {}) {
         if (batch.length === 0) break
         for (const row of batch) {
           lastSourceOrder = row.source_order
-          yield JSON.parse(row.record_json)
+          yield parseRecord(row.record_json)
         }
       }
     },
@@ -323,14 +382,15 @@ export function openPublicCatalog(path, expected = {}) {
       const offset = page * pageSize
 
       const orderClause = sortSql[sort]
-      const rows = db.prepare(`
+      /** @type {RecordRow[]} */
+      const rows = /** @type {RecordRow[]} */ (db.prepare(`
         SELECT record_json FROM repositories
         WHERE is_canonical = 1
         ORDER BY ${orderClause}
         LIMIT ? OFFSET ?
-      `).all(pageSize, offset)
+      `).all(pageSize, offset))
 
-      let items = rows.map((r) => JSON.parse(r.record_json))
+      let items = rows.map((r) => parseRecord(r.record_json))
       if (view === 'cards') {
         items = items.map(toCardRecord)
       } else {
@@ -363,6 +423,7 @@ export function openPublicCatalog(path, expected = {}) {
       const expression = terms.map((term, i) => `"${term}"${i === terms.length - 1 ? '*' : ''}`).join(' AND ')
       const rankCol = rankColumns[sort]
 
+      /** @type {Query<{ total: number, pluginsCount: number }>} */
       const totalsStmt = db.prepare(`
         SELECT count(*) AS total, coalesce(sum(plugins_count), 0) AS pluginsCount
         FROM repo_fts
@@ -373,8 +434,10 @@ export function openPublicCatalog(path, expected = {}) {
       const counts = totalsStmt.get(expression) ?? { total: 0, pluginsCount: 0 }
       const offset = page * pageSize
 
+      /** @type {import('./index.d.ts').SearchPage['matches']} */
       let matches = []
       if (counts.total > offset) {
+        /** @type {Query<RecordRow & { score: number }>} */
         const pageStmt = db.prepare(`
           WITH cutoff AS MATERIALIZED (
             SELECT ${rankCol} AS value FROM repo_fts
@@ -399,7 +462,7 @@ export function openPublicCatalog(path, expected = {}) {
         )
 
         matches = rows.map((row) => {
-          const item = JSON.parse(row.record_json)
+          const item = parseRecord(row.record_json)
           return {
             item: view === 'cards' ? toCardRecord(item) : formatFullRecord(item),
             score: row.score,
@@ -421,6 +484,7 @@ export function openPublicCatalog(path, expected = {}) {
     *iterateIndexableRepos(batchSize = 1000) {
       let lastSourceOrder = -1
       const batchLimit = toInteger(batchSize, 1000, 1)
+      /** @type {Query<{ owner: string, repo_name: string, pushed_at: string | null, catalog_added_at: string | null, catalog_updated_at: string | null, stargazers_count: number, source_order: number }>} */
       const stmt = db.prepare(`
         SELECT owner, repo_name, canonical_key, pushed_at, catalog_added_at, catalog_updated_at, stargazers_count, source_order
         FROM repositories
@@ -452,6 +516,7 @@ export function openPublicCatalog(path, expected = {}) {
     *iterateStatistics(batchSize = 1000) {
       let lastOrder = -1
       const batchLimit = toInteger(batchSize, 1000, 1)
+      /** @type {Query<StatRecord & { source_order: number }>} */
       const stmt = db.prepare(`
         SELECT id, date, size, source_order
         FROM statistics
@@ -489,7 +554,9 @@ export function openPublicCatalog(path, expected = {}) {
     },
 
     getIndexableCount() {
-      return countIndexableStmt.get().count
+      const row = countIndexableStmt.get()
+      if (!row) throw new CorruptedSnapshotError('Missing indexable repository count')
+      return row.count
     },
 
     getSitemapPage(limit, offset) {
@@ -513,7 +580,7 @@ export function openPublicCatalog(path, expected = {}) {
     },
 
     verifyIntegrity() {
-      if (!db || !databaseOpen) return false
+      if (!databaseOpen) return false
       try {
         const check = sqlitePragma(db, 'quick_check')
         return Array.isArray(check) && check[0]?.quick_check === 'ok'
@@ -523,13 +590,12 @@ export function openPublicCatalog(path, expected = {}) {
     },
 
     isOpen() {
-      return Boolean(db && databaseOpen)
+      return databaseOpen
     },
 
     close() {
-      if (db) {
+      if (databaseOpen) {
         db.close(true)
-        db = null
         databaseOpen = false
       }
     },
