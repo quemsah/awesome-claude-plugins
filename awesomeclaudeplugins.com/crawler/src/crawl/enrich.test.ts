@@ -3299,7 +3299,7 @@ it.each(['rest', 'graphql'])('merges renamed invalid plugins before the next pen
   for (const [id, date] of [
     ['crawl-2', '2026-11-02T12:00:00.000Z'],
     ['crawl-3', '2026-11-08T12:00:00.000Z'],
-  ]) {
+  ] as const) {
     beginRun(db, id, date)
     const result = await enrichRepositories(db, api, id, undefined, () => date)
     expect(result.pendingQueueSelected).toBe(id === 'crawl-2' ? 0 : 1)

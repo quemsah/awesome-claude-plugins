@@ -33,7 +33,7 @@ it('rejects wildcard validators for invalid plugins and accepts a single weak ET
   const first = await client.getPluginManifest('acme', 'reviewer')
   expect(first).not.toHaveProperty('etag')
   expect(await client.getPluginManifest('acme', 'reviewer', '*')).toMatchObject({ kind: 'invalid-content', etag: 'W/"bad"' })
-  expect(new Headers(requests[1].init?.headers).has('if-none-match')).toBe(false)
+  expect(new Headers(requiredTestValue(requests[1]).init?.headers).has('if-none-match')).toBe(false)
 })
 
 it('names the standalone manifest in the malformed JSON error', async () => {
