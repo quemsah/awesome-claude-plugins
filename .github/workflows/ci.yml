@@ -136,7 +136,7 @@ jobs:
       - name: Upload catalog snapshot manifest artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: catalog-manifest-${{ github.run_id }}
+          name: catalog-manifest-${{ github.run_id }}-${{ github.run_attempt }}
           path: awesomeclaudeplugins.com/ui/src/data/catalog.manifest.json
           if-no-files-found: ignore
           retention-days: 7
@@ -229,7 +229,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: playwright-failure-${{ github.run_id }}-${{ matrix.suite }}
+          name: playwright-failure-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.suite }}
           path: |
             awesomeclaudeplugins.com/ui/playwright-report/
             awesomeclaudeplugins.com/ui/test-results/
