@@ -51,7 +51,7 @@ test('browse page 2 renders a full page of repository cards', async ({ page }) =
   await expect(page.locator('meta[name="robots"]')).toHaveAttribute('content', indexFollowRobotsPattern)
 })
 
-test('browse pagination links pair adjacent pages and navigate', async ({ page }) => {
+test('browse pagination links pair adjacent pages and navigate', { tag: '@cross-browser-smoke' }, async ({ page }) => {
   await page.goto('/browse/2')
   const secondPageCards = await cardRepoPaths(page)
 

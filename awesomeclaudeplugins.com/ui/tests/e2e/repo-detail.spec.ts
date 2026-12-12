@@ -88,7 +88,7 @@ test('loads a standalone root plugin without suggesting marketplace installation
     .screenshot({ path: testInfo.outputPath('standalone-plugin-card.png') })
 })
 
-test('repo detail page refreshes repository and marketplace data in the browser', async ({ page }) => {
+test('repo detail page refreshes repository and marketplace data in the browser', { tag: '@cross-browser-smoke' }, async ({ page }) => {
   await mockClipboard(page)
   await page.addInitScript(() => {
     window.sa_event = (event) => {

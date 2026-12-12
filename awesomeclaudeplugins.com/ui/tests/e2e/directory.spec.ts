@@ -572,7 +572,7 @@ test('about page exposes static project cards and header navigation', async ({ p
   await expect(page.getByRole('searchbox', { name: 'Search repositories' })).toBeFocused()
 })
 
-test('home page persists search term in url query parameters', async ({ page }) => {
+test('home page persists search term in url query parameters', { tag: '@cross-browser-smoke' }, async ({ page }) => {
   await page.goto('/')
 
   await expect(page.getByRole('searchbox', { name: 'Search repositories' })).toHaveValue('')
@@ -585,7 +585,7 @@ test('home page persists search term in url query parameters', async ({ page }) 
   await expect(page).toHaveURL('/')
 })
 
-test('home page persists sort option in url query parameters', async ({ page }) => {
+test('home page persists sort option in url query parameters', { tag: '@cross-browser-smoke' }, async ({ page }) => {
   await page.goto('/')
 
   await expect(page).toHaveURL('/')

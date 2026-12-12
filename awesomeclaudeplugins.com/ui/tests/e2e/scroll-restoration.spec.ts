@@ -90,10 +90,13 @@ test('the offset is captured from the interaction that starts the navigation', a
   await expect.poll(() => storedScrollPositions(page)).toHaveProperty('/', 1_000)
 })
 
-test('"Back to all repositories" returns to the searched list at the offset the visitor left', async ({ page }) => {
+test('"Back to all repositories" returns to the searched list at the offset the visitor left', { tag: '@cross-browser-smoke' }, async ({
+  page,
+}) => {
   await page.goto('/?q=superpowers')
   await expect(page.getByRole('searchbox', { name: 'Search repositories' })).toHaveValue('superpowers')
   await expect(page.getByRole('link', { name: detailsLinkName }).first()).toBeVisible()
+  await expect.poll(() => page.evaluate(() => window.sessionStorage.getItem('last-search-url'))).toBe('/?q=superpowers')
 
   const offset = await page.evaluate(() => Math.min(1_000, Math.round((document.documentElement.scrollHeight - window.innerHeight) / 2)))
   expect(offset).toBeGreaterThan(0)
