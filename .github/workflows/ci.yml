@@ -322,5 +322,16 @@ jobs:
         run: |
           set -eu
           test "$CHANGES_RESULT" = success
-          if [ "$APP_NEEDED" = true ]; then test "$APP_RESULT" = success; else test "$APP_RESULT" = skipped; fi
-          if [ "$CRAWLER_NEEDED" = true ]; then test "$CRAWLER_RESULT" = success; else test "$CRAWLER_RESULT" = skipped; fi
+          require_result() {
+            case "$2" in
+              true) expected=success ;;
+              false) expected=skipped ;;
+              *) echo "::error::Invalid $1 path-filter output: '$2'"; return 1 ;;
+            esac
+            if [ "$3" != "$expected" ]; then
+              echo "::error::$1 result '$3' does not match expected '$expected'"
+              return 1
+            fi
+          }
+          require_result app "$APP_NEEDED" "$APP_RESULT"
+          require_result crawler "$CRAWLER_NEEDED" "$CRAWLER_RESULT"
