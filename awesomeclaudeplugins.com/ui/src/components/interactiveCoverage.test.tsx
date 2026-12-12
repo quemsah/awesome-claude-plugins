@@ -348,22 +348,23 @@ it('copies a marketplace command and reports clipboard rejection', async () => {
   expect(host.textContent).toContain('Unable to copy the marketplace command')
 })
 
+function Install({ verified }: { verified: boolean }) {
+  const { handleCopyClick, copyError, isCopied, installCommand } = useInstallCommand(
+    verified ? { pluginName: 'reviewer', marketplaceName: 'catalog', repoPath: 'team/first' } : { pluginName: 'reviewer' }
+  )
+  return (
+    <div>
+      <button onClick={handleCopyClick} type="button">
+        Copy
+      </button>
+      <p>{installCommand}</p>
+      <p>{isCopied ? 'Copied' : (copyError ?? '')}</p>
+    </div>
+  )
+}
+
 it('copies verified install commands and refuses unverified names', async () => {
   const write = spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined)
-  function Install({ verified }: { verified: boolean }) {
-    const { handleCopyClick, copyError, isCopied, installCommand } = useInstallCommand(
-      verified ? { pluginName: 'reviewer', marketplaceName: 'catalog', repoPath: 'team/first' } : { pluginName: 'reviewer' }
-    )
-    return (
-      <div>
-        <button onClick={handleCopyClick} type="button">
-          Copy
-        </button>
-        <p>{installCommand}</p>
-        <p>{isCopied ? 'Copied' : copyError}</p>
-      </div>
-    )
-  }
   await render(<Install verified={false} />)
   await click('Copy')
   expect(write).not.toHaveBeenCalled()
