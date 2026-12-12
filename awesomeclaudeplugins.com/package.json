@@ -19,11 +19,13 @@
     "prepare:catalog": "bun run --filter awesome-claude-plugins prepare:catalog",
     "prepare": "cd .. && husky awesomeclaudeplugins.com/ui/.husky",
     "lint:shared": "cd shared && bun --bun biome lint --error-on-warnings .",
-    "lint:scripts": "cd scripts && bun --bun biome lint --error-on-warnings ."
+    "lint:scripts": "cd scripts && bun --bun biome lint --error-on-warnings .",
+    "typecheck:scripts": "bun --bun tsc -p scripts/tsconfig.json"
   },
   "packageManager": "bun@1.4.5",
   "devDependencies": {
     "@biomejs/biome": "2.6.6",
-    "@types/bun": "1.4.5"
+    "@types/bun": "1.4.5",
+    "typescript": "^6.0.3"
   }
 }
