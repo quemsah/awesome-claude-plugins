@@ -3190,12 +3190,26 @@ it('cools down invalid standalone manifests and rechecks them conditionally afte
   completeRun(db, 'crawl-1', '2026-11-01T12:30:00.000Z', first.warnings)
   beginRun(db, 'crawl-2', '2026-11-02T12:00:00.000Z')
   const second = await enrichRepositories(db, api, 'crawl-2', undefined, () => '2026-11-02T12:00:00.000Z')
-  expect(second).toMatchObject({ pendingQueueBefore: 0, pendingQueueSelected: 0, pendingQueueHealth: { knownInvalidStandalone: 1 } })
+  expect(second).toMatchObject({
+    pendingQueueBefore: 0,
+    pendingQueueSelected: 0,
+    deferredCandidates: 0,
+    pendingQueueHealth: { knownInvalidStandalone: 1 },
+  })
   expect(seenEtags).toEqual([undefined])
   completeRun(db, 'crawl-2', '2026-11-02T12:30:00.000Z', second.warnings)
   beginRun(db, 'crawl-3', '2026-11-08T12:00:00.000Z')
   const third = await enrichRepositories(db, api, 'crawl-3', undefined, () => '2026-11-08T12:00:00.000Z')
-  expect(third).toMatchObject({ pendingQueueBefore: 1, pendingQueueAfter: 0, knownInvalidSkipped: 1 })
+  expect(third).toMatchObject({
+    pendingQueueBefore: 1,
+    pendingQueueAfter: 0,
+    knownInvalidSkipped: 1,
+    newIncomplete: 1,
+    warnings: 1,
+  })
+  expect(db.prepare("SELECT error_type FROM run_errors WHERE run_id = 'crawl-3'").all()).toContainEqual({
+    error_type: 'plugin_manifest_known_invalid_content',
+  })
   expect(seenEtags).toEqual([undefined, '"invalid"'])
   completeRun(db, 'crawl-3', '2026-11-08T12:30:00.000Z', third.warnings)
   beginRun(db, 'crawl-4', '2026-11-15T12:00:00.000Z')

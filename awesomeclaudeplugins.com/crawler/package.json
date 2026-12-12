@@ -7,7 +7,7 @@
     "build": "bun --bun tsc -p tsconfig.json",
     "typecheck": "bun --bun tsc --noEmit -p tsconfig.typecheck.json",
     "typecheck:integration": "bun --bun tsc --noEmit -p tsconfig.integration.json",
-    "lint": "bun --bun biome check .",
+    "lint": "bun --bun biome check --error-on-warnings .",
     "test": "bun run test:unit",
     "test:unit": "bun run build && bun --config=../bunfig.toml test --path-ignore-patterns='dist/**' --path-ignore-patterns='test/integration/**'",
     "test:coverage": "bun scripts/run-test-coverage.ts",

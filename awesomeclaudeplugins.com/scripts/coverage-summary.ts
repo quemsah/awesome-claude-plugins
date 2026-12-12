@@ -1,5 +1,8 @@
 import { appendFile, readFile } from "node:fs/promises";
 
+const dataRecordPattern = /^DA:(\d+),(\d+)(?:,.*)?$/;
+const lineBreakPattern = /\r?\n/;
+
 type SourceRecord = {
 	source: string;
 	executableLines: number;
@@ -25,7 +28,7 @@ function startSource(path: string, line: string, current?: SourceRecord): Source
 function addLine(path: string, line: string, current: SourceRecord | undefined, seenLines: Set<number>) {
 	if (!current)
 		throw new Error(`${path}: DA: record appears before an SF: record`);
-	const match = /^DA:(\d+),(\d+)(?:,.*)?$/.exec(line);
+	const match = dataRecordPattern.exec(line);
 	if (!match) throw new Error(`${path}: malformed DA: record: ${line}`);
 	const lineNumber = Number(match[1]);
 	if (seenLines.has(lineNumber))
@@ -50,7 +53,7 @@ function readRecords(path: string, contents: string): SourceRecord[] {
 	let current: SourceRecord | undefined;
 	const seenLines = new Set<number>();
 
-	for (const rawLine of contents.split(/\r?\n/)) {
+	for (const rawLine of contents.split(lineBreakPattern)) {
 		const line = rawLine.trim();
 		if (!line || line.startsWith("TN:")) continue;
 
