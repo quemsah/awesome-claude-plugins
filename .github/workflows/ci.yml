@@ -185,6 +185,9 @@ jobs:
           PLAYWRIGHT_PREBUILT: '1'
 
       - name: Cache standalone Next.js build cache
+        # The non-matrix workflow runs standalone in the app job; the split workflow
+        # restores this cache only in the standalone matrix cell.
+        if: ${{ !matrix.suite || matrix.suite == 'standalone' }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: awesomeclaudeplugins.com/ui/.next-standalone-e2e/cache
