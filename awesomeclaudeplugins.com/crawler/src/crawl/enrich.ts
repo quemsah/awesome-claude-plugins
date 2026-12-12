@@ -19,6 +19,7 @@ import {
   clearRepositoryBlocked,
   deleteById,
   deleteCanonicalRows,
+  type EnrichmentFields,
   getRepositoryById,
   isBlockedRepositoryCandidate,
   listForEnrichment,
@@ -490,6 +491,66 @@ type LoadedRepository = {
 }
 type EnrichmentTarget = { id: number; removedId: number | null; ready: boolean }
 
+function buildEnrichmentFields(
+  loaded: LoadedRepository,
+  pluginsCount: number,
+  marketplaceOid: string | null,
+  marketplaceEtag: string | null,
+  pluginsJson: string | null,
+  manifestState?: MarketplaceState,
+): EnrichmentFields {
+  const pluginManifestEtag = manifestState?.pluginEtag
+  const license = licenseFromGitHub(loaded.data)
+  return {
+    manifest_kind: manifestState?.manifestKind ?? 'marketplace',
+    ...(pluginManifestEtag === undefined ? {} : { plugin_manifest_etag: pluginManifestEtag }),
+    plugin_manifest_parser_version: manifestState?.manifestKind === 'standalone-plugin' ? STANDALONE_PLUGIN_PARSER_VERSION : null,
+    stargazers_count: loaded.data.stargazers_count,
+    forks_count: loaded.data.forks_count,
+    subscribers_count: loaded.data.subscribers_count,
+    description: loaded.data.description,
+    owner: loaded.owner,
+    owner_url: loaded.ownerUrl,
+    repo_name: loaded.repo,
+    repo_updated: loaded.data.pushed_at,
+    ...(license === undefined ? {} : { license }),
+    archived: typeof loaded.data.archived === 'boolean' ? Number(loaded.data.archived) : null,
+    plugins_count: pluginsCount,
+    plugins_json: pluginsJson,
+    github_node_id: loaded.githubNodeId,
+    marketplace_oid: marketplaceOid,
+    repository_etag: loaded.repositoryEtag,
+    marketplace_etag: marketplaceEtag,
+    marketplace_parser_version: MARKETPLACE_PARSER_VERSION,
+  }
+}
+
+function persistEnrichmentUpdates(
+  db: Database,
+  repositoryId: number,
+  fields: EnrichmentFields,
+  at: string,
+  writes?: EnrichmentWriteBatch,
+  clearMarketplaceEtag = false,
+): void {
+  if (writes) writes.updateEnriched(repositoryId, fields, at)
+  else updateEnriched(db, repositoryId, fields, at)
+  clearRepositoryBlocked(db, repositoryId)
+  if (writes) writes.clearMarketplaceFailure.run(repositoryId)
+  else
+    db.prepare('UPDATE repositories SET marketplace_failed_oid = NULL, marketplace_failed_parser_version = NULL WHERE id = ?').run(
+      repositoryId,
+    )
+  db.prepare(`
+    UPDATE repositories SET plugin_manifest_failed_etag = NULL, plugin_manifest_failed_parser_version = NULL,
+      plugin_manifest_failed_checked_at = NULL WHERE id = ?
+  `).run(repositoryId)
+  if (clearMarketplaceEtag) {
+    if (writes) writes.clearMarketplaceEtag.run(repositoryId)
+    else db.prepare('UPDATE repositories SET marketplace_etag = NULL WHERE id = ?').run(repositoryId)
+  }
+}
+
 function persistEnrichment(
   db: Database,
   runId: string,
@@ -508,46 +569,8 @@ function persistEnrichment(
     const rebound = loaded.moved ? rebindCanonicalUrl(db, row.id, loaded.canonical.htmlUrl, at) : { id: row.id, removedId: null }
     const target = loaded.moved ? getRepositoryById(db, rebound.id) : null
     if (loaded.moved && !target) throw new Error('Canonical repository disappeared during rebind')
-    const pluginManifestEtag = manifestState?.pluginEtag
-    const license = licenseFromGitHub(loaded.data)
-    const fields = {
-      manifest_kind: manifestState?.manifestKind ?? 'marketplace',
-      ...(pluginManifestEtag === undefined ? {} : { plugin_manifest_etag: pluginManifestEtag }),
-      plugin_manifest_parser_version: manifestState?.manifestKind === 'standalone-plugin' ? STANDALONE_PLUGIN_PARSER_VERSION : null,
-      stargazers_count: loaded.data.stargazers_count,
-      forks_count: loaded.data.forks_count,
-      subscribers_count: loaded.data.subscribers_count,
-      description: loaded.data.description,
-      owner: loaded.owner,
-      owner_url: loaded.ownerUrl,
-      repo_name: loaded.repo,
-      repo_updated: loaded.data.pushed_at,
-      ...(license === undefined ? {} : { license }),
-      archived: typeof loaded.data.archived === 'boolean' ? Number(loaded.data.archived) : null,
-      plugins_count: pluginsCount,
-      plugins_json: pluginsJson,
-      github_node_id: loaded.githubNodeId,
-      marketplace_oid: marketplaceOid,
-      repository_etag: loaded.repositoryEtag,
-      marketplace_etag: marketplaceEtag,
-      marketplace_parser_version: MARKETPLACE_PARSER_VERSION,
-    }
-    if (writes) writes.updateEnriched(rebound.id, fields, at)
-    else updateEnriched(db, rebound.id, fields, at)
-    clearRepositoryBlocked(db, rebound.id)
-    if (writes) writes.clearMarketplaceFailure.run(rebound.id)
-    else
-      db.prepare('UPDATE repositories SET marketplace_failed_oid = NULL, marketplace_failed_parser_version = NULL WHERE id = ?').run(
-        rebound.id,
-      )
-    db.prepare(`
-      UPDATE repositories SET plugin_manifest_failed_etag = NULL, plugin_manifest_failed_parser_version = NULL,
-        plugin_manifest_failed_checked_at = NULL WHERE id = ?
-    `).run(rebound.id)
-    if (clearMarketplaceEtag) {
-      if (writes) writes.clearMarketplaceEtag.run(rebound.id)
-      else db.prepare('UPDATE repositories SET marketplace_etag = NULL WHERE id = ?').run(rebound.id)
-    }
+    const fields = buildEnrichmentFields(loaded, pluginsCount, marketplaceOid, marketplaceEtag, pluginsJson, manifestState)
+    persistEnrichmentUpdates(db, rebound.id, fields, at, writes, clearMarketplaceEtag)
     return { id: rebound.id, removedId: rebound.removedId, ready: loaded.ready }
   }
 
