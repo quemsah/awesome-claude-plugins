@@ -16,13 +16,18 @@ permissions:
 
 jobs:
   benchmark:
-    name: Playwright (${{ matrix.workers }} workers)
+    name: Playwright (${{ matrix.suite }}, ${{ matrix.workers }} workers)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
+        suite: [chromium, mobile-chrome]
         workers: [2, 3, 4]
+    env:
+      SUITE: ${{ matrix.suite }}
+      WORKERS: ${{ matrix.workers }}
+      REPEATS: '3'
     steps:
       - name: Clone repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -59,12 +64,17 @@ jobs:
           GITHUB_API_URL: http://127.0.0.1:3100
           GITHUB_RAW_URL: http://127.0.0.1:3100
 
+      - name: Resolve installed Playwright version
+        id: playwright-version
+        working-directory: awesomeclaudeplugins.com/ui
+        run: echo "version=$(bun -p 'require("@playwright/test/package.json").version')" >> "$GITHUB_OUTPUT"
+
       - name: Cache Playwright browsers
         id: playwright-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
-          key: ${{ runner.os }}-playwright-${{ hashFiles('awesomeclaudeplugins.com/bun.lock') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-playwright-${{ steps.playwright-version.outputs.version }}
 
       - name: Install Playwright browsers
         run: bunx --bun --no-install playwright install --with-deps chromium
@@ -76,48 +86,92 @@ jobs:
         working-directory: awesomeclaudeplugins.com/ui
         if: steps.playwright-cache.outputs.cache-hit == 'true'
 
-      - name: Benchmark complete browser suite
+      - name: Benchmark browser project repeatedly
         id: benchmark
         working-directory: awesomeclaudeplugins.com/ui
         env:
           PLAYWRIGHT_PREBUILT: '1'
-          PLAYWRIGHT_JSON_OUTPUT_FILE: worker-benchmark.json
-          WORKERS: ${{ matrix.workers }}
         run: |
-          /usr/bin/time -v -o worker-resources.txt bun run test:e2e --workers="$WORKERS" --reporter=list,json
+          mkdir -p worker-benchmark
+          status=0
+          for attempt in $(seq "$REPEATS"); do
+            echo "::group::Benchmark $SUITE / $WORKERS workers / attempt $attempt"
+            if PLAYWRIGHT_JSON_OUTPUT_FILE="worker-benchmark/report-$attempt.json" \
+              /usr/bin/time -v -o "worker-benchmark/resources-$attempt.txt" \
+              bun run test:e2e --project="$SUITE" --workers="$WORKERS" --reporter=list,json \
+                --output="worker-benchmark/results-$attempt"; then
+              echo "Attempt $attempt passed"
+            else
+              status=1
+              echo "::warning::Benchmark attempt $attempt failed"
+            fi
+            echo "::endgroup::"
+          done
+          exit "$status"
 
       - name: Summarize benchmark
         if: ${{ !cancelled() && (steps.benchmark.outcome == 'success' || steps.benchmark.outcome == 'failure') }}
         working-directory: awesomeclaudeplugins.com/ui
         env:
-          WORKERS: ${{ matrix.workers }}
+          BENCHMARK_OUTCOME: ${{ steps.benchmark.outcome }}
         run: |
           bun -e '
-            const report = await Bun.file("worker-benchmark.json").json();
-            const { duration, expected, unexpected, flaky, skipped } = report.stats;
+            const repeats = Number(process.env.REPEATS);
             const summary = [
-              "## Playwright: " + process.env.WORKERS + " workers",
+              "## Playwright: " + process.env.SUITE + " / " + process.env.WORKERS + " workers",
               "",
-              "| Wall time (s) | Passed | Failed | Flaky | Skipped |",
-              "| ---: | ---: | ---: | ---: | ---: |",
-              "| " + [(duration / 1000).toFixed(1), expected, unexpected, flaky, skipped].join(" | ") + " |",
-              "",
-              "Process resource report (peak RSS is not aggregate runner memory):",
-              "~~~",
-              await Bun.file("worker-resources.txt").text(),
-              "~~~",
-            ].join("\n");
-            await Bun.write(process.env.GITHUB_STEP_SUMMARY, summary);
+              "| Attempt | Wall time (s) | Passed | Failed | Flaky | Skipped |",
+              "| ---: | ---: | ---: | ---: | ---: | ---: |",
+            ];
+            const durations = [];
+            const counts = [];
+            const details = [];
+            let unstable = false;
+            for (let attempt = 1; attempt <= repeats; attempt++) {
+              try {
+                const report = await Bun.file("worker-benchmark/report-" + attempt + ".json").json();
+                const { duration, expected, unexpected, flaky, skipped } = report.stats;
+                if (![duration, expected, unexpected, flaky, skipped].every(value => Number.isFinite(value) && value >= 0)) {
+                  throw new Error("Missing or invalid Playwright statistics");
+                }
+                const total = expected + unexpected + flaky + skipped;
+                if (total === 0) throw new Error("No tests recorded");
+                durations.push(duration / 1000);
+                counts.push(total);
+                unstable ||= unexpected > 0 || flaky > 0;
+                summary.push("| " + [attempt, (duration / 1000).toFixed(1), expected, unexpected, flaky, skipped].join(" | ") + " |");
+              } catch (error) {
+                summary.push("| " + attempt + " | unavailable | — | — | — | — |");
+                console.warn("Attempt " + attempt + ": " + error.message);
+              }
+              const resourceFile = Bun.file("worker-benchmark/resources-" + attempt + ".txt");
+              try {
+                details.push("", "Attempt " + attempt + " resource report (peak RSS is not aggregate runner memory):", "~~~", await resourceFile.text(), "~~~");
+              } catch {
+                details.push("", "Attempt " + attempt + ": resource report unavailable.");
+              }
+            }
+            const complete = durations.length === repeats && new Set(counts).size === 1;
+            if (complete) {
+              durations.sort((a, b) => a - b);
+              const middle = Math.floor(durations.length / 2);
+              const median = durations.length % 2 ? durations[middle] : (durations[middle - 1] + durations[middle]) / 2;
+              summary.push("", "**Median: " + median.toFixed(1) + " s**");
+              if (unstable || process.env.BENCHMARK_OUTCOME !== "success") {
+                summary.push("Not a stable candidate: at least one attempt failed or was flaky.");
+              }
+            } else {
+              summary.push("", "**Median unavailable:** incomplete reports or inconsistent test counts.");
+            }
+            await Bun.write(process.env.GITHUB_STEP_SUMMARY, [...summary, ...details].join("\n") + "\n");
+            if (!complete && process.env.BENCHMARK_OUTCOME === "success") process.exitCode = 1;
           '
 
       - name: Upload benchmark diagnostics
-        if: failure()
+        if: ${{ !cancelled() && (steps.benchmark.outcome == 'failure' || failure()) }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: playwright-workers-${{ github.run_id }}-${{ matrix.workers }}
-          path: |
-            awesomeclaudeplugins.com/ui/worker-benchmark.json
-            awesomeclaudeplugins.com/ui/worker-resources.txt
-            awesomeclaudeplugins.com/ui/test-results/
+          name: playwright-workers-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.suite }}-${{ matrix.workers }}
+          path: awesomeclaudeplugins.com/ui/worker-benchmark/
           if-no-files-found: ignore
           retention-days: 7
