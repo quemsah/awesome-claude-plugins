@@ -13,7 +13,7 @@ import {
   getStatsHistory,
   searchCatalogRepos,
 } from './catalog.ts'
-import { isRepoPageEndingInMd } from './markdownPaths.ts'
+import { closeMarkdownPathDatabase, isRepoPageEndingInMd } from './markdownPaths.ts'
 import { getSitemapEntryCount, getSitemapShard, getSitemapShardCount } from './sitemap.ts'
 import { sqliteCloseCatalog, sqliteGetCatalogVersionHash } from './sqliteCatalogStore.ts'
 
@@ -33,12 +33,19 @@ describe('CATALOG_BACKEND=sqlite full UI integration tests', () => {
   }, 30000)
 
   afterAll(() => {
-    if (originalBackend !== undefined) {
-      process.env.CATALOG_BACKEND = originalBackend
-    } else {
-      delete process.env.CATALOG_BACKEND
+    try {
+      sqliteCloseCatalog()
+    } finally {
+      try {
+        closeMarkdownPathDatabase()
+      } finally {
+        if (originalBackend !== undefined) {
+          process.env.CATALOG_BACKEND = originalBackend
+        } else {
+          delete process.env.CATALOG_BACKEND
+        }
+      }
     }
-    sqliteCloseCatalog()
   })
 
   it('verifies active backend is sqlite', () => {

@@ -1,7 +1,10 @@
-import { describe, expect, it } from 'bun:test'
+import { afterAll, describe, expect, it } from 'bun:test'
 import { searchCatalogRepos } from '../../../lib/catalog.ts'
 import { catalogApiContract } from '../../../lib/discovery.ts'
+import { sqliteCloseCatalog } from '../../../lib/sqliteCatalogStore.ts'
 import { GET } from './route.ts'
+
+afterAll(sqliteCloseCatalog)
 
 async function get(search: string) {
   const response = await GET(new Request(`http://localhost/api/catalog${search}`))

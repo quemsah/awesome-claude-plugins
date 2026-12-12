@@ -6,6 +6,16 @@ async function importFreshCatalog(): Promise<typeof import('./catalog.ts')> {
   return (await import(`./catalog.ts?catalog-search-sharing=${freshImportId++}`)) as typeof import('./catalog.ts')
 }
 
+function restoreReaderCache(holder: Record<symbol, unknown>, key: symbol, previous: unknown): void {
+  const current = holder[key] as { reader?: { close?: () => void } } | undefined
+  try {
+    if (current && current !== previous) current.reader?.close?.()
+  } finally {
+    if (previous === undefined) delete holder[key]
+    else holder[key] = previous
+  }
+}
+
 describe('catalog search index lifetime', () => {
   it('reuses one index when separate server bundles import catalog.ts', async () => {
     const key = Symbol.for('awesome-claude-plugins.sqlite-catalog-reader')
@@ -22,8 +32,7 @@ describe('catalog search index lifetime', () => {
       expect(second.searchCatalogRepos('superpowers', 'stars-desc').total).toBe(total)
       expect(holder[key]).toBe(entry)
     } finally {
-      if (previous === undefined) delete holder[key]
-      else holder[key] = previous
+      restoreReaderCache(holder, key, previous)
     }
   })
   it('keeps non-searchable queries empty without loading SQLite', async () => {
@@ -52,8 +61,7 @@ describe('catalog search index lifetime', () => {
       searchCatalogRepos('claude c', 'stars-desc')
       expect(holder[key]).toBeDefined()
     } finally {
-      if (previous === undefined) delete holder[key]
-      else holder[key] = previous
+      restoreReaderCache(holder, key, previous)
     }
   })
 })

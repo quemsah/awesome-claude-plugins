@@ -8,20 +8,13 @@ it('accepts minimal and non-kebab-case manifests without marketplace metadata', 
   expect(() => parseMarketplace({ name: 'reviewer' })).toThrow(MarketplaceFormatError)
 })
 
-it('rejects invalid standalone identities', () => {
-  for (const value of [
-    null,
-    [],
-    {},
-    { name: '' },
-    { name: '  ' },
-    { name: 1 },
-    { name: 'x'.repeat(161) },
-    { name: 'x\ny' },
-    { name: '\ud800' },
-  ]) {
-    expect(() => parseStandalonePlugin(value)).toThrow(StandalonePluginFormatError)
-  }
+it.each(
+  [null, [], {}, { name: '' }, { name: '  ' }, { name: 1 }, { name: 'x'.repeat(161) }, { name: 'x\ny' }, { name: '\ud800' }].map(
+    (value) => [value],
+  ),
+)('rejects invalid standalone identity %p', (...args) => {
+  const [value] = args
+  expect(() => parseStandalonePlugin(value)).toThrow(StandalonePluginFormatError)
 })
 
 it('normalizes a validated plugin at repository root without trusting a source override', () => {

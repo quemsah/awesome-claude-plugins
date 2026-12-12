@@ -15,6 +15,7 @@ const groups = {
     '--path-ignore-patterns=src/lib/sqliteEquivalence.test.ts',
     '--path-ignore-patterns=src/lib/sqliteBackendIntegration.test.ts',
     'src',
+    './src/app/.well-known/api-catalog/route.test.ts',
   ],
   'catalog-data': [
     '--max-concurrency=1',
