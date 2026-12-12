@@ -1070,7 +1070,16 @@ it('falls back to REST without negative-caching a stale metadata OID when the Gr
     }),
   }
 
-  const counts = await enrichRepositories(db, client, 'crawl-1')
+  const log = vi.fn()
+  const counts = await enrichRepositories(db, client, 'crawl-1', undefined, undefined, log)
+  expect(log).toHaveBeenCalledWith(
+    expect.objectContaining({
+      event: 'crawl.marketplace_oid_changed_during_read',
+      marketplaceOid: metadataOid,
+      contentOid,
+      fallback: 'REST',
+    }),
+  )
 
   expect(counts).toMatchObject({ updated: 1, conclusive: 1, warnings: 0 })
   expect(getMarketplace).toHaveBeenCalledOnce()
@@ -1825,7 +1834,11 @@ it('splits a timed-out marketplace GraphQL batch before falling back to REST', a
     noteRetry,
   }
 
-  const counts = await enrichRepositories(db, client, 'crawl-1')
+  const log = vi.fn()
+  const counts = await enrichRepositories(db, client, 'crawl-1', undefined, undefined, log)
+  expect(log).toHaveBeenCalledWith(
+    expect.objectContaining({ event: 'crawl.graphql_marketplace_batch_fallback', fallback: 'split', batchSize: 2 }),
+  )
 
   expect(counts).toMatchObject({ updated: 2, conclusive: 2, warnings: 0 })
   expect(getMarketplaceBlobsByNodeId.mock.calls.map(([nodeIds]) => nodeIds)).toEqual([['node-one', 'node-two'], ['node-one'], ['node-two']])
@@ -2096,7 +2109,9 @@ it('falls back to per-repository REST when a small GraphQL batch fails', async (
     getRepositoriesByNodeId: async () => ({ kind: 'temporary-error' as const, status: 503, reason: 'temporary' }),
   }
 
-  const counts = await enrichRepositories(db, client, 'crawl-1')
+  const log = vi.fn()
+  const counts = await enrichRepositories(db, client, 'crawl-1', undefined, undefined, log)
+  expect(log).toHaveBeenCalledWith(expect.objectContaining({ event: 'crawl.graphql_batch_fallback', fallback: 'REST', status: 503 }))
 
   expect(counts).toMatchObject({ updated: 1, unchangedOnError: 0, warnings: 0, conclusive: 1 })
   expect(getRepository).toHaveBeenCalledWith('team', 'repo', undefined, { maxAttempts: 1 })
@@ -2568,7 +2583,11 @@ it('aborts on fatal reader errors while retaining earlier per-row updates', asyn
     return { kind: 'found', data: githubRepo(owner, name) }
   })
 
-  await expect(enrichRepositories(db, client, 'crawl-1')).rejects.toBeInstanceOf(GitHubFatalError)
+  const log = vi.fn()
+  await expect(enrichRepositories(db, client, 'crawl-1', undefined, undefined, log)).rejects.toBeInstanceOf(GitHubFatalError)
+  expect(log).toHaveBeenCalledWith(
+    expect.objectContaining({ event: 'crawl.request_failed', request: 'GET /repos/team/second', status: 401 }),
+  )
   expect(db.prepare('SELECT owner FROM repositories WHERE id = ?').get(first)).toEqual({ owner: 'team' })
   expect(db.prepare('SELECT owner FROM repositories WHERE id = ?').get(second)).toEqual({ owner: null })
   expect(getRun(db, 'crawl-1')).toMatchObject({ phase: 'enrichment', phase_total: 2, phase_processed: 1 })
@@ -3362,4 +3381,257 @@ it('reports pending duration rather than discovery age with recent errors', asyn
       oldestActiveCandidates: [{ id, recentErrors: [{ errorType: 'repository_temporary_error' }] }],
     },
   })
+})
+
+const coverageRateLimit = { cost: 1, remaining: 4999, resetAt: '2026-09-23T23:00:00Z', limit: 5000, used: 1 }
+
+function graphQLFallbackReader(nodeId: string, marketplace: () => Promise<RepoResult<Marketplace>>): GitHubReader {
+  return {
+    ...reader(undefined, marketplace),
+    getRepositoriesByNodeId: async () => ({
+      kind: 'found',
+      data: [
+        {
+          ...githubRepo('team', 'repo'),
+          node_id: nodeId,
+          marketplace_oid: 'b'.repeat(40),
+          marketplace_byte_size: 100,
+          marketplace_is_binary: false,
+        },
+      ],
+      rateLimit: coverageRateLimit,
+    }),
+  }
+}
+
+it.each(['metadata', 'blob', 'rest'] as const)('reports fatal GraphQL enrichment failures at the %s boundary', async (boundary) => {
+  const db = database()
+  const nodeId = 'node-fatal'
+  const id = upsertDiscovery(db, 'https://github.com/team/repo', null, undefined, nodeId)
+  const fatal = async (): Promise<never> => {
+    throw new GitHubFatalError('bad credentials', 401)
+  }
+  const marketplace = vi.fn(fatal)
+  const client = graphQLFallbackReader(nodeId, marketplace)
+  if (boundary === 'metadata') client.getRepositoriesByNodeId = fatal
+  if (boundary === 'blob') client.getMarketplaceBlobsByNodeId = fatal
+  const log = vi.fn()
+  await expect(enrichRepositories(db, client, 'crawl-1', undefined, undefined, log)).rejects.toBeInstanceOf(GitHubFatalError)
+  expect(log).toHaveBeenCalledWith(expect.objectContaining({ event: 'crawl.request_failed', category: 'github_fatal_error', status: 401 }))
+  expect(marketplace).toHaveBeenCalledTimes(boundary === 'rest' ? 1 : 0)
+  expect(db.prepare('SELECT owner FROM repositories WHERE id = ?').get(id)).toEqual({ owner: null })
+})
+
+it('removes a private repository conclusively without trying REST', async () => {
+  const db = database()
+  const nodeId = 'node-private'
+  const id = upsertDiscovery(db, 'https://github.com/team/repo', null, undefined, nodeId)
+  const marketplace = vi.fn(async () => ({ kind: 'not-found' as const }))
+  const client = graphQLFallbackReader(nodeId, marketplace)
+  client.getRepositoriesByNodeId = async () => ({
+    kind: 'found',
+    data: [{ ...githubRepo('team', 'repo'), private: true, node_id: nodeId, marketplace_oid: null }],
+    rateLimit: coverageRateLimit,
+  })
+  const log = vi.fn()
+  expect(await enrichRepositories(db, client, 'crawl-1', undefined, undefined, log)).toMatchObject({ deleted404: 1, conclusive: 1 })
+  expect(marketplace).not.toHaveBeenCalled()
+  expect(db.prepare('SELECT id FROM repositories WHERE id = ?').get(id)).toBeNull()
+  expect(log).toHaveBeenCalledWith(expect.objectContaining({ event: 'crawl.repository_removed', category: 'repository_private' }))
+})
+
+it('checks standalone plugin fallback when GraphQL marketplace disappears before REST fetch', async () => {
+  const db = database()
+  const nodeId = 'node-disappeared-marketplace'
+  const id = upsertDiscovery(db, 'https://github.com/team/repo', null, undefined, nodeId)
+  const client = graphQLFallbackReader(nodeId, async () => ({ kind: 'not-found' }))
+  client.getPluginManifest = async () => ({ kind: 'found', data: { name: 'standalone' } })
+  expect(await enrichRepositories(db, client, 'crawl-1')).toMatchObject({ newReady: 1, conclusive: 1 })
+  expect(db.prepare('SELECT manifest_kind, plugins_count FROM repositories WHERE id = ?').get(id)).toEqual({
+    manifest_kind: 'standalone-plugin',
+    plugins_count: 1,
+  })
+})
+
+it('keeps an existing marketplace when GraphQL fallback REST reports a temporary error', async () => {
+  const db = database()
+  const nodeId = 'node-fallback-error'
+  const id = upsertDiscovery(db, 'https://github.com/team/repo', null, undefined, nodeId)
+  ready(db, id)
+  const client = graphQLFallbackReader(nodeId, async () => ({
+    kind: 'temporary-error',
+    status: 503,
+    reason: 'GitHub server error',
+    retryCount: 0,
+    retryable: false,
+  }))
+  const counts = await enrichRepositories(db, client, 'crawl-1')
+  expect(counts).toMatchObject({ unchangedOnError: 1, warnings: 0, conclusive: 0 })
+  expect(db.prepare('SELECT plugins_count FROM repositories WHERE id = ?').get(id)).toEqual({ plugins_count: 3 })
+})
+
+it('excludes administratively blocked GraphQL fallback repositories', async () => {
+  const db = database()
+  const nodeId = 'node-fallback-blocked'
+  const id = upsertDiscovery(db, 'https://github.com/team/repo', null, undefined, nodeId)
+  ready(db, id)
+  const client = graphQLFallbackReader(nodeId, async () => ({
+    kind: 'repository-blocked',
+    status: 403,
+    reason: 'Repository access blocked',
+    blockReason: 'private_information',
+    blockedAt: '2026-09-23T00:00:00Z',
+    retryCount: 0,
+  }))
+  await enrichRepositories(db, client, 'crawl-1')
+  expect(listPublishable(db)).toHaveLength(0)
+  expect(listRunErrors(db, 'crawl-1')).toContainEqual(expect.objectContaining({ repository_id: id, error_type: 'repository_blocked' }))
+})
+
+it('retries a transient GraphQL fallback marketplace after the initial pass', async () => {
+  const db = database()
+  const nodeId = 'node-fallback-retry'
+  const id = upsertDiscovery(db, 'https://github.com/team/repo', null, undefined, nodeId)
+  let attempts = 0
+  const client = graphQLFallbackReader(nodeId, async () => {
+    attempts++
+    if (attempts === 1) {
+      return {
+        kind: 'temporary-error',
+        status: 503,
+        reason: 'GitHub server error',
+        retryCount: 0,
+        failureReason: 'server_5xx',
+        retryable: true,
+        retryAt: 30_000,
+      }
+    }
+    return { kind: 'found', data: { plugins: [{ name: 'recovered' }] } }
+  })
+  client.waitUntil = async (timestampMs) => timestampMs
+  const log = vi.fn()
+  const counts = await enrichRepositories(db, client, 'crawl-1', undefined, undefined, log)
+  expect(attempts).toBe(2)
+  expect(counts).toMatchObject({ newReady: 1, conclusive: 1 })
+  expect(db.prepare('SELECT plugins_count FROM repositories WHERE id = ?').get(id)).toEqual({ plugins_count: 1 })
+  expect(log).toHaveBeenCalledWith(expect.objectContaining({ event: 'crawl.retry_queue_completed', queued: 1 }))
+})
+
+it.each([
+  [null, 'connection lost', 'network'],
+  [503, 'unavailable', 'server_5xx'],
+  [429, 'rate limited', 'secondary_rate_limit'],
+  [200, 'GitHub response body read failed', 'body_read'],
+  [200, 'Marketplace parser failure', 'parser_internal'],
+  [200, 'unexpected response', 'invalid_response'],
+] as const)('retries a legacy marketplace response with status %s and reason %s', async (status, reason, retryReason) => {
+  const db = database()
+  const id = upsertDiscovery(db, 'https://github.com/team/repo', null)
+  const getMarketplace = vi.fn<GitHubReader['getMarketplace']>()
+  getMarketplace.mockResolvedValueOnce({ kind: 'temporary-error', status, reason, retryCount: 0, retryable: true })
+  getMarketplace.mockResolvedValueOnce({ kind: 'found', data: { plugins: [1, 2] } })
+  const noteRetry = vi.fn()
+  const client = { ...reader(undefined, getMarketplace), noteRetry }
+  const counts = await enrichRepositories(db, client, 'crawl-1')
+  expect(counts).toMatchObject({ conclusive: 1, newReady: 1 })
+  expect(getMarketplace).toHaveBeenCalledTimes(2)
+  expect(noteRetry).toHaveBeenCalledWith('core', retryReason, 0)
+  expect(db.prepare('SELECT plugins_count FROM repositories WHERE id = ?').get(id)).toEqual({ plugins_count: 2 })
+})
+
+it('logs a fatal legacy marketplace request without publishing partial metadata', async () => {
+  const db = database()
+  const id = upsertDiscovery(db, 'https://github.com/team/repo', null)
+  const client = reader(undefined, async () => {
+    throw new GitHubFatalError('bad credentials', 401)
+  })
+  const log = vi.fn()
+  await expect(enrichRepositories(db, client, 'crawl-1', undefined, undefined, log)).rejects.toBeInstanceOf(GitHubFatalError)
+  expect(log).toHaveBeenCalledWith(
+    expect.objectContaining({
+      event: 'crawl.request_failed',
+      request: 'GET /repos/team/repo/contents/.claude-plugin/marketplace.json',
+      status: 401,
+    }),
+  )
+  expect(db.prepare('SELECT owner FROM repositories WHERE id = ?').get(id)).toEqual({ owner: null })
+})
+
+it.each(['rest', 'graphql'] as const)('does not trust an unexpected 304 with a corrupt cached summary via %s', async (transport) => {
+  const db = database()
+  const nodeId = 'node-corrupt-summary'
+  const id = upsertDiscovery(db, 'https://github.com/team/repo', null, undefined, nodeId)
+  ready(db, id)
+  db.prepare('UPDATE repositories SET plugins_json = ?, marketplace_parser_version = ? WHERE id = ?').run(
+    'invalid-json',
+    MARKETPLACE_PARSER_VERSION,
+    id,
+  )
+  const getMarketplace = vi.fn(async () => ({ kind: 'not-modified' as const }))
+  const client = transport === 'graphql' ? graphQLFallbackReader(nodeId, getMarketplace) : reader(undefined, getMarketplace)
+  await enrichRepositories(db, client, 'crawl-1')
+  expect(getMarketplace).toHaveBeenCalledTimes(1)
+  expect(listRunErrors(db, 'crawl-1').map(({ error_type }) => error_type)).toContain('marketplace_not_modified_without_valid_summary')
+  expect(db.prepare('SELECT plugins_count FROM repositories WHERE id = ?').get(id)).toEqual({ plugins_count: 3 })
+})
+
+it('reports invalid marketplace content returned by REST after GraphQL metadata', async () => {
+  const db = database()
+  const nodeId = 'node-invalid-rest'
+  const id = upsertDiscovery(db, 'https://github.com/team/repo', null, undefined, nodeId)
+  ready(db, id)
+  const client = graphQLFallbackReader(nodeId, async () => ({
+    kind: 'invalid-content',
+    failure: 'invalid-json',
+    status: 200,
+    reason: 'invalid JSON',
+    retryCount: 0,
+  }))
+  const counts = await enrichRepositories(db, client, 'crawl-1')
+  expect(counts).toMatchObject({ unchangedOnError: 1, warnings: 1 })
+  expect(db.prepare('SELECT plugins_count FROM repositories WHERE id = ?').get(id)).toEqual({ plugins_count: 3 })
+})
+
+it('rejects invalid candidate limits before starting enrichment', async () => {
+  const db = database()
+  const client = reader()
+  await expect(enrichRepositories(db, client, 'crawl-1', undefined, undefined, undefined, -1)).rejects.toThrow('maxPendingCandidates')
+  await expect(enrichRepositories(db, client, 'crawl-1', undefined, undefined, undefined, 0, 1.5)).rejects.toThrow(
+    'maxReadyRefreshCandidates',
+  )
+})
+
+it('logs the identity when removing a previously enriched row with a blank repository URL', async () => {
+  const db = database()
+  const id = upsertDiscovery(db, 'https://github.com/team/repo', null)
+  ready(db, id)
+  db.prepare('UPDATE repositories SET html_url = NULL WHERE id = ?').run(id)
+  const log = vi.fn()
+  const counts = await enrichRepositories(db, reader(), 'crawl-1', undefined, undefined, log)
+  expect(counts.deletedBlankUrl).toBe(1)
+  expect(db.prepare('SELECT id FROM repositories WHERE id = ?').get(id)).toBeNull()
+  expect(log).toHaveBeenCalledWith(
+    expect.objectContaining({ event: 'crawl.repository_removed', category: 'repository_blank_url', repository: 'team/repo' }),
+  )
+})
+
+it('recovers a single unavailable GraphQL marketplace blob through REST', async () => {
+  const db = database()
+  const nodeId = 'node-blob-unavailable'
+  const id = upsertDiscovery(db, 'https://github.com/team/repo', null, undefined, nodeId)
+  const getMarketplace = vi.fn(async () => ({ kind: 'found' as const, data: { plugins: [1, 2] } }))
+  const client = graphQLFallbackReader(nodeId, getMarketplace)
+  client.getMarketplaceBlobsByNodeId = async () => ({
+    kind: 'temporary-error',
+    status: 503,
+    reason: 'GitHub unavailable',
+  })
+  const log = vi.fn()
+  const counts = await enrichRepositories(db, client, 'crawl-1', undefined, undefined, log)
+  expect(counts).toMatchObject({ conclusive: 1, newReady: 1 })
+  expect(getMarketplace).toHaveBeenCalledTimes(1)
+  expect(db.prepare('SELECT plugins_count FROM repositories WHERE id = ?').get(id)).toEqual({ plugins_count: 2 })
+  expect(log).toHaveBeenCalledWith(
+    expect.objectContaining({ event: 'crawl.graphql_marketplace_batch_fallback', fallback: 'REST', batchSize: 1 }),
+  )
 })

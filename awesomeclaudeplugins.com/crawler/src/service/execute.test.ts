@@ -1,7 +1,7 @@
 import { Database } from 'bun:sqlite'
 import { describe, expect, it, vi } from 'bun:test'
 import { completeRepositoryHistory } from '../../test/repositorySearchFixture.js'
-import { type GitHubReader, GitHubTemporaryError } from '../github/client.js'
+import { GitHubFatalError, type GitHubReader, GitHubTemporaryError } from '../github/client.js'
 import type { GitHubGit } from '../publish/githubGit.js'
 import { ShutdownError } from '../shutdown.js'
 import { populateFixture } from '../storage/fixtureDb.js'
@@ -689,4 +689,165 @@ it('preserves shutdown as terminated when Git branch-head retrieval aborts', asy
   expect(git.updateBranch).not.toHaveBeenCalled()
   expect(listRunErrors(db, 'shutdown-head')).toContainEqual(expect.objectContaining({ phase: 'publish', error_type: 'terminated' }))
   db.close(true)
+})
+
+it('retains the completed draft when no publication writer is configured', async () => {
+  const db = await dbFixture()
+  const notify = notifier()
+  try {
+    await expect(executeCrawl(db, reader, 'no-writer', { now, ranges: range, dryRun: false, notifier: notify })).rejects.toThrow()
+    expect(getRun(db, 'no-writer')).toMatchObject({ status: 'completed' })
+    expect(notify.notifyFailure).toHaveBeenCalledTimes(1)
+    expect(notify.notifySuccess).not.toHaveBeenCalled()
+  } finally {
+    db.close(true)
+  }
+})
+
+it('handles failed progress samples and notification delivery without interrupting the crawl', async () => {
+  const db = await dbFixture()
+  vi.useFakeTimers()
+  try {
+    let elapsed = 0
+    const clock = () => new Date(now().getTime() + elapsed)
+    const advance = (minutes: number) => {
+      elapsed += minutes * 60_000
+      vi.advanceTimersByTime(minutes * 60_000)
+    }
+    const log = vi.fn<NonNullable<Parameters<typeof executeCrawl>[3]['log']>>((event) => {
+      if (event.event === 'crawl.phase_started') advance(event.phase === 'enrichment' ? 25 : 5)
+      if (event.event === 'crawl.completed') advance(5)
+    })
+    const rateBuckets = {
+      code_search: { requests: 2, waitMs: 700, lastRemaining: 8 },
+      repo_search: { requests: 3, waitMs: 100, lastRemaining: 27 },
+      core: { requests: 9, waitMs: 3000, lastRemaining: 4900 },
+    }
+    let failedSample = false
+    const notify = notifier()
+    notify.notifyDryRun.mockRejectedValueOnce(new Error('delivery failed'))
+    notify.notifyStart.mockImplementation(async () => {
+      advance(5)
+    })
+    const result = await executeCrawl(db, reader, 'periodic-progress', {
+      now: clock,
+      ranges: range,
+      dryRun: true,
+      notifier: notify,
+      log,
+      rateBuckets: () => {
+        if (!failedSample && elapsed >= 10 * 60_000) {
+          failedSample = true
+          throw new Error('rate sample unavailable')
+        }
+        return rateBuckets
+      },
+    })
+    expect(result.status).toBe('draft')
+    expect(log).toHaveBeenCalledWith(
+      expect.objectContaining({ event: 'crawl.progress_unavailable', category: 'progress_snapshot_mismatch', phase: 'startup' }),
+    )
+    expect(log).toHaveBeenCalledWith(expect.objectContaining({ event: 'crawl.progress_unavailable', category: 'progress_snapshot_failed' }))
+    expect(log).toHaveBeenCalledWith(expect.objectContaining({ event: 'crawl.progress', phase: 'enrichment', rateBuckets }))
+    expect(listRunErrors(db, 'periodic-progress')).toContainEqual(
+      expect.objectContaining({ phase: 'notify', error_type: 'delivery_failed' }),
+    )
+    expect(log).toHaveBeenCalledWith(expect.objectContaining({ event: 'crawl.progress', phase: 'enrichment' }))
+    expect(log).toHaveBeenCalledWith(expect.objectContaining({ event: 'crawl.progress', phase: 'finalize' }))
+    const calls = log.mock.calls.length
+    advance(10)
+    expect(log.mock.calls).toHaveLength(calls)
+  } finally {
+    vi.useRealTimers()
+    db.close(true)
+  }
+})
+
+it('records a publication failure after the crawl draft is complete', async () => {
+  const db = await dbFixture()
+  const notify = notifier()
+  const git: GitHubGit = {
+    getBranchHead: vi.fn(async () => {
+      throw new GitHubFatalError('bad credentials', 401)
+    }),
+    createTree: vi.fn(async () => 'c'.repeat(40)),
+    createCommit: vi.fn(async () => 'd'.repeat(40)),
+    updateBranch: vi.fn(async () => {}),
+    isCommitReachable: vi.fn(async () => false),
+  }
+  try {
+    await expect(
+      executeCrawl(db, reader, 'publish-failure', { now, ranges: range, dryRun: false, git, notifier: notify }),
+    ).rejects.toThrow()
+    expect(getRun(db, 'publish-failure')).toMatchObject({ status: 'completed' })
+    expect(listRunErrors(db, 'publish-failure')).toContainEqual(expect.objectContaining({ phase: 'publish' }))
+    expect(git.updateBranch).not.toHaveBeenCalled()
+    expect(notify.notifyFailure).toHaveBeenCalled()
+  } finally {
+    db.close(true)
+  }
+})
+
+it('persists a post-crawl reporting failure without discarding the prepared draft', async () => {
+  const db = await dbFixture()
+  const notify = notifier()
+  const rateBuckets = vi.fn(() => ({
+    code_search: { requests: 2, waitMs: 0, lastRemaining: 8 },
+    core: { requests: 9, waitMs: 0, lastRemaining: 4900 },
+  }))
+  rateBuckets.mockImplementationOnce(() => {
+    throw new Error('report unavailable')
+  })
+  try {
+    await expect(
+      executeCrawl(db, reader, 'report-failure', { now, ranges: range, dryRun: true, notifier: notify, rateBuckets }),
+    ).rejects.toThrow('report unavailable')
+    expect(getRun(db, 'report-failure')).toMatchObject({ status: 'completed' })
+    expect(listRunErrors(db, 'report-failure')).toContainEqual(expect.objectContaining({ phase: 'publish' }))
+    expect(notify.notifyFailure).toHaveBeenCalledTimes(1)
+    expect(notify.notifyDryRun).not.toHaveBeenCalled()
+  } finally {
+    db.close(true)
+  }
+})
+
+it('reports periodic progress in each crawl phase and clears the interval after completion', async () => {
+  const db = await dbFixture()
+  vi.useFakeTimers()
+  try {
+    let elapsed = 0
+    const clock = () => new Date(now().getTime() + elapsed)
+    const advance = (minutes: number) => {
+      elapsed += minutes * 60_000
+      vi.advanceTimersByTime(minutes * 60_000)
+    }
+    const log = vi.fn<NonNullable<Parameters<typeof executeCrawl>[3]['log']>>((event) => {
+      if (event.event === 'crawl.phase_started') advance(event.phase === 'enrichment' ? 25 : 5)
+      if (event.event === 'crawl.completed') advance(5)
+    })
+    const notify = notifier()
+    notify.notifyStart.mockImplementation(async () => {
+      advance(5)
+    })
+    const result = await executeCrawl(db, reader, 'periodic-progress', {
+      now: clock,
+      ranges: range,
+      dryRun: true,
+      notifier: notify,
+      log,
+    })
+    expect(result.status).toBe('draft')
+    expect(log).toHaveBeenCalledWith(
+      expect.objectContaining({ event: 'crawl.progress_unavailable', category: 'progress_snapshot_mismatch', phase: 'startup' }),
+    )
+    expect(log).toHaveBeenCalledWith(expect.objectContaining({ event: 'crawl.progress', phase: 'discovery', newRepositories: 0 }))
+    expect(log).toHaveBeenCalledWith(expect.objectContaining({ event: 'crawl.progress', phase: 'enrichment' }))
+    expect(log).toHaveBeenCalledWith(expect.objectContaining({ event: 'crawl.progress', phase: 'finalize' }))
+    const calls = log.mock.calls.length
+    advance(10)
+    expect(log.mock.calls).toHaveLength(calls)
+  } finally {
+    vi.useRealTimers()
+    db.close(true)
+  }
 })
