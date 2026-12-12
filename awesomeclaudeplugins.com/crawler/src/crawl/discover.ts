@@ -463,7 +463,7 @@ export async function discover(
           countedUrls,
         }
         for (const range of cachedRanges) {
-          await searchRange(context, range)}
+          await searchRange(context, range)
           if (reader.isCodeSearchCircuitOpen?.()) {
             // Preserve cached coverage and defer every unvisited range to a later run.
             coverage.complete = false
