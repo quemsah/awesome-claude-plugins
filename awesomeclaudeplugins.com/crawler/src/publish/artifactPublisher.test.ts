@@ -12,6 +12,7 @@ import {
   markArtifactFailed,
   markArtifactUploaded,
   prepareArtifactPublication,
+  verifyReleasePointer,
   writeReleasePointer,
 } from './artifactPublisher.js'
 
@@ -103,6 +104,32 @@ describe('artifactPublisher', () => {
 
     const readBack = JSON.parse(readFileSync(pointerPath, 'utf8'))
     expect(readBack).toEqual(pointer)
+  })
+
+  it('rejects a release pointer that disagrees with any immutable manifest field', () => {
+    const runId = 'pointer-integrity'
+    const now = '2026-03-01T00:00:00.000Z'
+    beginRun(db, runId, now)
+    completeRun(db, runId, now, 0)
+    const { manifest } = prepareArtifactPublication(db, runId, {
+      outputPath: join(tempDir, 'catalog.sqlite'),
+      snapshotId: 'pointer-integrity',
+    })
+    const pointer = writeReleasePointer(manifest, join(tempDir, 'catalog-release.json'))
+    expect(() => verifyReleasePointer(pointer, manifest)).not.toThrow()
+
+    const mismatches = [
+      { snapshotId: 'different' },
+      { artifactSha256: 'different' },
+      { catalogFingerprint: 'different' },
+      { recordCount: pointer.recordCount + 1 },
+      { canonicalCount: pointer.canonicalCount + 1 },
+      { pluginsCount: pointer.pluginsCount + 1 },
+      { statsCount: pointer.statsCount + 1 },
+    ]
+    for (const mismatch of mismatches) {
+      expect(() => verifyReleasePointer({ ...pointer, ...mismatch }, manifest)).toThrow('Release pointer disagrees with manifest metadata')
+    }
   })
 
   it('records failure diagnostic code on artifact publication failure', () => {
