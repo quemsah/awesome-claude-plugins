@@ -3,13 +3,17 @@ run_lint_if_staged() {
   script=$2
   shift 2
 
-  git diff --cached --quiet --no-renames -- "$@"
-  status=$?
+  if git diff --cached --quiet --no-renames -- "$@"; then
+    status=0
+  else
+    status=$?
+  fi
   if [ "$status" -eq 1 ]; then
     bun run --cwd "$workspace" "$script" || exit $?
   elif [ "$status" -ne 0 ]; then
     exit "$status"
   fi
+  return 0
 }
 
 run_lint_if_staged awesomeclaudeplugins.com/ui lint \
