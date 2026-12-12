@@ -36,7 +36,8 @@ jobs:
           filters: |
             app:
               - 'awesomeclaudeplugins.com/ui/**'
-              - 'awesomeclaudeplugins.com/shared/**'
+              - 'awesomeclaudeplugins.com/shared/!(README.md)'
+              - 'awesomeclaudeplugins.com/shared/*/**'
               - 'awesomeclaudeplugins.com/package.json'
               - 'awesomeclaudeplugins.com/scripts/**'
               - 'awesomeclaudeplugins.com/bun.lock'
@@ -52,7 +53,8 @@ jobs:
               # Crawler's integration test still imports the UI stats schema.
               - 'awesomeclaudeplugins.com/ui/src/schemas/**'
               - 'awesomeclaudeplugins.com/ui/package.json'
-              - 'awesomeclaudeplugins.com/shared/**'
+              - 'awesomeclaudeplugins.com/shared/!(README.md)'
+              - 'awesomeclaudeplugins.com/shared/*/**'
               - 'awesomeclaudeplugins.com/package.json'
               - 'awesomeclaudeplugins.com/scripts/**'
               - 'awesomeclaudeplugins.com/bun.lock'
