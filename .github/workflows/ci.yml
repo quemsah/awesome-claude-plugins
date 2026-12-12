@@ -43,7 +43,6 @@ jobs:
               - 'awesomeclaudeplugins.com/bunfig.toml'
               - 'awesomeclaudeplugins.com/.bun-version'
               - 'awesomeclaudeplugins.com/.npmrc'
-              - 'awesomeclaudeplugins.com/biome.shared.json'
               - '.github/workflows/ci.yml'
             crawler:
               - 'awesomeclaudeplugins.com/crawler/**'
@@ -60,7 +59,6 @@ jobs:
               - 'awesomeclaudeplugins.com/bunfig.toml'
               - 'awesomeclaudeplugins.com/.bun-version'
               - 'awesomeclaudeplugins.com/.npmrc'
-              - 'awesomeclaudeplugins.com/biome.shared.json'
               - '.github/workflows/ci.yml'
 
   app:
@@ -97,6 +95,10 @@ jobs:
 
       - name: Run linter
         run: bun run lint:ui
+        working-directory: awesomeclaudeplugins.com
+
+      - name: Run shared package linter
+        run: bun run lint:shared
         working-directory: awesomeclaudeplugins.com
 
       - name: Build and verify catalog SQLite snapshot

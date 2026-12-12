@@ -38,7 +38,11 @@ export function useLiveRepository(apiBaseUrl: string, { owner, repoName }: Reque
       }
     }
 
-    loadLiveRepository().catch(() => undefined)
+    loadLiveRepository().catch(() => {
+      if (!cancelled) {
+        setState({ liveRepo: null, liveReason: 'github-unavailable' })
+      }
+    })
 
     return () => {
       cancelled = true

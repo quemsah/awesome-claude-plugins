@@ -1,6 +1,5 @@
 {
   "$schema": "https://biomejs.dev/schemas/2.6.6/schema.json",
-  "extends": ["../biome.shared.json"],
   "vcs": {
     "enabled": true,
     "clientKind": "git",
@@ -30,7 +29,8 @@
       "project": "recommended",
       "next": "recommended",
       "react": "recommended",
-      "test": "recommended"
+      "test": "recommended",
+      "types": "recommended"
     },
     "rules": {
       "preset": "recommended",
@@ -60,14 +60,16 @@
         "noUnusedInstantiation": "error",
         "noUndeclaredDependencies": "error",
         "noUnusedVariables": "error",
-        "useExhaustiveDependencies": "warn",
+        "useExhaustiveDependencies": "error",
         "useHookAtTopLevel": "error",
         "useJsxKeyInIterable": "error"
       },
       "nursery": {
         "useTailwindSortedClasses": "error",
         "noUndeclaredClasses": "off",
-        "noUnusedClasses": "off"
+        "noUnusedClasses": "off",
+        "noFloatingPromises": "error",
+        "noMisusedPromises": "error"
       },
       "performance": {
         "noImgElement": "error",

@@ -17,7 +17,8 @@
     "lint": "bun run lint:crawler && bun run lint:ui && bun run lint:shared",
     "test:snapshot": "bun run --filter @awesome-claude-plugins/catalog-snapshot test",
     "prepare:catalog": "bun run --filter awesome-claude-plugins prepare:catalog",
-    "prepare": "cd .. && husky awesomeclaudeplugins.com/ui/.husky"
+    "prepare": "cd .. && husky awesomeclaudeplugins.com/ui/.husky",
+    "lint:shared": "cd shared && bun --bun biome lint ."
   },
   "packageManager": "bun@1.4.5",
   "devDependencies": {
