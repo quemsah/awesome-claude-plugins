@@ -345,40 +345,48 @@ async function runIndexNow() {
 
   // On a fresh install the scheduled job establishes the baseline automatically.
   if (MODE === 'full' || !hasBaseline()) {
-    if (MODE === 'changed') console.log('IndexNow baseline missing; submitting the live sitemap to initialize it.')
-    const urls = await sitemapUrls(SITEMAP_URL)
-    await submitUrls(urls, currentFingerprint)
+    await initializeBaseline(currentRecords, currentFingerprint)
+    return
+  }
+  await submitCatalogDelta(currentRecords, currentFingerprint)
+}
+
+async function initializeBaseline(currentRecords, currentFingerprint) {
+  if (MODE === 'changed') console.log('IndexNow baseline missing; submitting the live sitemap to initialize it.')
+  const urls = await sitemapUrls(SITEMAP_URL)
+  await submitUrls(urls, currentFingerprint)
+  const stillDeployed = await waitForCatalogDeployment(currentFingerprint)
+  if (!stillDeployed) {
+    console.log('Catalog deployment changed before baseline update. Aborting IndexNow without advancing baseline.')
+    return
+  }
+  writeBaseline(currentRecords, new Set(urls))
+}
+
+async function submitCatalogDelta(currentRecords, currentFingerprint) {
+  const previousRecords = readBaseline()
+  const { changedUrls, retiredUrls } = diffCatalogRecords(previousRecords, currentRecords)
+  console.log(`IndexNow delta: ${changedUrls.length} added/updated, ${retiredUrls.length} retired URLs.`)
+  if (changedUrls.length > 0) await waitForChangedPages(changedUrls)
+  const urls = [...new Set([...changedUrls, ...retiredUrls])]
+  if (urls.length === 0) {
+    console.log('No changed or retired indexable repository URLs.')
+    return
+  }
+  if (changedUrls.length > 0) {
     const stillDeployed = await waitForCatalogDeployment(currentFingerprint)
     if (!stillDeployed) {
-      console.log('Catalog deployment changed before baseline update. Aborting IndexNow without advancing baseline.')
+      console.log('Catalog deployment changed before submission. Aborting IndexNow without advancing baseline.')
       return
     }
-    writeBaseline(currentRecords, new Set(urls))
-  } else {
-    const previousRecords = readBaseline()
-    const { changedUrls, retiredUrls } = diffCatalogRecords(previousRecords, currentRecords)
-    console.log(`IndexNow delta: ${changedUrls.length} added/updated, ${retiredUrls.length} retired URLs.`)
-    if (changedUrls.length > 0) await waitForChangedPages(changedUrls)
-    const urls = [...new Set([...changedUrls, ...retiredUrls])]
-    if (urls.length > 0) {
-      if (changedUrls.length > 0) {
-        const stillDeployed = await waitForCatalogDeployment(currentFingerprint)
-        if (!stillDeployed) {
-          console.log('Catalog deployment changed before submission. Aborting IndexNow without advancing baseline.')
-          return
-        }
-      }
-      await submitUrls(urls, currentFingerprint)
-      const stillDeployedFinal = await waitForCatalogDeployment(currentFingerprint)
-      if (!stillDeployedFinal) {
-        console.log('Catalog deployment changed before baseline update. Aborting IndexNow without advancing baseline.')
-        return
-      }
-      writeBaseline(currentRecords)
-    } else {
-      console.log('No changed or retired indexable repository URLs.')
-    }
   }
+  await submitUrls(urls, currentFingerprint)
+  const stillDeployedFinal = await waitForCatalogDeployment(currentFingerprint)
+  if (!stillDeployedFinal) {
+    console.log('Catalog deployment changed before baseline update. Aborting IndexNow without advancing baseline.')
+    return
+  }
+  writeBaseline(currentRecords)
 }
 
 await runIndexNow()

@@ -98,19 +98,23 @@ jobs:
         working-directory: awesomeclaudeplugins.com/ui
 
       - name: Run linter
+        id: lint_ui
         run: bun run lint:ui
         working-directory: awesomeclaudeplugins.com
 
       - name: Run shared package linter
+        if: ${{ !cancelled() && (steps.lint_ui.outcome == 'success' || steps.lint_ui.outcome == 'failure') }}
+        id: lint_shared
         run: bun run lint:shared
+        working-directory: awesomeclaudeplugins.com
+
+      - name: Run workspace scripts linter
+        if: ${{ !cancelled() && (steps.lint_shared.outcome == 'success' || steps.lint_shared.outcome == 'failure') }}
+        run: bun run lint:scripts
         working-directory: awesomeclaudeplugins.com
 
       - name: Run workspace scripts typecheck
         run: bun run typecheck:scripts
-        working-directory: awesomeclaudeplugins.com
-
-      - name: Run workspace scripts linter
-        run: bun run lint:scripts
         working-directory: awesomeclaudeplugins.com
 
       - name: Build and verify catalog SQLite snapshot

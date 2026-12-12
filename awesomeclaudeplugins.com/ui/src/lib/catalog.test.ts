@@ -55,23 +55,18 @@ describe('searchCatalogRepos', () => {
     const forks = searchCatalogRepos(query, 'forks-desc', 0, pageSize).repos
     const plugins = searchCatalogRepos(query, 'plugins-desc', 0, pageSize).repos
 
-    for (let index = 1; index < stars.length; index += 1) {
-      const previous = stars.at(index - 1)
-      const current = stars.at(index)
-      if (!(previous && current)) throw new Error('Expected adjacent repositories in star-sorted results')
-      expect(previous.stargazers_count ?? 0).toBeGreaterThanOrEqual(current.stargazers_count ?? 0)
-    }
-    for (let index = 1; index < forks.length; index += 1) {
-      const previous = forks.at(index - 1)
-      const current = forks.at(index)
-      if (!(previous && current)) throw new Error('Expected adjacent repositories in fork-sorted results')
-      expect(previous.forks_count ?? 0).toBeGreaterThanOrEqual(current.forks_count ?? 0)
-    }
-    for (let index = 1; index < plugins.length; index += 1) {
-      const previous = plugins.at(index - 1)
-      const current = plugins.at(index)
-      if (!(previous && current)) throw new Error('Expected adjacent repositories in plugin-sorted results')
-      expect(pluginSignal(previous)).toBeGreaterThanOrEqual(pluginSignal(current))
+    const cases = [
+      { repos: stars, metric: (repo: CatalogRepo) => repo.stargazers_count ?? 0 },
+      { repos: forks, metric: (repo: CatalogRepo) => repo.forks_count ?? 0 },
+      { repos: plugins, metric: pluginSignal },
+    ]
+    for (const { repos, metric } of cases) {
+      for (let index = 1; index < repos.length; index += 1) {
+        const previous = repos.at(index - 1)
+        const current = repos.at(index)
+        if (!(previous && current)) throw new Error('Expected adjacent repositories in sorted results')
+        expect(metric(previous)).toBeGreaterThanOrEqual(metric(current))
+      }
     }
   })
 

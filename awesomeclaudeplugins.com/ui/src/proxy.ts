@@ -118,6 +118,18 @@ function acceptsMarkdown(accept: string | null): boolean {
   return markdown.specificity === 1
 }
 
+function mediaSpecificity(
+  type: string | undefined,
+  subtype: string | undefined,
+  targetType: string | undefined,
+  targetSubtype: string | undefined
+): number {
+  if (type === targetType && subtype === targetSubtype) return 2
+  if (type === targetType && subtype === '*') return 1
+  if (type === '*' && subtype === '*') return 0
+  return -1
+}
+
 function getMediaPreference(accept: string, target: string): MediaPreference {
   const [targetType, targetSubtype] = target.toLowerCase().split('/')
   let best: MediaPreference = { quality: 0, specificity: -1 }
@@ -126,14 +138,7 @@ function getMediaPreference(accept: string, target: string): MediaPreference {
     const [mediaType = '', ...parameters] = range.split(';').map((part) => part.trim())
     const [type, subtype] = mediaType.toLowerCase().split('/')
 
-    let specificity = -1
-    if (type === targetType && subtype === targetSubtype) {
-      specificity = 2
-    } else if (type === targetType && subtype === '*') {
-      specificity = 1
-    } else if (type === '*' && subtype === '*') {
-      specificity = 0
-    }
+    const specificity = mediaSpecificity(type, subtype, targetType, targetSubtype)
 
     if (specificity < 0) {
       continue

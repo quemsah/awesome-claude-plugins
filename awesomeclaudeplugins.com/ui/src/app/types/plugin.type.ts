@@ -242,46 +242,48 @@ export const MarketplacePluginsSchema: z.ZodMiniType<MarketplacePluginsResult> =
     })
     return result
   }
-  value.plugins.forEach((entry, index) => {
-    const candidate = isRecord(entry)
-      ? {
-          ...entry,
-          id: entry.name,
-          name: resolveMarketplacePluginDisplayName(entry),
-        }
-      : entry
-    const parsed = PluginSchema.safeParse(candidate)
-    const issue = getMarketplacePluginIssue(entry)
-    if (!issue && parsed.success) {
-      result.plugins.push(parsed.data)
-      return
-    }
-    if (!(issue || parsed.success) && isRecord(candidate)) {
-      const recovered = recoverPluginWithValidMetadata(candidate)
-      if (recovered) {
-        result.plugins.push(recovered)
-        return
-      }
-    }
-    result.invalidPluginCount++
-    // The shared contract owns ID/source diagnostics. Keep unrelated Zod
-    // failures but avoid duplicate issues and scanning the full result array.
-    if (!parsed.success) {
-      for (const parsedIssue of parsed.error.issues) {
-        if (issue && parsedIssue.path[0] === issue.path[0]) continue
-        result.issues.push({ ...parsedIssue, path: ['plugins', index, ...parsedIssue.path] })
-      }
-    }
-    if (issue) {
-      result.issues.push({
-        code: 'custom',
-        message: issue.message,
-        path: ['plugins', index, ...issue.path],
-      })
-    }
-  })
+  value.plugins.forEach((entry, index) => collectMarketplacePlugin(result, entry, index))
   return result
 })
+
+function collectMarketplacePlugin(result: MarketplacePluginsResult, entry: unknown, index: number): void {
+  const candidate = isRecord(entry)
+    ? {
+        ...entry,
+        id: entry.name,
+        name: resolveMarketplacePluginDisplayName(entry),
+      }
+    : entry
+  const parsed = PluginSchema.safeParse(candidate)
+  const issue = getMarketplacePluginIssue(entry)
+  if (!issue && parsed.success) {
+    result.plugins.push(parsed.data)
+    return
+  }
+  if (!(issue || parsed.success) && isRecord(candidate)) {
+    const recovered = recoverPluginWithValidMetadata(candidate)
+    if (recovered) {
+      result.plugins.push(recovered)
+      return
+    }
+  }
+  result.invalidPluginCount++
+  // The shared contract owns ID/source diagnostics. Keep unrelated Zod
+  // failures but avoid duplicate issues and scanning the full result array.
+  if (!parsed.success) {
+    for (const parsedIssue of parsed.error.issues) {
+      if (issue && parsedIssue.path[0] === issue.path[0]) continue
+      result.issues.push({ ...parsedIssue, path: ['plugins', index, ...parsedIssue.path] })
+    }
+  }
+  if (issue) {
+    result.issues.push({
+      code: 'custom',
+      message: issue.message,
+      path: ['plugins', index, ...issue.path],
+    })
+  }
+}
 
 export function getStandalonePluginForDisplay(value: unknown): Plugin {
   const manifest = parseStandalonePlugin(value)

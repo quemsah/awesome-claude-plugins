@@ -38,51 +38,69 @@ interface PluginSourceProps {
   defaultBranch?: string
 }
 
+type SourceLink = { sourceUrl: string | null; ariaLabel: string }
+
+function resolveStringSource(source: string, repoPath: string, defaultBranch: string | undefined): SourceLink {
+  const ariaLabel = `Open source file ${source} in a new tab`
+  if (source === '.' || source === './') {
+    // A root plugin points to the repository, not a fictitious /blob/{branch}/./ file.
+    return { sourceUrl: `https://github.com/${encodeGitHubPath(repoPath)}`, ariaLabel: `Open source repository ${repoPath} in a new tab` }
+  }
+  if (source.startsWith('github:')) {
+    const sourceRepo = source.slice('github:'.length)
+    return { sourceUrl: GITHUB_REPO_PATH_PATTERN.test(sourceRepo) ? `https://github.com/${sourceRepo}` : null, ariaLabel }
+  }
+  const sourceUrl = SAFE_SOURCE_PATH_PATTERN.test(source) && defaultBranch ? getGitHubBlobUrl(repoPath, defaultBranch, source) : null
+  return { sourceUrl, ariaLabel }
+}
+
+function normalizeSourceUrl(url: string): string {
+  return GITHUB_REPO_PATH_PATTERN.test(url) ? `https://github.com/${url}` : url
+}
+
+function resolveLegacySource(source: PluginSourceType, branch: string): string | null {
+  const sourceType = source.source
+  // Legacy marketplace manifests used a file path as the "source" discriminator.
+  // Continue rendering those links without treating supported type names as paths.
+  if (!sourceType || RESERVED_SOURCE_TYPES.has(sourceType) || !SAFE_SOURCE_PATH_PATTERN.test(sourceType)) return null
+  if (source.url && source.path) return getRepositoryPathUrl(source.url, branch, source.path, 'blob')
+  if (source.url) return normalizeSourceUrl(source.url)
+  if (source.repo && GITHUB_REPO_PATH_PATTERN.test(source.repo)) return getGitHubBlobUrl(source.repo, branch, source.path ?? sourceType)
+  return null
+}
+
+function resolveObjectSource(source: PluginSourceType, sourcePath: string): SourceLink {
+  // A pinned SHA is what gets installed, even when the manifest also names a moving branch/ref.
+  const sourceRef = source.sha ?? source.commit ?? source.ref ?? source.branch
+  const branch = sourceRef ?? 'HEAD'
+  if (source.source === 'github' && source.repo && GITHUB_REPO_PATH_PATTERN.test(source.repo)) {
+    return {
+      sourceUrl: `https://github.com/${source.repo}${sourceRef ? `/tree/${encodeGitHubPath(sourceRef)}` : ''}`,
+      ariaLabel: `Open source repository ${source.repo} in a new tab`,
+    }
+  }
+  if (source.source === 'url' && source.url) {
+    const sourceUrl = normalizeSourceUrl(source.url)
+    return { sourceUrl, ariaLabel: `Open source URL ${sourceUrl} in a new tab` }
+  }
+  if (source.source === 'git-subdir' && source.url && source.path) {
+    return {
+      sourceUrl: getRepositoryPathUrl(source.url, branch, source.path, 'tree'),
+      ariaLabel: `Open source directory ${source.path} in a new tab`,
+    }
+  }
+  return { sourceUrl: resolveLegacySource(source, branch), ariaLabel: `Open source file ${sourcePath} in a new tab` }
+}
+
 export function PluginSource({ source, repoPath, defaultBranch }: PluginSourceProps) {
   if (!source) return null
 
-  const sourceType = typeof source === 'string' ? null : source.source
   const sourcePath =
     typeof source === 'string'
       ? source
       : (source.path ?? (source.source === 'github' ? source.repo : undefined) ?? source.url ?? source.source)
-  // A pinned SHA is what gets installed, even when the manifest also names a moving branch/ref.
-  const sourceRef = typeof source === 'string' ? defaultBranch : (source.sha ?? source.commit ?? source.ref ?? source.branch)
-  const branch = sourceRef ?? 'HEAD'
-  let sourceUrl: string | null = null
-  let ariaLabel = `Open source file ${sourcePath} in a new tab`
-
-  if (typeof source === 'string') {
-    if (source === '.' || source === './') {
-      // A root plugin points to the repository, not a fictitious /blob/{branch}/./ file.
-      sourceUrl = `https://github.com/${encodeGitHubPath(repoPath)}`
-      ariaLabel = `Open source repository ${repoPath} in a new tab`
-    } else if (source.startsWith('github:')) {
-      const sourceRepo = source.slice('github:'.length)
-      if (GITHUB_REPO_PATH_PATTERN.test(sourceRepo)) sourceUrl = `https://github.com/${sourceRepo}`
-    } else if (SAFE_SOURCE_PATH_PATTERN.test(source) && defaultBranch) {
-      sourceUrl = getGitHubBlobUrl(repoPath, defaultBranch, source)
-    }
-  } else if (sourceType === 'github' && source.repo && GITHUB_REPO_PATH_PATTERN.test(source.repo)) {
-    sourceUrl = `https://github.com/${source.repo}${sourceRef ? `/tree/${encodeGitHubPath(sourceRef)}` : ''}`
-    ariaLabel = `Open source repository ${source.repo} in a new tab`
-  } else if (sourceType === 'url' && source.url) {
-    sourceUrl = GITHUB_REPO_PATH_PATTERN.test(source.url) ? `https://github.com/${source.url}` : source.url
-    ariaLabel = `Open source URL ${sourceUrl} in a new tab`
-  } else if (sourceType === 'git-subdir' && source.url && source.path) {
-    sourceUrl = getRepositoryPathUrl(source.url, branch, source.path, 'tree')
-    ariaLabel = `Open source directory ${source.path} in a new tab`
-  } else if (sourceType && !RESERVED_SOURCE_TYPES.has(sourceType) && SAFE_SOURCE_PATH_PATTERN.test(sourceType)) {
-    // Legacy marketplace manifests used a file path as the "source" discriminator.
-    // Continue rendering those links without treating supported type names as paths.
-    if (source.url && source.path) {
-      sourceUrl = getRepositoryPathUrl(source.url, branch, source.path, 'blob')
-    } else if (source.url) {
-      sourceUrl = GITHUB_REPO_PATH_PATTERN.test(source.url) ? `https://github.com/${source.url}` : source.url
-    } else if (source.repo && GITHUB_REPO_PATH_PATTERN.test(source.repo)) {
-      sourceUrl = getGitHubBlobUrl(source.repo, branch, source.path ?? sourceType)
-    }
-  }
+  const { sourceUrl, ariaLabel } =
+    typeof source === 'string' ? resolveStringSource(source, repoPath, defaultBranch) : resolveObjectSource(source, sourcePath)
 
   if (!sourceUrl) return null
 
