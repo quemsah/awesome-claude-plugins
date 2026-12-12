@@ -43,8 +43,14 @@ export type Repo = {
   id: number
 }
 
-export declare const PluginSummarySchema: z.ZodType<PluginSummary>
-export declare const RepoSchema: z.ZodType<Repo>
-export declare const ReposArraySchema: z.ZodType<Repo[]>
-export declare const PublishedRepoSchema: z.ZodType<CatalogRecord>
-export declare const PublishedReposArraySchema: z.ZodType<CatalogRecord[]>
+// Zod optional fields accept an explicitly supplied undefined as well as an omitted key.
+// Keep the published JSON model unchanged and describe the schema's actual output separately.
+type SchemaOutput<T> = T extends Array<infer Item> ? Array<SchemaOutput<Item>> : T extends object ? {
+  [Key in keyof T]: {} extends Pick<T, Key> ? SchemaOutput<T[Key]> | undefined : SchemaOutput<T[Key]>
+} : T
+
+export declare const PluginSummarySchema: z.ZodType<SchemaOutput<PluginSummary>>
+export declare const RepoSchema: z.ZodType<SchemaOutput<Repo>>
+export declare const ReposArraySchema: z.ZodType<SchemaOutput<Repo[]>>
+export declare const PublishedRepoSchema: z.ZodType<SchemaOutput<CatalogRecord>>
+export declare const PublishedReposArraySchema: z.ZodType<SchemaOutput<CatalogRecord[]>>

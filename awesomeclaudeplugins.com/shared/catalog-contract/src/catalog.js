@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { isGitHubSegment } from './identity.js'
 
+/** @param {string} value */
 function isWellFormedUnicode(value) {
   for (let index = 0; index < value.length; index += 1) {
     const unit = value.charCodeAt(index)
@@ -27,11 +28,13 @@ const UtcTimestampSchema = z.string().refine(
 
 // Display records can include partial GitHub metadata. This is intentionally
 // separate from the strict shape the crawler is allowed to publish.
+/** @satisfies {typeof import('./catalog.d.ts').PluginSummarySchema} */
 export const PluginSummarySchema = z.object({
   description: z.string().optional(),
   name: z.string().optional(),
 })
 
+/** @satisfies {typeof import('./catalog.d.ts').RepoSchema} */
 export const RepoSchema = z.object({
   stargazers_count: z.number().nullable(),
   forks_count: z.number().nullable(),
@@ -53,6 +56,7 @@ export const RepoSchema = z.object({
   id: z.number(),
 })
 
+/** @satisfies {typeof import('./catalog.d.ts').ReposArraySchema} */
 export const ReposArraySchema = z.array(RepoSchema)
 
 // Published snapshot contract after #367 (derived URLs removed), #370
@@ -65,6 +69,7 @@ const PublishedPluginSummarySchema = z
   .strict()
   .refine((item) => item.name !== undefined || item.description !== undefined, 'invalid public plugin summary')
 
+/** @satisfies {typeof import('./catalog.d.ts').PublishedRepoSchema} */
 export const PublishedRepoSchema = z
   .object({
     stargazers_count: SafeCountSchema,
@@ -85,4 +90,5 @@ export const PublishedRepoSchema = z
   })
   .strict()
 
+/** @satisfies {typeof import('./catalog.d.ts').PublishedReposArraySchema} */
 export const PublishedReposArraySchema = z.array(PublishedRepoSchema)

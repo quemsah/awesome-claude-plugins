@@ -3,14 +3,17 @@ import { z } from 'zod'
 export const GITHUB_REPO_PATH_PATTERN = /^(?!\.{1,2}\/)[A-Za-z0-9._-]+\/(?!\.{1,2}$)[A-Za-z0-9._-]+$/
 export const PLUGIN_ID_PATTERN = /^[A-Za-z0-9._-]+$/
 
+/** @type {typeof import('./marketplace.d.ts').isRecord} */
 export function isRecord(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
+/** @type {typeof import('./marketplace.d.ts').isSafePath} */
 export function isSafePath(value) {
   return typeof value === 'string' && value.trim().length > 0 && value.length <= 512 && !value.includes('..') && !/[\r\n]/.test(value)
 }
 
+/** @type {typeof import('./marketplace.d.ts').isSafeSourceUrl} */
 export function isSafeSourceUrl(value) {
   if (typeof value !== 'string' || value.length > 512) return false
   if (GITHUB_REPO_PATH_PATTERN.test(value)) return true
@@ -23,6 +26,7 @@ export function isSafeSourceUrl(value) {
   }
 }
 
+/** @type {typeof import('./marketplace.d.ts').isSafePluginId} */
 export function isSafePluginId(value) {
   return (
     typeof value === 'string' &&
@@ -34,6 +38,7 @@ export function isSafePluginId(value) {
   )
 }
 
+/** @type {typeof import('./marketplace.d.ts').resolveMarketplacePluginDisplayName} */
 export function resolveMarketplacePluginDisplayName(entry) {
   if (!isRecord(entry)) return undefined
   if (typeof entry.displayName === 'string' && entry.displayName.trim().length > 0 && entry.displayName.length <= 160) {
@@ -42,26 +47,32 @@ export function resolveMarketplacePluginDisplayName(entry) {
   return typeof entry.name === 'string' ? entry.name : undefined
 }
 
+/** @param {unknown} value */
 function isValidGitCommit(value) {
   return typeof value === 'string' && /^[A-Fa-f0-9]{7,64}$/.test(value)
 }
 
+/** @param {Record<string, unknown>} source */
 function isSourceRepoValid(source) {
   return source.repo === undefined || (typeof source.repo === 'string' && GITHUB_REPO_PATH_PATTERN.test(source.repo))
 }
 
+/** @param {Record<string, unknown>} source */
 function isSourceUrlValid(source) {
   return source.url === undefined || isSafeSourceUrl(source.url)
 }
 
+/** @param {unknown} ref */
 function isSourceRefValid(ref) {
   return ref === undefined || isSafePath(ref)
 }
 
+/** @param {unknown} commit */
 function isSourceCommitValid(commit) {
   return commit === undefined || isValidGitCommit(commit)
 }
 
+/** @type {typeof import('./marketplace.d.ts').isValidSource} */
 export function isValidSource(value) {
   if (isSafePath(value)) return true
   if (!isRecord(value) || !isSafePath(value.source)) return false
@@ -79,6 +90,7 @@ export function isValidSource(value) {
   )
 }
 
+/** @param {Record<string, unknown>} source */
 function checkSourceRepoIssue(source) {
   const needsRepo = source.source === 'github'
   const hasRepo = source.repo !== undefined
@@ -90,6 +102,7 @@ function checkSourceRepoIssue(source) {
   return undefined
 }
 
+/** @param {Record<string, unknown>} source */
 function checkSourceUrlIssue(source) {
   const needsUrl = source.source === 'url'
   const hasUrl = source.url !== undefined
@@ -101,6 +114,7 @@ function checkSourceUrlIssue(source) {
   return undefined
 }
 
+/** @param {Record<string, unknown>} source */
 function checkSourceRefsIssue(source) {
   if (source.path !== undefined && !isSafePath(source.path)) {
     return { message: 'Must be a safe repository path', path: ['source', 'path'] }
@@ -114,6 +128,7 @@ function checkSourceRefsIssue(source) {
   return undefined
 }
 
+/** @param {Record<string, unknown>} source */
 function checkSourceCommitIssue(source) {
   if (source.commit !== undefined && !isValidGitCommit(source.commit)) {
     return { message: 'Must be a valid source commit', path: ['source', 'commit'] }
@@ -124,6 +139,7 @@ function checkSourceCommitIssue(source) {
   return undefined
 }
 
+/** @param {unknown} source */
 function checkSourceObjectIssue(source) {
   if (!isRecord(source)) return { message: 'Must be a safe repository path', path: ['source'] }
   if (!isSafePath(source.source)) return { message: 'Must be a safe repository path', path: ['source', 'source'] }
@@ -135,6 +151,7 @@ function checkSourceObjectIssue(source) {
   )
 }
 
+/** @type {typeof import('./marketplace.d.ts').getMarketplacePluginIssue} */
 export function getMarketplacePluginIssue(value) {
   if (!isRecord(value)) return { message: 'Must be a marketplace plugin entry object', path: [] }
   if (!isSafePluginId(value.name)) return { message: 'Must be a safe plugin identifier', path: ['id'] }
@@ -147,14 +164,17 @@ export function getMarketplacePluginIssue(value) {
   return checkSourceObjectIssue(value.source)
 }
 
+/** @type {typeof import('./marketplace.d.ts').getMarketplacePluginRejection} */
 export function getMarketplacePluginRejection(value) {
   return getMarketplacePluginIssue(value)?.message
 }
 
+/** @type {typeof import('./marketplace.d.ts').isMarketplacePlugin} */
 export function isMarketplacePlugin(value) {
   return isRecord(value) && isSafePluginId(value.name) && isValidSource(value.source)
 }
 
+/** @satisfies {typeof import('./marketplace.d.ts').MarketplaceRootSchema} */
 export const MarketplaceRootSchema = z
   .object({
     name: z.string().trim().min(1),
@@ -170,6 +190,7 @@ export class MarketplaceFormatError extends Error {
   }
 }
 
+/** @type {typeof import('./marketplace.d.ts').parseMarketplace} */
 export function parseMarketplace(value) {
   const result = MarketplaceRootSchema.safeParse(value)
   if (!result.success) throw new MarketplaceFormatError()

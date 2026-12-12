@@ -1,4 +1,4 @@
-import type { CatalogRecord, Repo } from './catalog.js'
+import type { CatalogRecord, PluginSummary, Repo } from './catalog.js'
 import type { MarketplacePluginIssue } from './marketplace.js'
 
 export { PluginSummarySchema, PublishedRepoSchema, PublishedReposArraySchema, RepoSchema, ReposArraySchema } from './catalog.js'
