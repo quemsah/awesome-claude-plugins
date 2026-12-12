@@ -38,6 +38,7 @@ jobs:
               - 'awesomeclaudeplugins.com/ui/**'
               - 'awesomeclaudeplugins.com/shared/**'
               - 'awesomeclaudeplugins.com/package.json'
+              - 'awesomeclaudeplugins.com/scripts/**'
               - 'awesomeclaudeplugins.com/bun.lock'
               - 'awesomeclaudeplugins.com/bunfig.toml'
               - 'awesomeclaudeplugins.com/.bun-version'
@@ -53,6 +54,7 @@ jobs:
               - 'awesomeclaudeplugins.com/ui/package.json'
               - 'awesomeclaudeplugins.com/shared/**'
               - 'awesomeclaudeplugins.com/package.json'
+              - 'awesomeclaudeplugins.com/scripts/**'
               - 'awesomeclaudeplugins.com/bun.lock'
               - 'awesomeclaudeplugins.com/bunfig.toml'
               - 'awesomeclaudeplugins.com/.bun-version'
@@ -107,6 +109,15 @@ jobs:
 
       - name: Run catalog snapshot coverage
         run: bun run --filter @awesome-claude-plugins/catalog-snapshot test:coverage
+        working-directory: awesomeclaudeplugins.com
+
+      - name: Validate and summarize LCOV reports
+        run: >-
+          bun scripts/coverage-summary.ts
+          ui/coverage/unit/lcov.info
+          ui/coverage/catalog-data/lcov.info
+          ui/coverage/scripts/lcov.info
+          shared/catalog-snapshot/coverage/test/lcov.info
         working-directory: awesomeclaudeplugins.com
 
       - name: Upload catalog snapshot manifest artifact
@@ -209,6 +220,14 @@ jobs:
 
       - name: Run crawler coverage suites
         run: bun run test:coverage
+        working-directory: awesomeclaudeplugins.com/crawler
+
+      - name: Validate and summarize LCOV reports
+        run: >-
+          bun ../scripts/coverage-summary.ts
+          coverage/unit/lcov.info
+          coverage/integration/lcov.info
+          coverage/development/lcov.info
         working-directory: awesomeclaudeplugins.com/crawler
 
       - name: Typecheck crawler shared contract integration

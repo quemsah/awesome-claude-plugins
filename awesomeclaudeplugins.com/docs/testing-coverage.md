@@ -25,6 +25,8 @@ The workspace `bunfig.toml` is passed explicitly because Bun resolves configurat
 
 Coverage artifacts are ignored by Git. The UI catalog-data and scripts suites that use the production SQLite snapshot require `bun run prepare:catalog` before running locally; CI prepares the snapshot before tests.
 
+CI validates each expected LCOV file for non-empty content, source (`SF:`) and line (`DA:`) records, then prints per-suite line coverage in the GitHub Actions job summary. LCOV files are not uploaded as workflow artifacts.
+
 ## Runtime and memory impact
 
 On a warm Windows run with Bun 1.4.5, the three UI test groups took 63.3 seconds without coverage and 64.7 seconds with coverage (about 2% longer). For the crawler unit suite, one warm run reported 23.35 seconds without coverage and 20.00 seconds with coverage; this variation means the single-run timings do not show a reliable time increase. Sampling the aggregate working set of the Bun test process and its workers every 250 ms showed a peak of 290 MiB without coverage and 447 MiB with coverage (+157 MiB, about 54%). These are local observations from one run per mode, not CI performance guarantees; the memory figures are Windows process working-set samples.
