@@ -1,13 +1,14 @@
-import { Database } from 'bun:sqlite'
+import type { Database } from 'bun:sqlite'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
+import { openSqliteDatabase } from '@awesome-claude-plugins/catalog-snapshot/sqliteDatabase'
 import { sqlitePragma } from '@awesome-claude-plugins/catalog-snapshot/sqlitePragma'
 
 const PROXY_SQLITE_KEY = Symbol.for('awesome-claude-plugins.proxy-sqlite')
 
 type ProxySqliteState = {
-  db: InstanceType<typeof Database>
-  isMarkdownStmt: ReturnType<InstanceType<typeof Database>['prepare']>
+  db: Database
+  isMarkdownStmt: ReturnType<Database['prepare']>
   cachedRepoPages?: readonly string[]
 }
 
@@ -24,7 +25,7 @@ function getProxySqlite(): ProxySqliteState {
     throw new Error(`Database file does not exist: ${dbPath}`)
   }
 
-  const db = new Database(dbPath, { readonly: true, create: false })
+  const db = openSqliteDatabase(dbPath, { readonly: true, create: false })
   try {
     sqlitePragma(db, 'cache_size = -2000')
     sqlitePragma(db, 'mmap_size = 0')

@@ -25,6 +25,7 @@ describe('openDatabase', () => {
     expect(existsSync(path)).toBe(true)
     const reopened = openDatabase(path)
     expect(reopened.prepare('SELECT value FROM example').get()).toEqual({ value: 'persisted' })
+    expect(() => reopened.query('SELECT ?').get()).toThrow(/expected 1 positional bindings, received 0/i)
     reopened.close(true)
   })
 

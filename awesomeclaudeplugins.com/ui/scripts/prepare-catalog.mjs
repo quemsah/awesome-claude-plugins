@@ -1,4 +1,3 @@
-import { Database } from 'bun:sqlite'
 import { createHash, randomUUID } from 'node:crypto'
 import {
   closeSync,
@@ -20,6 +19,7 @@ import { pipeline } from 'node:stream/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { buildPublicCatalog, GENERATOR_VERSION, SCHEMA_VERSION } from '@awesome-claude-plugins/catalog-snapshot/build'
 import { calculateCatalogFingerprint } from '@awesome-claude-plugins/catalog-snapshot/fingerprint'
+import { openSqliteDatabase } from '@awesome-claude-plugins/catalog-snapshot/sqliteDatabase'
 import { sqlitePragma } from '@awesome-claude-plugins/catalog-snapshot/sqlitePragma'
 
 const SHA256_HEX = /^[a-f0-9]{64}$/
@@ -260,7 +260,7 @@ async function downloadSqliteArtifact(pointer, outputPath) {
 }
 
 function readMetadataFromSqlite(outputPath) {
-  const db = new Database(outputPath, { readonly: true, create: false })
+  const db = openSqliteDatabase(outputPath, { readonly: true, create: false })
   try {
     const check = sqlitePragma(db, 'quick_check')
     if (check[0]?.quick_check !== 'ok') {

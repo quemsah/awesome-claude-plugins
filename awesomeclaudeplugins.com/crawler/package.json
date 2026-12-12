@@ -13,6 +13,7 @@
     "inspect": "bun dist/cli.js inspect",
     "inspect:progress": "bun dist/cli.js inspect-progress",
     "crawl": "bun dist/cli.js crawl",
+    "smoke:volume": "bun scripts/smoke-railway-volume.mjs",
     "publish": "bun dist/cli.js publish",
     "maintenance": "bun dist/cli.js maintenance",
     "smoke:sqlite": "bun scripts/smoke-sqlite.mjs"

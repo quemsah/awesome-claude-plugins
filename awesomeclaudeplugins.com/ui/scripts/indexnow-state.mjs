@@ -1,5 +1,5 @@
-import { Database } from 'bun:sqlite'
 import { existsSync, readFileSync } from 'node:fs'
+import { openSqliteDatabase } from '@awesome-claude-plugins/catalog-snapshot/sqliteDatabase'
 
 /** Pure, testable IndexNow state persistence and network submission helpers. */
 export function deserializeBaseline(json) {
@@ -60,7 +60,7 @@ export function loadBaseline(filePathOrDb) {
     }
   }
 
-  const db = typeof filePathOrDb === 'string' ? new Database(filePathOrDb, { readonly: true }) : filePathOrDb
+  const db = typeof filePathOrDb === 'string' ? openSqliteDatabase(filePathOrDb, { readonly: true }) : filePathOrDb
   try {
     initSqliteBaseline(db)
     const rows = db.prepare('SELECT key, url, fingerprint FROM records').all()
@@ -77,7 +77,7 @@ export function loadBaseline(filePathOrDb) {
 }
 
 export function saveBaseline(filePathOrDb, records, includedUrls = null) {
-  const db = typeof filePathOrDb === 'string' ? new Database(filePathOrDb) : filePathOrDb
+  const db = typeof filePathOrDb === 'string' ? openSqliteDatabase(filePathOrDb) : filePathOrDb
   try {
     initSqliteBaseline(db)
     const filtered = [...records].filter(([, record]) => includedUrls === null || includedUrls.has(record.url))

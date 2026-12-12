@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs'
-import { Database } from 'bun:sqlite'
+import { openSqliteDatabase } from './sqliteDatabase.js'
 import { sqlitePragma } from './sqlitePragma.js'
 import {
   CorruptedSnapshotError,
@@ -105,7 +105,7 @@ function formatFullRecord(record) {
 
 function openDatabase(path) {
   try {
-    const db = new Database(path, { readonly: true, create: false })
+    const db = openSqliteDatabase(path, { readonly: true, create: false })
     try {
       sqlitePragma(db, 'cache_size = -8000')
       sqlitePragma(db, 'mmap_size = 0')

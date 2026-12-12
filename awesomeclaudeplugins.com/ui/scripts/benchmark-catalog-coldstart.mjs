@@ -71,7 +71,8 @@ if (values.baseline || values.candidate) {
     )
   }
   lines.push(
-    `Bun ${Bun.version}, built Next.js, three fresh servers per request order and revision.`,
+    `Baseline runtime: ${base[0].runtime} ${base[0].runtimeVersion}; candidate runtime: ${pr[0].runtime} ${pr[0].runtimeVersion}.`,
+    'Both revisions use built Next.js and three fresh servers per request order.',
     'api-first and search-first exercise SSR plus API search in one process; home-first measures browsing before API search.',
     'First response includes startup and lazy route initialization; this is not index time alone.',
     'RSS sums Linux process-tree resident sizes and may double-count shared pages.',
@@ -178,6 +179,8 @@ if (values.baseline || values.candidate) {
     const rssAfterSecondMiB = sample()
     const report = {
       label: values.label,
+      runtime: typeof Bun === 'undefined' ? 'node' : 'bun',
+      runtimeVersion: typeof Bun === 'undefined' ? process.version : Bun.version,
       first,
       firstResponseMs,
       secondResponseMs,

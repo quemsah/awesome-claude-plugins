@@ -1,19 +1,19 @@
 import { createHash } from 'node:crypto'
 import { closeSync, existsSync, mkdirSync, openSync, readSync, renameSync, rmdirSync, rmSync } from 'node:fs'
 import { dirname } from 'node:path'
-import { Database } from 'bun:sqlite'
-import { sqlitePragma } from './sqlitePragma.js'
 import {
   CorruptedSnapshotError,
-  SnapshotBuildLockedError,
   InvalidSnapshotInputError,
   MarkdownPathCollisionError,
+  SnapshotBuildLockedError,
   SnapshotMismatchError,
 } from './errors.js'
 import {
   calculateCatalogFingerprint,
   createCatalogFingerprintHasher,
 } from './fingerprint.js'
+import { openSqliteDatabase } from './sqliteDatabase.js'
+import { sqlitePragma } from './sqlitePragma.js'
 
 export const SCHEMA_VERSION = 1
 export const GENERATOR_VERSION = '1.1.0'
@@ -53,9 +53,10 @@ function hashFileSha256Sync(filePath) {
   try {
     const hash = createHash('sha256')
     const buffer = Buffer.alloc(64 * 1024)
-    let bytesRead = 0
-    while ((bytesRead = readSync(fd, buffer, 0, buffer.length, null)) > 0) {
+    let bytesRead = readSync(fd, buffer, 0, buffer.length, null)
+    while (bytesRead > 0) {
       hash.update(buffer.subarray(0, bytesRead))
+      bytesRead = readSync(fd, buffer, 0, buffer.length, null)
     }
     return hash.digest('hex')
   } finally {
@@ -101,7 +102,7 @@ function manifestFromDatabase(db, outputPath) {
 
 function compareExistingToStaging(outputPath, stagingPath, snapshotId) {
   if (!existsSync(outputPath)) return null
-  const existing = new Database(outputPath, { readonly: true, create: false })
+  const existing = openSqliteDatabase(outputPath, { readonly: true, create: false })
   try {
     const check = sqlitePragma(existing, 'quick_check')
     if (!Array.isArray(check) || check[0]?.quick_check !== 'ok') {
@@ -109,7 +110,7 @@ function compareExistingToStaging(outputPath, stagingPath, snapshotId) {
     }
     const meta = existing.prepare('SELECT * FROM catalog_metadata WHERE id = 1').get()
     if (!meta || meta.snapshot_id !== snapshotId) return null
-    const staging = new Database(stagingPath, { readonly: true, create: false })
+    const staging = openSqliteDatabase(stagingPath, { readonly: true, create: false })
     try {
       const candidate = staging.prepare('SELECT * FROM catalog_metadata WHERE id = 1').get()
       const candidateStats = staging.prepare('SELECT id, date, size FROM statistics ORDER BY source_order').all()
@@ -136,7 +137,7 @@ function compareExistingToStaging(outputPath, stagingPath, snapshotId) {
 function tryReuseExistingSnapshot(outputPath, snapshotId, records, stats) {
   if (!existsSync(outputPath)) return null
   try {
-    const existingDb = new Database(outputPath, { readonly: true, create: false })
+    const existingDb = openSqliteDatabase(outputPath, { readonly: true, create: false })
     try {
       const check = sqlitePragma(existingDb, 'quick_check')
       if (!Array.isArray(check) || check.length === 0 || check[0].quick_check !== 'ok') {
@@ -528,7 +529,7 @@ function buildUnderLock(input, outputPath) {
 
   let db
   try {
-    db = new Database(stagingPath)
+    db = openSqliteDatabase(stagingPath)
     initCatalogSchema(db)
 
     const hasher = createCatalogFingerprintHasher()

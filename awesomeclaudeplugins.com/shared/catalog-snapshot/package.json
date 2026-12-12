@@ -23,6 +23,10 @@
     "./sqlitePragma": {
       "types": "./src/sqlitePragma.d.ts",
       "import": "./src/sqlitePragma.js"
+    },
+    "./sqliteDatabase": {
+      "types": "./src/sqliteDatabase.d.ts",
+      "import": "./src/sqliteDatabase.js"
     }
   },
   "scripts": {

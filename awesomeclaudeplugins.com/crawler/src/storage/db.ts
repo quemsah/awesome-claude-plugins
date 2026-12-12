@@ -1,6 +1,7 @@
-import { Database } from 'bun:sqlite'
+import type { Database } from 'bun:sqlite'
 import { lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
+import { openSqliteDatabase } from '@awesome-claude-plugins/catalog-snapshot/sqliteDatabase'
 import { sqlitePragma } from '@awesome-claude-plugins/catalog-snapshot/sqlitePragma'
 import { initializeSchema } from './schema.js'
 
@@ -56,7 +57,7 @@ export function openDatabase(
     throw new Error('DB_PATH is required to open the database')
   }
 
-  const db = new Database(dbPath)
+  const db = openSqliteDatabase(dbPath)
   try {
     sqlitePragma(db, 'journal_mode = WAL')
     sqlitePragma(db, 'synchronous = NORMAL')
@@ -103,7 +104,7 @@ export function openReadOnlyDatabase(
     throw new Error('DB_PATH is required to open the database')
   }
 
-  const db = new Database(dbPath, { readonly: true, create: false })
+  const db = openSqliteDatabase(dbPath, { readonly: true, create: false })
   try {
     sqlitePragma(db, 'query_only = ON')
     sqlitePragma(db, 'foreign_keys = ON')

@@ -1,5 +1,5 @@
 import type { Statement } from 'bun:sqlite'
-import { Database } from 'bun:sqlite'
+import { openSqliteDatabase } from '@awesome-claude-plugins/catalog-snapshot/sqliteDatabase'
 import type { Repo } from '../schemas/repo.schema.ts'
 import { isArchivedRepo } from './repoMetadata.ts'
 import type { SortOption } from './sortOptions.ts'
@@ -39,7 +39,7 @@ export function createCatalogSearchIndex(repos: readonly Repo[]): CatalogSearchI
   const cached = indexes.get(repos)
   if (cached) return cached
 
-  const db = new Database(':memory:')
+  const db = openSqliteDatabase(':memory:')
   db.exec(`
     CREATE VIRTUAL TABLE search USING fts5(text, content='', tokenize='unicode61 tokenchars ''+#''', prefix='1 2 3 4');
     CREATE TABLE metadata (
