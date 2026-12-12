@@ -47,3 +47,14 @@ describe('catalog totals the machine surfaces publish', () => {
     expect(llms).toContain('standalone entries provide session-local loading instructions')
   })
 })
+
+it('selects the most recent valid snapshot independent of input order', () => {
+  expect(
+    getCatalogSummary([], [
+      { id: 1, date: '2026-01-01', size: 1 },
+      { id: 2, date: 'invalid', size: 2 },
+      { id: 3, date: '2026-03-01', size: 3 },
+      { id: 4, date: '2026-02-01', size: 4 },
+    ]),
+  ).toEqual({ repoCount: 0, pluginRepositoryCount: 0, pluginCount: 0, updatedAt: '2026-03-01' })
+})

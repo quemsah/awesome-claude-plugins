@@ -102,3 +102,31 @@ describe('GitHubRepositorySchema', () => {
     expect(result.success).toBe(false)
   })
 })
+
+it('rejects malformed, insecure, credential-bearing and noncanonical repository URLs', () => {
+  for (const htmlUrl of [
+    'not-a-url',
+    'https://[bad]',
+    'http://github.com/example-owner/example-repo',
+    'https://user:pass@github.com/example-owner/example-repo',
+    'https://github.com/example-owner/example-repo/issues',
+  ]) {
+    expect(GitHubRepositorySchema.safeParse({ ...validRepository, html_url: htmlUrl }).success).toBe(false)
+  }
+  expect(GitHubRepositorySchema.safeParse({ ...validRepository, homepage: 'not-a-url' }).success).toBe(false)
+})
+
+it('rejects inconsistent owner links but accepts case-insensitive repository identities', () => {
+  for (const htmlUrl of ['https://github.com/different-owner', 'https://github.com/example-owner/extra', 'not-a-url']) {
+    expect(
+      GitHubRepositorySchema.safeParse({ ...validRepository, owner: { ...validRepository.owner, html_url: htmlUrl } }).success,
+    ).toBe(false)
+  }
+  expect(
+    GitHubRepositorySchema.safeParse({
+      ...validRepository,
+      html_url: 'https://github.com/EXAMPLE-OWNER/EXAMPLE-REPO',
+      owner: { ...validRepository.owner, html_url: 'https://github.com/EXAMPLE-OWNER' },
+    }).success,
+  ).toBe(true)
+})
