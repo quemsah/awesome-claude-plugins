@@ -214,3 +214,42 @@ describe('metadata sorting on representative records', () => {
     expect(isArchivedRepo({ ...base, description: '[Archived] stale text', archived: false })).toBe(false)
   })
 })
+
+describe('legacy plugin metadata and ordering fallbacks', () => {
+  const base: CatalogRepo = {
+    id: 1000,
+    owner: 'demo',
+    repo_name: 'legacy',
+    description: 'Active',
+    stargazers_count: 10,
+    forks_count: 2,
+    subscribers_count: 0,
+    plugins_count: 1,
+  }
+
+  it('normalizes legacy summaries when current plugin metadata is empty', () => {
+    const legacy = { ...base, plugins: [{ name: ' ' }], plugin_summaries: [null, 42, { name: '  plugin  ', description: '  summary  ' }, { name: ' ' }] }
+    expect(formatCatalogRepo(legacy).plugins).toEqual([{ name: 'plugin', description: 'summary' }])
+  })
+
+  it('prefers useful current plugin metadata over legacy summaries', () => {
+    const current = { ...base, plugins: [{ name: ' current ', description: ' ' }], plugin_summaries: [{ name: 'legacy' }] }
+    expect(formatCatalogRepo(current).plugins).toEqual([{ name: 'current' }])
+  })
+
+  it('falls back to a single legacy plugin after discarding empty summaries', () => {
+    const legacy = { ...base, plugin_summaries: [{ name: ' ' }], plugin_description: ' useful description ' }
+    expect(formatCatalogRepo(legacy).plugins).toEqual([{ description: 'useful description' }])
+  })
+
+  it('orders by forks, weighted plugin count, and description when stars tie', () => {
+    expect(compareCatalogRepos(base, { ...base, forks_count: 3 }, 'forks-desc')).toBeGreaterThan(0)
+    expect(compareCatalogRepos(base, { ...base, plugins_count: 2 }, 'plugins-desc')).toBeGreaterThan(0)
+    expect(compareCatalogRepos(base, { ...base, description: ' ' }, 'stars-desc')).toBeLessThan(0)
+  })
+
+  it('falls back to stars for invalid or equal timestamps', () => {
+    const invalid = { ...base, pushed_at: 'invalid' }
+    expect(compareCatalogRepos(invalid, { ...base, pushed_at: null, stargazers_count: 20 }, 'updated-desc')).toBeGreaterThan(0)
+  })
+})
