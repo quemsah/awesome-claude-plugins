@@ -1113,25 +1113,23 @@ function persistInvalidStandalone(
   })
 }
 
-async function loadStandalonePlugin(
+function invalidStandaloneEtag(row: RepositoryRow, loaded: LoadedRepository): string | undefined {
+  if (loaded.moved || row.plugin_manifest_failed_parser_version !== STANDALONE_PLUGIN_PARSER_VERSION) return undefined
+  return row.plugin_manifest_failed_etag ?? undefined
+}
+
+function recordStandaloneFailure(
   db: Database,
-  reader: GitHubReader,
   runId: string,
   row: RepositoryRow,
   loaded: LoadedRepository,
+  result: Exclude<Awaited<ReturnType<GitHubReader['getPluginManifest']>>, { kind: 'found' }>,
+  invalidEtag: string | undefined,
   counts: EnrichmentCounts,
-  removedIds: Set<number>,
   now: () => string,
-  policy: RestAttemptPolicy,
   log?: Log,
   writes?: EnrichmentWriteBatch,
-): Promise<MarketplaceState | null | RetryLater> {
-  const usable = hasUsableStandaloneCache(row)
-  const invalidEtag =
-    !loaded.moved && row.plugin_manifest_failed_parser_version === STANDALONE_PLUGIN_PARSER_VERSION
-      ? (row.plugin_manifest_failed_etag ?? undefined)
-      : undefined
-  const result = await fetchPluginManifest(reader, loaded.owner, loaded.repo, row, usable, policy, invalidEtag)
+): void {
   if (result.kind === 'not-modified' && invalidEtag) {
     persistInvalidStandalone(db, runId, row, result.etag ?? invalidEtag, now(), writes)
     counts.knownInvalidSkipped = (counts.knownInvalidSkipped ?? 0) + 1
@@ -1153,8 +1151,30 @@ async function loadStandalonePlugin(
       },
       writes,
     )
-    return null
+    return
   }
+  if (result.kind === 'invalid-content') {
+    persistInvalidStandalone(db, runId, row, result.etag ?? null, now(), writes)
+  }
+  recordPluginManifestProblem(db, runId, row, loaded, result, counts, now, log, writes)
+}
+
+async function loadStandalonePlugin(
+  db: Database,
+  reader: GitHubReader,
+  runId: string,
+  row: RepositoryRow,
+  loaded: LoadedRepository,
+  counts: EnrichmentCounts,
+  removedIds: Set<number>,
+  now: () => string,
+  policy: RestAttemptPolicy,
+  log?: Log,
+  writes?: EnrichmentWriteBatch,
+): Promise<MarketplaceState | null | RetryLater> {
+  const usable = hasUsableStandaloneCache(row)
+  const invalidEtag = invalidStandaloneEtag(row, loaded)
+  const result = await fetchPluginManifest(reader, loaded.owner, loaded.repo, row, usable, policy, invalidEtag)
   if (result.kind === 'not-found') {
     removeLoadedRepository(db, runId, row, loaded, counts, removedIds, now, log, writes)
     return null
@@ -1163,17 +1183,14 @@ async function loadStandalonePlugin(
     handleBlockedRepository(db, runId, row, loaded.canonical, result, counts, loaded.ready, now, log, writes)
     return null
   }
-  if (result.kind === 'found' || (result.kind === 'not-modified' && usable)) {
+  if (result.kind === 'found' || (result.kind === 'not-modified' && usable && !invalidEtag)) {
     return toStandalonePluginState(result, row)
   }
   if (result.kind === 'temporary-error') {
     const deferred = deferTransient(result, policy)
     if (deferred) return deferred
   }
-  if (result.kind === 'invalid-content') {
-    persistInvalidStandalone(db, runId, row, result.etag ?? null, now(), writes)
-  }
-  recordPluginManifestProblem(db, runId, row, loaded, result, counts, now, log, writes)
+  recordStandaloneFailure(db, runId, row, loaded, result, invalidEtag, counts, now, log, writes)
   return null
 }
 

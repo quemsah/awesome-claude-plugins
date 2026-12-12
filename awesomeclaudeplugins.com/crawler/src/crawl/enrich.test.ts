@@ -11,6 +11,7 @@ import {
   type RepoResult,
 } from '../github/client.js'
 import { MARKETPLACE_INVALID_CONTENT_CACHE_VERSION, MARKETPLACE_PARSER_VERSION } from '../github/marketplace.js'
+import { STANDALONE_PLUGIN_PARSER_VERSION } from '../github/standalonePlugin.js'
 import { renderRepos } from '../output/catalogSnapshot.js'
 import { listCoreComplete, listPublishable, markRepositoryBlocked, updateEnriched, upsertDiscovery } from '../storage/repositories.js'
 import { beginRun, completeRun, failRun, getRun, getSetting, listRunErrors } from '../storage/runs.js'
@@ -3221,6 +3222,44 @@ it('cools down invalid standalone manifests and rechecks them conditionally afte
     pending_since: null,
     plugin_manifest_failed_etag: null,
   })
+})
+
+it.each(['expiry', 'parser-version'])('rechecks invalid standalone manifests without a valid validator (%s)', async (reason) => {
+  const db = database()
+  const id = upsertDiscovery(db, 'https://github.com/team/plugin', null, '2026-11-01T12:00:00.000Z')
+  const api = reader(
+    async (owner, name) => ({ kind: 'found', data: githubRepo(owner, name) }),
+    async () => ({ kind: 'not-found' }),
+  )
+  const seenEtags: Array<string | undefined> = []
+  api.getPluginManifest = async (_owner, _repo, etag) => {
+    seenEtags.push(etag)
+    if (seenEtags.length === 1) {
+      return {
+        kind: 'invalid-content',
+        failure: 'invalid-json',
+        status: 200,
+        reason: 'invalid',
+        retryCount: 0,
+        ...(reason === 'parser-version' ? { etag: '"invalid"' } : {}),
+      }
+    }
+    return { kind: 'found', data: { name: 'repaired' } }
+  }
+  const first = await enrichRepositories(db, api, 'crawl-1', undefined, () => '2026-11-01T12:00:00.000Z')
+  expect(first.pendingQueueHealth?.knownInvalidStandalone).toBe(1)
+  completeRun(db, 'crawl-1', '2026-11-01T12:30:00.000Z', first.warnings)
+  if (reason === 'parser-version') {
+    db.prepare('UPDATE repositories SET plugin_manifest_failed_parser_version = ? WHERE id = ?').run(
+      STANDALONE_PLUGIN_PARSER_VERSION + 1,
+      id,
+    )
+  }
+  const at = reason === 'expiry' ? '2026-11-08T12:00:00.000Z' : '2026-11-02T12:00:00.000Z'
+  beginRun(db, 'crawl-2', at)
+  const second = await enrichRepositories(db, api, 'crawl-2', undefined, () => at)
+  expect(second).toMatchObject({ pendingQueueBefore: 1, pendingQueueAfter: 0, pendingQueueHealth: { knownInvalidStandalone: 0 } })
+  expect(seenEtags).toEqual([undefined, undefined])
 })
 
 it('reports pending duration rather than discovery age with recent errors', async () => {
