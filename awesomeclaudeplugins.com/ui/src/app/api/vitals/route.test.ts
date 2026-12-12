@@ -167,7 +167,13 @@ describe('web vital input boundaries', () => {
   it('omits LCP-only fields for other metrics and normalizes unknown ratings', async () => {
     const info = mockInfo()
     const response = await post(
-      { ...BASE_METRIC, name: 'CLS', rating: 'unexpected', lcpElementType: 'img', lcpResourceOrigin: 'https://avatars.githubusercontent.com' },
+      {
+        ...BASE_METRIC,
+        name: 'CLS',
+        rating: 'unexpected',
+        lcpElementType: 'img',
+        lcpResourceOrigin: 'https://avatars.githubusercontent.com',
+      },
       '198.51.100.32'
     )
     expect(response.status).toBe(204)
