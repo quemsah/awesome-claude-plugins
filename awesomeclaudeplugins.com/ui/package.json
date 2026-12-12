@@ -43,6 +43,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.6",
+    "@happy-dom/global-registrator": "21.0.4",
     "@next/bundle-analyzer": "^16.4.3",
     "@playwright/test": "^1.64.1",
     "@tailwindcss/postcss": "^4.3.0",

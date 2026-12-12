@@ -1,0 +1,213 @@
+/** biome-ignore-all lint/style/useNamingConvention: GitHub and React test environment fields. */
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, mock, spyOn } from 'bun:test'
+import { GlobalRegistrator } from '@happy-dom/global-registrator'
+import { AppRouterContext, type AppRouterInstance } from 'next/dist/shared/lib/app-router-context.shared-runtime'
+import { PathnameContext, SearchParamsContext } from 'next/dist/shared/lib/hooks-client-context.shared-runtime'
+import { act, type ReactNode } from 'react'
+import type { Root } from 'react-dom/client'
+import { GitHubRepositorySchema } from '../schemas/github.schema.ts'
+import type { Repo } from '../schemas/repo.schema.ts'
+
+let createRoot: typeof import('react-dom/client').createRoot
+let SearchPage: typeof import('./search/SearchPage.tsx').SearchPage
+let RepoPageClient: typeof import('./repo/RepoPageClient.tsx').RepoPageClient
+let host: HTMLDivElement
+let root: Root
+const push = mock(() => {})
+const replace = mock(() => {})
+const router = { push, replace, refresh: () => {}, prefetch: async () => {} } as unknown as AppRouterInstance
+const first = {
+  id: 101,
+  owner: 'team',
+  repo_name: 'first',
+  description: 'First plugin',
+  stargazers_count: 10,
+  forks_count: 2,
+  subscribers_count: 1,
+  plugins_count: 1,
+} satisfies Repo
+const second = { ...first, id: 102, repo_name: 'second', description: 'Second plugin' }
+const snapshot = GitHubRepositorySchema.parse({
+  name: 'first',
+  default_branch: 'main',
+  html_url: 'https://github.com/team/first',
+  owner: { login: 'team', html_url: 'https://github.com/team' },
+  description: 'Catalog snapshot',
+})
+
+beforeAll(async () => {
+  GlobalRegistrator.register({ url: 'https://awesomeclaudeplugins.com/' })
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+  ;({ createRoot } = await import('react-dom/client'))
+  ;({ SearchPage } = await import('./search/SearchPage.tsx'))
+  ;({ RepoPageClient } = await import('./repo/RepoPageClient.tsx'))
+})
+
+beforeEach(() => {
+  window.history.replaceState(null, '', '/')
+  window.sessionStorage.clear()
+  push.mockClear()
+  replace.mockClear()
+  host = document.createElement('div')
+  document.body.append(host)
+  root = createRoot(host)
+})
+
+afterEach(async () => {
+  await act(async () => root.unmount())
+  mock.restore()
+  host.remove()
+})
+
+afterAll(async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: undefined })
+  await GlobalRegistrator.unregister()
+})
+
+async function render(node: ReactNode, search = '') {
+  await act(async () => {
+    root.render(
+      <AppRouterContext.Provider value={router}>
+        <PathnameContext.Provider value="/">
+          <SearchParamsContext.Provider value={new URLSearchParams(search)}>{node}</SearchParamsContext.Provider>
+        </PathnameContext.Provider>
+      </AppRouterContext.Provider>
+    )
+  })
+}
+
+async function click(label: string) {
+  const button = [...host.querySelectorAll('button')].find((item) => item.textContent?.trim() === label)
+  if (!button) throw new Error(`Missing button: ${label}`)
+  await act(async () => button.click())
+}
+
+function searchPage(total = 2) {
+  return <SearchPage initialPluginCount={2} initialRepos={[first]} initialSearchTerm="" initialSortOption="stars-desc" initialTotal={total} />
+}
+
+function repoPage(overrides: Partial<Parameters<typeof RepoPageClient>[0]> = {}) {
+  return (
+    <RepoPageClient
+      apiBaseUrl="https://api.github.com"
+      owner="team"
+      rawBaseUrl="https://raw.githubusercontent.com"
+      repo={snapshot}
+      repoName="first"
+      repoPath="team/first"
+      {...overrides}
+    />
+  )
+}
+
+it('keeps the first page after an append failure and retries the same page', async () => {
+  const fetchMock = spyOn(globalThis, 'fetch')
+  fetchMock.mockResolvedValueOnce(new Response(null, { status: 503 }))
+  fetchMock.mockResolvedValueOnce(Response.json({ repos: [second], total: 2, pluginsCount: 2, hasMore: false }))
+  await render(searchPage())
+  expect(fetchMock).not.toHaveBeenCalled()
+  await click('Load more')
+  expect(host.textContent).toContain('First plugin')
+  expect(host.textContent).toContain('Failed to load repositories')
+  await click('Retry')
+  expect(host.textContent).toContain('Second plugin')
+  expect(host.textContent).toContain('Loaded 1 more repositories.')
+  expect(fetchMock).toHaveBeenCalledTimes(2)
+  expect(String(fetchMock.mock.calls[0]?.[0])).toContain('page=1')
+  expect(String(fetchMock.mock.calls[1]?.[0])).toContain('page=1')
+})
+
+it('replaces search results after external URL navigation and retries a failed replacement', async () => {
+  const fetchMock = spyOn(globalThis, 'fetch')
+  fetchMock.mockResolvedValueOnce(new Response(null, { status: 503 }))
+  fetchMock.mockResolvedValueOnce(Response.json({ repos: [], total: 0, pluginsCount: 0, hasMore: false }))
+  await render(searchPage())
+  await render(searchPage(), 'q=missing&sort=forks-desc')
+  expect(host.textContent).toContain('Failed to load repositories')
+  expect(host.textContent).toContain('First plugin')
+  await click('Retry')
+  expect(host.textContent).toContain('No repositories match your search')
+  expect(String(fetchMock.mock.calls[1]?.[0])).toContain('q=missing')
+  expect(String(fetchMock.mock.calls[1]?.[0])).toContain('sort=forks-desc')
+  expect(window.sessionStorage.getItem('last-search-url')).toBe('/?q=missing&sort=forks-desc')
+})
+
+it('normalizes an unknown sort from the address bar and records history navigation', async () => {
+  const fetchMock = spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ repos: [], total: 0, pluginsCount: 0, hasMore: false }))
+  await render(searchPage(), 'sort=unsupported')
+  expect(replace).toHaveBeenCalledWith('/', { scroll: false })
+  await act(async () => window.dispatchEvent(new PopStateEvent('popstate')))
+  expect(fetchMock).not.toHaveBeenCalled()
+  await act(async () => window.dispatchEvent(new Event('pagehide')))
+  expect(window.sessionStorage.getItem('catalog-scroll-positions')).not.toBeNull()
+})
+
+it('renders a successful marketplace and then live repository metadata', async () => {
+  const fetchMock = spyOn(globalThis, 'fetch').mockImplementation(async (input) =>
+    String(input).includes('api.github.com')
+      ? Response.json({ ...snapshot, description: 'Fresh GitHub description' })
+      : Response.json({ name: 'catalog', owner: { name: 'team' }, plugins: [{ name: 'reviewer', source: './reviewer' }] })
+  )
+  await render(repoPage())
+  expect(host.textContent).toContain('Fresh GitHub description')
+  expect(host.textContent).toContain('reviewer')
+  expect(host.textContent).not.toContain('Loading plugins...')
+  expect(fetchMock).toHaveBeenCalledTimes(2)
+})
+
+it('falls back to a standalone plugin after marketplace 404 and preserves the snapshot when GitHub is missing', async () => {
+  spyOn(globalThis, 'fetch').mockImplementation(async (input) =>
+    String(input).endsWith('/plugin.json') ? Response.json({ name: 'standalone-reviewer' }) : new Response(null, { status: 404 })
+  )
+  await render(repoPage())
+  expect(host.textContent).toContain('Catalog snapshot')
+  expect(host.textContent).toContain('no longer available on GitHub')
+  expect(host.textContent).toContain('standalone-reviewer')
+  expect(host.textContent).toContain('View plugin.json')
+})
+
+it('reports missing manifests without presenting an install action', async () => {
+  spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 404 }))
+  await render(repoPage())
+  expect(host.textContent).toContain('No marketplace or standalone plugin manifest was found')
+  expect(host.textContent).not.toContain('Loading plugins...')
+})
+
+it('keeps catalog standalone summaries when the manifest request is temporarily unavailable', async () => {
+  spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(null, { status: 503 }))
+  await render(repoPage({ manifestKind: 'standalone-plugin', catalogPlugins: [{ name: 'cached-reviewer' }] }))
+  expect(host.textContent).toContain('Live plugin data is temporarily unavailable')
+  expect(host.textContent).toContain('cached-reviewer')
+  expect(host.textContent).toContain('Live GitHub data is temporarily unavailable')
+})
+
+it('retries a failed marketplace request and reports a valid empty marketplace', async () => {
+  let manifestRequests = 0
+  spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    if (String(input).includes('api.github.com')) return Response.json(snapshot)
+    manifestRequests++
+    return manifestRequests === 1
+      ? new Response(null, { status: 429 })
+      : Response.json({ name: 'catalog', owner: { name: 'team' }, plugins: [] })
+  })
+  await render(repoPage())
+  expect(host.textContent).toContain('request limit')
+  await click('Retry')
+  expect(manifestRequests).toBe(2)
+  expect(host.textContent).toContain('No Claude Code plugins found')
+  expect(host.textContent).not.toContain('request limit')
+})
+
+it('aborts pending live and manifest requests on unmount', async () => {
+  const signals: AbortSignal[] = []
+  spyOn(globalThis, 'fetch').mockImplementation((_input, init) => {
+    if (init?.signal) signals.push(init.signal)
+    return new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
+    })
+  })
+  await render(repoPage())
+  expect(signals).toHaveLength(2)
+  await act(async () => root.render(null))
+  expect(signals.every((signal) => signal.aborted)).toBe(true)
+})
