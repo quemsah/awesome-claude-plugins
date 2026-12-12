@@ -181,6 +181,13 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-next-${{ hashFiles('awesomeclaudeplugins.com/bun.lock') }}-
 
+      - name: Build and verify catalog SQLite snapshot for browser tests
+        if: matrix.suite != 'standalone'
+        run: bun run prepare:catalog
+        working-directory: awesomeclaudeplugins.com
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Build Next.js app using Railway command
         if: matrix.suite != 'standalone'
         run: bun run build:ui
