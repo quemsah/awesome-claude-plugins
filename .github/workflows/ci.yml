@@ -111,22 +111,27 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Test coverage reporting
+        run: bun test scripts/coverage-summary.test.ts
+        working-directory: awesomeclaudeplugins.com
+
       - name: Run UI coverage suites
+        id: ui_coverage
         run: bun run test:coverage
         working-directory: awesomeclaudeplugins.com/ui
 
       - name: Run catalog snapshot coverage
+        id: snapshot_coverage
         run: bun run --filter @awesome-claude-plugins/catalog-snapshot test:coverage
         working-directory: awesomeclaudeplugins.com
 
-      - name: Validate and summarize LCOV reports
-        run: >-
-          bun scripts/coverage-summary.ts
-          ui/coverage/unit/lcov.info
-          ui/coverage/catalog-data/lcov.info
-          ui/coverage/scripts/lcov.info
-          shared/catalog-snapshot/coverage/test/lcov.info
+      - name: Validate and summarize coverage reports
+        if: ${{ !cancelled() && (steps.ui_coverage.outcome == 'success' || steps.ui_coverage.outcome == 'failure' || steps.snapshot_coverage.outcome == 'success' || steps.snapshot_coverage.outcome == 'failure') }}
+        run: bun scripts/coverage-summary.ts app
         working-directory: awesomeclaudeplugins.com
+        env:
+          UI_COVERAGE_OUTCOME: ${{ steps.ui_coverage.outcome }}
+          SNAPSHOT_COVERAGE_OUTCOME: ${{ steps.snapshot_coverage.outcome }}
 
       - name: Upload catalog snapshot manifest artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -227,16 +232,16 @@ jobs:
         working-directory: awesomeclaudeplugins.com
 
       - name: Run crawler coverage suites
+        id: crawler_coverage
         run: bun run test:coverage
         working-directory: awesomeclaudeplugins.com/crawler
 
-      - name: Validate and summarize LCOV reports
-        run: >-
-          bun ../scripts/coverage-summary.ts
-          coverage/unit/lcov.info
-          coverage/integration/lcov.info
-          coverage/development/lcov.info
-        working-directory: awesomeclaudeplugins.com/crawler
+      - name: Validate and summarize coverage reports
+        if: ${{ !cancelled() && (steps.crawler_coverage.outcome == 'success' || steps.crawler_coverage.outcome == 'failure') }}
+        run: bun scripts/coverage-summary.ts crawler
+        working-directory: awesomeclaudeplugins.com
+        env:
+          CRAWLER_COVERAGE_OUTCOME: ${{ steps.crawler_coverage.outcome }}
 
       - name: Typecheck crawler shared contract integration
         run: bun run typecheck:integration
