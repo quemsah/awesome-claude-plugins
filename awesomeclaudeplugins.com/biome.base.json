@@ -24,13 +24,33 @@
       },
       "nursery": {
         "noFloatingPromises": "error",
-        "noMisusedPromises": "error"
+        "noMisusedPromises": "error",
+        "noExcessiveNestedBlocks": {
+          "level": "error",
+          "options": {
+            "max": 5
+          }
+        }
       },
       "suspicious": {
         "noExplicitAny": "error",
         "noExtraNonNullAssertion": "error",
         "noNonNullAssertedOptionalChain": "error",
         "noMisplacedAssertion": "error"
+      },
+      "complexity": {
+        "noExcessiveCognitiveComplexity": {
+          "level": "error",
+          "options": {
+            "maxAllowedComplexity": 20
+          }
+        },
+        "useMaxParams": {
+          "level": "error",
+          "options": {
+            "max": 6
+          }
+        }
       }
     }
   },
