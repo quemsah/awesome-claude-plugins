@@ -520,11 +520,16 @@ function migrateTo25(db: Database): void {
 function migrateTo26(db: Database): void {
   if (!hasRepoColumn(db, 'pending_since')) db.exec('ALTER TABLE repositories ADD COLUMN pending_since TEXT')
   if (!hasRepoColumn(db, 'pending_since_estimated'))
-    db.exec('ALTER TABLE repositories ADD COLUMN pending_since_estimated INTEGER NOT NULL DEFAULT 0 CHECK(pending_since_estimated IN (0, 1))')
+    db.exec(
+      'ALTER TABLE repositories ADD COLUMN pending_since_estimated INTEGER NOT NULL DEFAULT 0 CHECK(pending_since_estimated IN (0, 1))',
+    )
   if (!hasRepoColumn(db, 'plugin_manifest_failed_etag')) db.exec('ALTER TABLE repositories ADD COLUMN plugin_manifest_failed_etag TEXT')
   if (!hasRepoColumn(db, 'plugin_manifest_failed_parser_version'))
-    db.exec('ALTER TABLE repositories ADD COLUMN plugin_manifest_failed_parser_version INTEGER CHECK(plugin_manifest_failed_parser_version >= 1)')
-  if (!hasRepoColumn(db, 'plugin_manifest_failed_checked_at')) db.exec('ALTER TABLE repositories ADD COLUMN plugin_manifest_failed_checked_at TEXT')
+    db.exec(
+      'ALTER TABLE repositories ADD COLUMN plugin_manifest_failed_parser_version INTEGER CHECK(plugin_manifest_failed_parser_version >= 1)',
+    )
+  if (!hasRepoColumn(db, 'plugin_manifest_failed_checked_at'))
+    db.exec('ALTER TABLE repositories ADD COLUMN plugin_manifest_failed_checked_at TEXT')
 
   if (hasRepoColumn(db, 'plugins_count')) {
     // The true entry time of an already-pending legacy row cannot be recovered.
