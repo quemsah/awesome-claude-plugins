@@ -1,7 +1,6 @@
 {
-  "crawler": 85,
-  "frontendBusinessLogic": 85,
+  "crawler": 90,
+  "frontendBusinessLogic": 90,
   "shared": 90,
-  "frontendOverall": 56.3,
-  "frontendOverallTarget": 75
+  "frontendOverall": 90
 }

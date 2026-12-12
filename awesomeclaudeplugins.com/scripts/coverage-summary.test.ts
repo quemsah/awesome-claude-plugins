@@ -128,11 +128,11 @@ test("coverage gate merges unique lines across suites and enforces the exact min
 	mergeLines(merged, parseLcov("unit", `SF:src/a.ts\n${lines}\nend_of_record\n`), workspace, "crawler");
 	const tracked = ["crawler/src/a.ts", "crawler/src/missing.ts"];
 	expect(evaluateGate("crawler", merged, tracked)[0]).toMatchObject({
-		counts: { covered: 16, total: 20 }, passed: false, minimum: 85, missing: ["crawler/src/missing.ts"],
+		counts: { covered: 16, total: 20 }, passed: false, minimum: 90, missing: ["crawler/src/missing.ts"],
 	});
 	mergeLines(merged, parseLcov("integration", "SF:crawler/src/a.ts\nDA:1,0\nDA:17,1\nend_of_record\n"), workspace, "crawler");
 	expect(evaluateGate("crawler", merged, tracked)[0]).toMatchObject({
-		counts: { covered: 17, total: 20 }, passed: true,
+		counts: { covered: 17, total: 20 }, passed: false,
 	});
 	mergeLines(merged, parseLcov("development", "SF:src/a.ts\nDA:18,1\nend_of_record\n"), workspace, "crawler");
 	expect(evaluateGate("crawler", merged, tracked)[0]).toMatchObject({
@@ -149,7 +149,7 @@ test("app gates isolate business logic, frontend and shared sources; empty scope
 		["crawler/src/foreign.ts", new Map([[1, true]])],
 	]);
 	expect(evaluateGate("app", merged, tracked)).toMatchObject([
-		{ name: "Frontend overall", minimum: 56.3, target: 75, passed: false, counts: { covered: 1, total: 2 } },
+		{ name: "Frontend overall", minimum: 90, passed: false, counts: { covered: 1, total: 2 } },
 		{ name: "Frontend business logic", minimum: 85, passed: true },
 		{ name: "Shared packages", minimum: 90, passed: false, hasAllShared: false },
 	]);
@@ -158,14 +158,14 @@ test("app gates isolate business logic, frontend and shared sources; empty scope
 	expect(evaluateGate("crawler", new Map(), tracked)[0]).toMatchObject({ passed: false, counts: { total: 0 } });
 });
 
-test("frontend overall ratchet enforces the measured floor without claiming the target is met", () => {
+test("frontend overall enforces 90% without rounding up", () => {
 	const source = "ui/src/lib/a.ts";
-	const lines = new Map(Array.from({ length: 1000 }, (_, i) => [i + 1, i < 562] as const));
+	const lines = new Map(Array.from({ length: 1000 }, (_, i) => [i + 1, i < 899] as const));
 	const merged = new Map([[source, lines]]);
 	const overall = () => evaluateGate("app", merged, [source])[0];
-	expect(overall()).toMatchObject({ minimum: 56.3, target: 75, passed: false, targetMet: false });
-	lines.set(563, true);
-	expect(overall()).toMatchObject({ passed: true, targetMet: false });
-	for (let i = 564; i <= 750; i++) lines.set(i, true);
-	expect(overall()).toMatchObject({ passed: true, targetMet: true });
+	expect(overall()).toMatchObject({ minimum: 90, passed: false });
+	lines.set(900, true);
+	expect(overall()).toMatchObject({ passed: true });
+	lines.set(901, true);
+	expect(overall()).toMatchObject({ passed: true });
 });
