@@ -12,12 +12,18 @@
     "build:crawler": "bun run --filter catalog-crawler build && bun run --filter catalog-crawler smoke:sqlite",
     "start:crawler": "bun run --filter catalog-crawler crawl",
     "test:coverage": "bun run --filter awesome-claude-plugins test:coverage && bun run --filter catalog-crawler test:coverage && bun run --filter @awesome-claude-plugins/catalog-snapshot test:coverage",
+    "lint:crawler": "bun run --filter catalog-crawler lint",
+    "lint:ui": "bun run --filter awesome-claude-plugins lint",
+    "lint": "bun run lint:crawler && bun run lint:ui && bun run lint:shared && bun run lint:scripts",
     "test:snapshot": "bun run --filter @awesome-claude-plugins/catalog-snapshot test",
     "prepare:catalog": "bun run --filter awesome-claude-plugins prepare:catalog",
-    "prepare": "cd .. && husky awesomeclaudeplugins.com/ui/.husky"
+    "prepare": "cd .. && husky awesomeclaudeplugins.com/ui/.husky",
+    "lint:shared": "cd shared && bun --bun biome lint --error-on-warnings .",
+    "lint:scripts": "cd scripts && bun --bun biome lint --error-on-warnings ."
   },
   "packageManager": "bun@1.4.5",
   "devDependencies": {
+    "@biomejs/biome": "2.6.6",
     "@types/bun": "1.4.5"
   }
 }

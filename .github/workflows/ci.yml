@@ -94,8 +94,16 @@ jobs:
         working-directory: awesomeclaudeplugins.com/ui
 
       - name: Run linter
-        run: bun run lint
-        working-directory: awesomeclaudeplugins.com/ui
+        run: bun run lint:ui
+        working-directory: awesomeclaudeplugins.com
+
+      - name: Run shared package linter
+        run: bun run lint:shared
+        working-directory: awesomeclaudeplugins.com
+
+      - name: Run workspace scripts linter
+        run: bun run lint:scripts
+        working-directory: awesomeclaudeplugins.com
 
       - name: Build and verify catalog SQLite snapshot
         run: bun run prepare:catalog
@@ -215,8 +223,8 @@ jobs:
         working-directory: awesomeclaudeplugins.com/crawler
 
       - name: Run crawler linter
-        run: bun run lint
-        working-directory: awesomeclaudeplugins.com/crawler
+        run: bun run lint:crawler
+        working-directory: awesomeclaudeplugins.com
 
       - name: Run crawler coverage suites
         run: bun run test:coverage

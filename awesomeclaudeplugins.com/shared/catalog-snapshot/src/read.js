@@ -271,9 +271,6 @@ export function openPublicCatalog(path, expected = {}) {
     ORDER BY source_order ASC
   `)
 
-  const countCanonicalStmt = db.prepare('SELECT count(*) as count FROM repositories WHERE is_canonical = 1')
-  const sumPluginsStmt = db.prepare('SELECT coalesce(sum(plugins_count), 0) as count FROM repositories WHERE is_canonical = 1')
-
   return {
     getRepoByPath(path) {
       if (!path || typeof path !== 'string') return undefined

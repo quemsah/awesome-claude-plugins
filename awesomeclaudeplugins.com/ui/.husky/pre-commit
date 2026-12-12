@@ -1,17 +1,54 @@
-bun run --cwd awesomeclaudeplugins.com/ui lint || exit $?
+run_lint_if_staged() {
+  workspace=$1
+  script=$2
+  shift 2
 
-# Do not require crawler dependencies for UI-only commits.
-if git diff --cached --name-only -- awesomeclaudeplugins.com/crawler/ | grep -q .; then
-  # Bun on Windows names its shims <cmd>.exe; npm and Bun on Unix use the bare name.
-  biome=
-  for dir in awesomeclaudeplugins.com/crawler/node_modules/.bin awesomeclaudeplugins.com/node_modules/.bin; do
-    for shim in "$dir/biome" "$dir/biome.exe"; do
-      [ -x "$shim" ] && biome=$shim
-    done
-  done
-  if [ -z "$biome" ]; then
-    echo 'Crawler dependencies are missing. From the repository root, run: cd awesomeclaudeplugins.com && bun install --frozen-lockfile' >&2
-    exit 1
+  if git diff --cached --quiet --no-renames -- "$@"; then
+    status=0
+  else
+    status=$?
   fi
-  bun run --cwd awesomeclaudeplugins.com/crawler lint || exit $?
-fi
+  if [ "$status" -eq 1 ]; then
+    bun run --cwd "$workspace" "$script" || exit $?
+  elif [ "$status" -ne 0 ]; then
+    exit "$status"
+  fi
+  return 0
+}
+
+run_lint_if_staged awesomeclaudeplugins.com/ui lint \
+  ':(glob)awesomeclaudeplugins.com/ui/**' \
+  ':(glob)awesomeclaudeplugins.com/shared/**' \
+  awesomeclaudeplugins.com/package.json \
+  awesomeclaudeplugins.com/bun.lock \
+  awesomeclaudeplugins.com/bunfig.toml \
+  awesomeclaudeplugins.com/.bun-version \
+  awesomeclaudeplugins.com/.npmrc \
+  ':(glob)awesomeclaudeplugins.com/scripts/**'
+
+run_lint_if_staged awesomeclaudeplugins.com/crawler lint \
+  ':(glob)awesomeclaudeplugins.com/crawler/**' \
+  ':(glob)awesomeclaudeplugins.com/shared/**' \
+  awesomeclaudeplugins.com/package.json \
+  awesomeclaudeplugins.com/bun.lock \
+  awesomeclaudeplugins.com/bunfig.toml \
+  awesomeclaudeplugins.com/.bun-version \
+  awesomeclaudeplugins.com/.npmrc \
+  ':(glob)awesomeclaudeplugins.com/scripts/**'
+
+run_lint_if_staged awesomeclaudeplugins.com lint:shared \
+  ':(glob)awesomeclaudeplugins.com/shared/**' \
+  awesomeclaudeplugins.com/package.json \
+  awesomeclaudeplugins.com/bun.lock \
+  awesomeclaudeplugins.com/bunfig.toml \
+  awesomeclaudeplugins.com/.bun-version \
+  awesomeclaudeplugins.com/.npmrc \
+  ':(glob)awesomeclaudeplugins.com/scripts/**'
+
+run_lint_if_staged awesomeclaudeplugins.com lint:scripts \
+  awesomeclaudeplugins.com/package.json \
+  awesomeclaudeplugins.com/bun.lock \
+  awesomeclaudeplugins.com/bunfig.toml \
+  awesomeclaudeplugins.com/.bun-version \
+  awesomeclaudeplugins.com/.npmrc \
+  ':(glob)awesomeclaudeplugins.com/scripts/**'

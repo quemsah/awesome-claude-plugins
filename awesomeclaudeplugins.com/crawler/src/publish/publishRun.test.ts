@@ -74,6 +74,7 @@ function requiredPendingCommit(db: Database, runId: string): string {
 afterEach(() => {
   for (const db of databases.splice(0)) db.close(true)
   for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true })
+  // biome-ignore lint/suspicious/noMisplacedAssertion: afterEach assertions are valid test-hook checks; this verifies cleanup restores the shared pointer.
   expect(existsSync(realPointerPath) ? readFileSync(realPointerPath, 'utf8') : null).toBe(initialPointer)
 })
 

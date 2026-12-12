@@ -1,4 +1,3 @@
-/** biome-ignore-all lint/correctness/useExhaustiveDependencies: _retryCount must rerun the effect on retry. */
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
@@ -68,6 +67,7 @@ export function RepoPageClient({
     setRetryCount((count) => count + 1)
   }, [])
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: _retryCount intentionally re-runs this effect after a user retry.
   useEffect(() => {
     let cancelled = false
     const controller = new AbortController()
@@ -120,7 +120,12 @@ export function RepoPageClient({
       setMarketplaceName(getMarketplaceName(result.manifest))
     }
 
-    loadPlugins()
+    loadPlugins().catch(() => {
+      if (cancelled) return
+      setPluginsLoading(false)
+      setPluginsStatus('error')
+      setPluginsError('Failed to load the repository manifest. Try again or open the manifest file directly.')
+    })
 
     return () => {
       // Flag before aborting, as `useLiveRepository` does: the rejection the abort raises must not
@@ -128,7 +133,7 @@ export function RepoPageClient({
       cancelled = true
       controller.abort()
     }
-  }, [owner, repoName, repoPath, rawBaseUrl, manifestKind, catalogPlugins, _retryCount])
+  }, [owner, repoName, rawBaseUrl, manifestKind, catalogPlugins, _retryCount])
 
   return (
     <main className="bg-background min-h-dvh" id="main-content" tabIndex={-1}>
