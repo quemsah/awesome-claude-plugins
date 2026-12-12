@@ -43,7 +43,9 @@ export async function healthCheck(
   const worker = async () => {
     try {
       while (!signal.aborted && cursor < rows.length) {
-        const row = rows[cursor++]
+        const row = rows[cursor]
+        cursor++
+        if (!row) continue
         heartbeat()
         if (!getRepositoryById(db, row.id)) continue
         const identity = row.html_url ? parseRepositoryUrl(row.html_url) : null

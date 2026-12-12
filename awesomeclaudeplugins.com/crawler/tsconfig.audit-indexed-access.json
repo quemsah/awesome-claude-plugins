@@ -1,7 +1,0 @@
-{
-  "extends": "./tsconfig.typecheck.json",
-  "compilerOptions": {
-    "noUncheckedIndexedAccess": true,
-    "noEmit": true
-  }
-}

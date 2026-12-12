@@ -1,5 +1,6 @@
 import { Database } from 'bun:sqlite'
 import { afterEach, expect, it, vi } from 'bun:test'
+import { requiredTestValue } from '../../test/helpers/assertions.js'
 import { completeRepositoryHistory } from '../../test/repositorySearchFixture.js'
 import { GitHubFatalError, type GitHubReader, type GitHubRepo, GitHubTemporaryError } from '../github/client.js'
 import { repositorySearchQueries, repositorySearchQueryVersion } from '../github/repositorySearchQueries.js'
@@ -833,7 +834,7 @@ it('finishes the crawl while reporting bounded incomplete repo coverage and post
   expect(log).toHaveBeenCalledWith(
     expect.objectContaining({
       event: 'crawl.repository_search.partition',
-      queryId: repositorySearchQueries[0].queryId,
+      queryId: requiredTestValue(repositorySearchQueries[0]).queryId,
       queryVersion: repositorySearchQueryVersion,
       partitionKey: 'pushed:2026-10-01..2026-10-30',
       state: 'incomplete',

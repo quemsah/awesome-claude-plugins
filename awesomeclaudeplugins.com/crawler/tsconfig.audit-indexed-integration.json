@@ -1,7 +1,0 @@
-{
-  "extends": "./tsconfig.integration.json",
-  "compilerOptions": {
-    "noUncheckedIndexedAccess": true,
-    "noEmit": true
-  }
-}
