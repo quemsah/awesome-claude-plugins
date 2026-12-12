@@ -117,7 +117,7 @@ it('upgrades populated v21 data without changing timestamps or search checkpoint
       PRAGMA user_version = 21;`)
     initializeSchema(db)
     initializeSchema(db)
-    expect(sqlitePragma(db, 'user_version', { simple: true })).toBe(25)
+    expect(sqlitePragma(db, 'user_version', { simple: true })).toBe(26)
     expect(
       db
         .prepare(
