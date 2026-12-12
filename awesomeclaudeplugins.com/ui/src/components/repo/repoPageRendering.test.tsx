@@ -1,0 +1,47 @@
+/** biome-ignore-all lint/style/useNamingConvention: GitHub API fixture fields */
+import { expect, it } from 'bun:test'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { GitHubRepositorySchema } from '../../schemas/github.schema.ts'
+import { BackToRepositoriesLink } from './BackToRepositoriesLink.tsx'
+import { RepoPageClient } from './RepoPageClient.tsx'
+import RepoStructuredData from './RepoStructuredData.tsx'
+
+const repo = GitHubRepositorySchema.parse({
+  default_branch: 'main',
+  html_url: 'https://github.com/example/review-tools',
+  name: 'review-tools',
+  owner: { html_url: 'https://github.com/example', login: 'example' },
+})
+
+it.each(['marketplace', 'standalone-plugin'] as const)('renders repository snapshot while the %s manifest loads', (manifestKind) => {
+  const markup = renderToStaticMarkup(
+    createElement(RepoPageClient, {
+      apiBaseUrl: 'https://api.github.com',
+      manifestKind,
+      owner: 'example',
+      rawBaseUrl: 'https://raw.githubusercontent.com',
+      repo,
+      repoName: 'review-tools',
+      repoPath: 'example/review-tools',
+    })
+  )
+  expect(markup).toContain('review-tools')
+  expect(markup).toContain('Available plugins')
+  expect(markup).toContain('Loading plugins...')
+  expect(markup).toContain('Evaluate before installing')
+  expect(markup).toContain(manifestKind === 'standalone-plugin' ? 'Read the plugin manifest' : 'Read the marketplace manifest')
+})
+
+it('renders a safe back link without requiring browser storage', () => {
+  const markup = renderToStaticMarkup(createElement(BackToRepositoriesLink))
+  expect(markup).toContain('href="/"')
+  expect(markup).toContain('Back to all repositories')
+})
+
+it('renders repository structured data as JSON-LD without raw markup injection', () => {
+  const markup = renderToStaticMarkup(createElement(RepoStructuredData, { description: 'Review <tools>', repo }))
+  expect(markup).toContain('application/ld+json')
+  expect(markup).toContain('review-tools')
+  expect(markup).not.toContain('Review <tools>')
+})

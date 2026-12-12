@@ -22,3 +22,17 @@ describe('browse page catalog access', () => {
     expect(searchCatalogRepos).toHaveBeenCalledWith('', 'stars-desc', 1, 24, { summaries: 'omit' })
   })
 })
+
+it('canonicalizes the first browse page and rejects invalid page numbers', async () => {
+  const { generateMetadata } = await import('./page.tsx')
+  expect(await generateMetadata({ params: Promise.resolve({ page: '0' }) })).toEqual({})
+  expect(await generateMetadata({ params: Promise.resolve({ page: '01' }) })).toEqual({})
+  expect(await generateMetadata({ params: Promise.resolve({ page: '1' }) })).toMatchObject({
+    alternates: { canonical: 'https://awesomeclaudeplugins.com/' },
+  })
+  expect(await generateMetadata({ params: Promise.resolve({ page: '2' }) })).toMatchObject({
+    alternates: { canonical: 'https://awesomeclaudeplugins.com/browse/2' },
+  })
+  await expect(BrowsePage({ params: Promise.resolve({ page: '0' }) })).rejects.toThrow()
+  await expect(BrowsePage({ params: Promise.resolve({ page: '1' }) })).rejects.toThrow()
+})
