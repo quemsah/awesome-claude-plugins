@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { missingSources, normalizeSource, parseJunit, parseLcov } from "./coverage-summary";
+import { evaluateGate, mergeLines, missingSources, normalizeSource, parseJunit, parseLcov } from "./coverage-summary";
 
 test("LCOV counts only measured lines and uses available function totals", () => {
 	const report = parseLcov("fixture", "SF:src/a.ts\nFNF:2\nFNH:1\nDA:1,1\nDA:2,0\nend_of_record\n");
@@ -97,6 +97,7 @@ test("failed coverage keeps available reports and marks unstarted suites", () =>
 	const result = runSummary("failure", "skipped", ["ui/coverage/unit"]);
 	expect(result.exitCode).toBe(0);
 	expect(result.summary).toContain("## Bun coverage (partial run)");
+	expect(result.summary).toContain("Not evaluated: incomplete test run.");
 	expect(result.summary).toContain("| ui/unit | 1 total; 1 failed;");
 	expect(result.summary).toContain("| ui/catalog-data | unavailable / not run");
 	expect(result.summary).toContain("| shared/catalog-snapshot/test | skipped |");
@@ -118,4 +119,51 @@ test("successful coverage with missing JUnit reports fails but retains LCOV", ()
 	expect(result.exitCode).toBe(1);
 	expect(result.summary).toContain("ui/coverage/unit/junit.xml");
 	expect(result.summary).toContain("| ui/unit | unavailable / not run | n/a | 1/1 (100.0%)");
+});
+
+test("coverage gate merges unique lines across suites and enforces the exact minimum", () => {
+	const merged = new Map<string, Map<number, boolean>>();
+	const workspace = process.cwd();
+	const lines = Array.from({ length: 20 }, (_, i) => `DA:${i + 1},${i < 16 ? 1 : 0}`).join("\n");
+	mergeLines(merged, parseLcov("unit", `SF:src/a.ts\n${lines}\nend_of_record\n`), workspace, "crawler");
+	const tracked = ["crawler/src/a.ts", "crawler/src/missing.ts"];
+	expect(evaluateGate("crawler", merged, tracked)[0]).toMatchObject({
+		counts: { covered: 16, total: 20 }, passed: false, minimum: 85, missing: ["crawler/src/missing.ts"],
+	});
+	mergeLines(merged, parseLcov("integration", "SF:crawler/src/a.ts\nDA:1,0\nDA:17,1\nend_of_record\n"), workspace, "crawler");
+	expect(evaluateGate("crawler", merged, tracked)[0]).toMatchObject({
+		counts: { covered: 17, total: 20 }, passed: true,
+	});
+	mergeLines(merged, parseLcov("development", "SF:src/a.ts\nDA:18,1\nend_of_record\n"), workspace, "crawler");
+	expect(evaluateGate("crawler", merged, tracked)[0]).toMatchObject({
+		counts: { covered: 18, total: 20 }, passed: true,
+	});
+});
+
+test("app gates isolate business logic, frontend and shared sources; empty scopes fail", () => {
+	const tracked = ["ui/src/lib/a.ts", "ui/src/components/b.tsx", "shared/catalog-contract/src/index.js", "shared/catalog-snapshot/src/index.js"];
+	const merged = new Map<string, Map<number, boolean>>([
+		["ui/src/lib/a.ts", new Map([[1, true]])],
+		["ui/src/components/b.tsx", new Map([[1, false]])],
+		["shared/catalog-contract/src/index.js", new Map([[1, true]])],
+		["crawler/src/foreign.ts", new Map([[1, true]])],
+	]);
+	expect(evaluateGate("app", merged, tracked)).toMatchObject([
+		{ name: "Frontend overall", minimum: 75, target: 75, passed: false, counts: { covered: 1, total: 2 } },
+		{ name: "Frontend business logic", minimum: 85, passed: true },
+		{ name: "Shared packages", minimum: 90, passed: false, hasAllShared: false },
+	]);
+	merged.set("shared/catalog-snapshot/src/index.js", new Map([[1, true]]));
+	expect(evaluateGate("app", merged, tracked)[2]).toMatchObject({ passed: true, counts: { covered: 2, total: 2 } });
+	expect(evaluateGate("crawler", new Map(), tracked)[0]).toMatchObject({ passed: false, counts: { total: 0 } });
+});
+
+test("frontend overall rejects coverage below 75% and accepts the exact threshold", () => {
+	const source = "ui/src/lib/a.ts";
+	const lines = new Map(Array.from({ length: 1000 }, (_, i) => [i + 1, i < 749] as const));
+	const merged = new Map([[source, lines]]);
+	const overall = () => evaluateGate("app", merged, [source])[0];
+	expect(overall()).toMatchObject({ minimum: 75, target: 75, passed: false, targetMet: false });
+	lines.set(750, true);
+	expect(overall()).toMatchObject({ passed: true, targetMet: true });
 });

@@ -1,29 +1,38 @@
-import { expect, it, vi } from 'bun:test'
+import { expect, it } from 'bun:test'
+import { AppRouterContext, type AppRouterInstance } from 'next/dist/shared/lib/app-router-context.shared-runtime'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { Repo } from '../../schemas/repo.schema.ts'
 import fixtureRepos from '../../test/fixtures/repos.json' with { type: 'json' }
-
-vi.mock('next/navigation', () => ({
-  useRouter: () => ({ refresh: () => {} }),
-}))
-
 import { RepoList } from './RepoList.tsx'
 
 const onAction = () => {}
+const router = {
+  back: onAction,
+  forward: onAction,
+  hmrRefresh: onAction,
+  prefetch: onAction,
+  push: onAction,
+  refresh: onAction,
+  replace: onAction,
+} as AppRouterInstance
 
 function renderRepoList(overrides: Partial<Parameters<typeof RepoList>[0]> = {}): string {
   return renderToStaticMarkup(
-    createElement(RepoList, {
-      failedLoad: null,
-      hasMore: false,
-      onLoadMore: onAction,
-      onRetry: onAction,
-      pendingLoad: null,
-      replaceCompletion: 0,
-      sortedRepos: [],
-      ...overrides,
-    })
+    createElement(
+      AppRouterContext.Provider,
+      { value: router },
+      createElement(RepoList, {
+        failedLoad: null,
+        hasMore: false,
+        onLoadMore: onAction,
+        onRetry: onAction,
+        pendingLoad: null,
+        replaceCompletion: 0,
+        sortedRepos: [],
+        ...overrides,
+      })
+    )
   )
 }
 
@@ -42,12 +51,21 @@ it('keeps existing results visible with pagination and distinguishes replacement
   const replacing = renderRepoList({
     failedLoad: 'replace',
     hasMore: true,
-    pendingLoad: 'replace',
     sortedRepos: [repo],
   })
   expect(replacing).toContain('Failed to load repositories. Please try again later')
   expect(replacing).toContain('ocpp.md')
   expect(replacing).not.toContain('Load more')
+
+  const retrying = renderRepoList({
+    hasMore: true,
+    pendingLoad: 'replace',
+    sortedRepos: [repo],
+  })
+  expect(retrying).toContain('ocpp.md')
+  expect(retrying).toContain('Searching repositories...')
+  expect(retrying).not.toContain('Failed to load repositories')
+  expect(retrying).not.toContain('>Retry</button>')
 
   const appending = renderRepoList({
     failedLoad: 'append',

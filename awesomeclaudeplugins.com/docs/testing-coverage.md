@@ -17,7 +17,7 @@ bun run test:coverage:scripts
 
 The existing UI test groups remain separate: parallel unit tests keep `setupSmallCatalog.ts`, catalog-data tests stay serial, and script tests run independently. Reports go to `ui/coverage/unit`, `ui/coverage/catalog-data`, and `ui/coverage/scripts`.
 
-Crawler coverage builds first, then reports its unit, integration, and `NODE_ENV=development` suites to `crawler/coverage/unit`, `crawler/coverage/integration`, and `crawler/coverage/development`. `catalog-snapshot` writes to `shared/catalog-snapshot/coverage/test`. The root command runs packages sequentially. There are no coverage thresholds.
+Crawler coverage builds first, then reports its unit, integration, and `NODE_ENV=development` suites to `crawler/coverage/unit`, `crawler/coverage/integration`, and `crawler/coverage/development`. `catalog-snapshot` writes to `shared/catalog-snapshot/coverage/test`. The root command runs packages sequentially. CI enforces aggregate line thresholds after complete successful coverage runs; Bun's native per-file thresholds are not used.
 
 `catalog-contract` has no standalone suite; its source appears in the UI and crawler LCOV reports when their in-process tests import it. Crawler CLI tests also launch the built `dist/cli.js` in a separate Bun process. That child process does not contribute to its parent's coverage profile, and `dist/**` stays excluded. The in-process `runCli` tests do contribute coverage for source modules they execute.
 
@@ -32,3 +32,18 @@ Each job lists tracked JS/TS source files absent from the union of its available
 ## Runtime and memory impact
 
 On a warm Windows run with Bun 1.4.5, the three UI test groups took 63.3 seconds without coverage and 64.7 seconds with coverage (about 2% longer). For the crawler unit suite, one warm run reported 23.35 seconds without coverage and 20.00 seconds with coverage; this variation means the single-run timings do not show a reliable time increase. Sampling the aggregate working set of the Bun test process and its workers every 250 ms showed a peak of 290 MiB without coverage and 447 MiB with coverage (+157 MiB, about 54%). These are local observations from one run per mode, not CI performance guarantees; the memory figures are Windows process working-set samples.
+
+## Aggregate coverage gate
+
+The fixed minimums are in `scripts/coverage-thresholds.json`.
+
+| Scope | Minimum | Source roots | Job |
+| --- | ---: | --- | --- |
+| Crawler | 85% | `crawler/src`, `crawler/scripts` | crawler |
+| Frontend overall | 75% | `ui/src` | app |
+| Frontend business logic | 85% | `ui/src/lib`, `ui/src/hooks`, `ui/src/schemas`, `ui/src/app/api` | app |
+| Shared packages | 90% | both shared package source roots | app |
+
+The gate uses the existing LCOV reports, normalizes paths, restricts to eligible tracked files and unions unique file/line pairs across suites (a line is covered if any suite hits it). The shared gate deliberately uses only the app job's UI and catalog-snapshot reports so it does not depend on cross-job uploads; both shared packages must be represented. Frontend scripts are not frontend application code. Thresholds compare exact counts before display rounding. Missing and zero-hit files are separately reported; unmeasured files do not have known executable line counts and are not independently blocking. Thus the gate is measured-line coverage, not a whole-inventory guarantee. Empty scopes fail closed. Partial test runs preserve existing reporting and do not evaluate the gate; successful steps with missing or malformed reports still fail. Path-skipped jobs do not run the gate.
+
+The first CI run of PR #481 measured 2706/4805 frontend lines (56.316%), 87.2% frontend business logic, 91.9% shared and 88.8% crawler. PR #482 subsequently measured 3815/4850 frontend lines (78.7%) and 88.9% frontend business logic with additional SSR and HTTP contract tests. The frontend overall blocking floor is now 75%. All other owner-selected thresholds remain blocking. Never lower the floor automatically or change exclusions to pass. No branch protection, function or branch gate, base-commit retest or new runtime dependency is introduced.
