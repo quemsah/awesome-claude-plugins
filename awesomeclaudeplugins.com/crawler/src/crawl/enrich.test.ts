@@ -53,7 +53,8 @@ it.each([null, 'marketplace'] as const)(
     ready(db, oldId, 'team', 'old')
     ready(db, duplicateId, 'team', 'canonical')
     db.prepare(`UPDATE repositories SET manifest_kind = 'standalone-plugin', plugins_count = 1,
-    plugins_json = '[{"name":"old-plugin"}]', plugin_manifest_etag = '"old-plugin"', plugin_manifest_parser_version = 1 WHERE id = ?`).run(
+    plugins_json = '[{"name":"old-plugin"}]', plugin_manifest_etag = '"old-plugin"', plugin_manifest_parser_version = ? WHERE id = ?`).run(
+      STANDALONE_PLUGIN_PARSER_VERSION,
       oldId,
     )
     db.prepare(`UPDATE repositories SET manifest_kind = ?, plugins_count = 1,
@@ -124,10 +125,10 @@ it.each(['valid', 'invalid-summary', 'stale-parser'])('recovers plugin 304 only 
   const db = database()
   const id = upsertDiscovery(db, 'https://github.com/team/repo', null)
   ready(db, id)
+  const cachedParserVersion = cache === 'stale-parser' ? STANDALONE_PLUGIN_PARSER_VERSION - 1 : STANDALONE_PLUGIN_PARSER_VERSION
   db.prepare(
-    "UPDATE repositories SET manifest_kind = 'standalone-plugin', plugins_count = 1, plugins_json = ?, plugin_manifest_etag = '\"plugin\"', plugin_manifest_parser_version = 1 WHERE id = ?",
-  ).run(cache === 'invalid-summary' ? '[]' : '[{"name":"reviewer"}]', id)
-  if (cache === 'stale-parser') db.prepare('UPDATE repositories SET plugin_manifest_parser_version = 2 WHERE id = ?').run(id)
+    "UPDATE repositories SET manifest_kind = 'standalone-plugin', plugins_count = 1, plugins_json = ?, plugin_manifest_etag = '\"plugin\"', plugin_manifest_parser_version = ? WHERE id = ?",
+  ).run(cache === 'invalid-summary' ? '[]' : '[{"name":"reviewer"}]', cachedParserVersion, id)
   const api = reader(undefined, async () => ({ kind: 'not-found' }))
   let requests = 0
   api.getPluginManifest = async (_owner, _repo, etag) => {
@@ -591,13 +592,13 @@ it('repairs an invalid standalone cache outside the ready refresh cohort', async
   const corruptId = upsertDiscovery(db, 'https://github.com/team/corrupt', null)
   ready(db, corruptId, 'team', 'corrupt')
   db.prepare(
-    "UPDATE repositories SET manifest_kind = 'standalone-plugin', plugins_count = 1, plugins_json = '[]', plugin_manifest_parser_version = 1 WHERE id = ?",
-  ).run(corruptId)
+    "UPDATE repositories SET manifest_kind = 'standalone-plugin', plugins_count = 1, plugins_json = '[]', plugin_manifest_parser_version = ? WHERE id = ?",
+  ).run(STANDALONE_PLUGIN_PARSER_VERSION, corruptId)
   const validId = upsertDiscovery(db, 'https://github.com/team/valid', null)
   ready(db, validId, 'team', 'valid')
   db.prepare(
-    "UPDATE repositories SET manifest_kind = 'standalone-plugin', plugins_count = 1, plugins_json = ?, plugin_manifest_parser_version = 1 WHERE id = ?",
-  ).run('[{"name":"valid"}]', validId)
+    "UPDATE repositories SET manifest_kind = 'standalone-plugin', plugins_count = 1, plugins_json = ?, plugin_manifest_parser_version = ? WHERE id = ?",
+  ).run('[{"name":"valid"}]', STANDALONE_PLUGIN_PARSER_VERSION, validId)
   const fetched: string[] = []
   const api = reader(
     async (owner, name) => {

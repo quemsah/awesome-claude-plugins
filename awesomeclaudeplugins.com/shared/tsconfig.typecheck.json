@@ -8,9 +8,7 @@
     "strict": true,
     "noEmit": true,
     "skipLibCheck": true,
-    "types": [
-      "bun"
-    ]
+    "types": ["bun"]
   },
   "files": [
     "catalog-contract/src/catalog.js",
@@ -24,7 +22,8 @@
     "catalog-snapshot/src/index.js",
     "catalog-snapshot/src/read.js",
     "catalog-snapshot/src/sqliteDatabase.js",
-    "catalog-snapshot/src/sqlitePragma.js"
+    "catalog-snapshot/src/sqlitePragma.js",
+    "scripts/checkJsContracts.ts"
   ],
   "include": [
     "catalog-contract/src/**/*.d.ts",

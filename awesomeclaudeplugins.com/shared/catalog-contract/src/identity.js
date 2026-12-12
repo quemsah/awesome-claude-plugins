@@ -5,22 +5,27 @@ const shaPattern = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i
 
 export const GITHUB_SEGMENT_PATTERN = githubPathSegmentPattern
 
+/** @param {string} value */
 export function isGitHubSegment(value) {
   return isValidGitHubPathSegment(value)
 }
 
+/** @param {string} value */
 export function isValidGitHubOwner(value) {
   return ownerPattern.test(value)
 }
 
+/** @param {string} value */
 export function isValidGitHubPathSegment(value) {
   return value !== '.' && value !== '..' && githubPathSegmentPattern.test(value)
 }
 
+/** @param {string} value */
 export function isValidGitHubRepositoryName(value) {
   return value !== '.' && value !== '..' && repositoryNamePattern.test(value)
 }
 
+/** @param {string | undefined} value @returns {[string, string] | undefined} */
 export function parseGitHubRepository(value) {
   const parts = value?.split('/')
   if (parts?.length !== 2 || !isValidGitHubOwner(parts[0]) || !isValidGitHubRepositoryName(parts[1])) {
@@ -29,6 +34,7 @@ export function parseGitHubRepository(value) {
   return [parts[0], parts[1]]
 }
 
+/** @param {string} value */
 export function parseGitHubOwnerUrl(value) {
   const prefix = 'https://github.com/'
   if (!value.startsWith(prefix)) return undefined
@@ -36,6 +42,7 @@ export function parseGitHubOwnerUrl(value) {
   return isValidGitHubPathSegment(owner) ? owner : undefined
 }
 
+/** @param {string} value */
 export function parseGitHubRepositoryUrl(value) {
   const prefix = 'https://github.com/'
   if (!value.startsWith(prefix)) return undefined
@@ -46,6 +53,7 @@ export function parseGitHubRepositoryUrl(value) {
   return { owner: parts[0], repo: parts[1] }
 }
 
+/** @param {string} branch */
 export function isValidGitBranch(branch) {
   if (branch === '@' || branch.includes('@{')) return false
   return !branch
@@ -61,22 +69,27 @@ export function isValidGitBranch(branch) {
     )
 }
 
+/** @param {unknown} value @returns {value is string} */
 export function isValidGitSha(value) {
   return typeof value === 'string' && shaPattern.test(value)
 }
 
+/** @param {string} owner */
 export function getGitHubOwnerUrl(owner) {
   return `https://github.com/${encodeURIComponent(owner)}`
 }
 
+/** @param {string} owner @param {string} repoName */
 export function getGitHubRepoUrl(owner, repoName) {
   return `${getGitHubOwnerUrl(owner)}/${encodeURIComponent(repoName)}`
 }
 
+/** @param {string} owner @param {string} repoName */
 export function getGitHubRepoPath(owner, repoName) {
   return `${encodeURIComponent(owner)}/${encodeURIComponent(repoName)}`
 }
 
+/** @param {string} value */
 function replaceUnpairedSurrogates(value) {
   let result = ''
   for (let index = 0; index < value.length; index += 1) {
@@ -99,6 +112,7 @@ function replaceUnpairedSurrogates(value) {
 }
 
 /** Encodes each path segment while preserving GitHub's meaningful slash separators. */
+/** @param {string} value */
 export function encodeGitHubPath(value) {
   return value
     .split('/')
@@ -106,6 +120,7 @@ export function encodeGitHubPath(value) {
     .join('/')
 }
 
+/** @param {string} repoPath @param {string} ref @param {string} path */
 export function getGitHubBlobUrl(repoPath, ref, path) {
   return `https://github.com/${encodeGitHubPath(repoPath)}/blob/${encodeGitHubPath(ref)}/${encodeGitHubPath(path)}`
 }

@@ -1,8 +1,14 @@
 import { Database } from 'bun:sqlite'
 
 const bindingMethods = new Set(['all', 'get', 'iterate', 'raw', 'run', 'values'])
+/** @typedef {import('bun:sqlite').Statement<unknown, import('bun:sqlite').SQLQueryBindings[]>} SQLiteStatement */
+/** @typedef {import('bun:sqlite').SQLQueryBindings} SQLQueryBinding */
+/** @typedef {import('./sqliteDatabase.d.ts').SqliteDatabaseOptions} SqliteDatabaseOptions */
+
+/** @type {WeakSet<SQLiteStatement>} */
 const statementsWithBindings = new WeakSet()
 
+/** @param {unknown} value @returns {value is Record<string, unknown>} */
 function isNamedBindingObject(value) {
   return (
     value !== null &&
@@ -13,6 +19,7 @@ function isNamedBindingObject(value) {
   )
 }
 
+/** @param {SQLiteStatement} statement @param {SQLQueryBinding[]} bindings */
 function assertPositionalBindingCount(statement, bindings) {
   // Bun strict mode validates named objects; paramsCount covers positional bindings without parsing SQL text.
   const expected = statement.paramsCount
@@ -24,14 +31,16 @@ function assertPositionalBindingCount(statement, bindings) {
   }
 }
 
+/** @param {SQLiteStatement} statement @param {boolean} [hasInitialBindings] @returns {SQLiteStatement} */
 function wrapStatement(statement, hasInitialBindings = false) {
   if (hasInitialBindings) statementsWithBindings.add(statement)
   return new Proxy(statement, {
     get(target, property) {
       const value = Reflect.get(target, property, target)
       if (typeof value !== 'function') return value
-      if (!bindingMethods.has(property)) return value.bind(target)
+      if (typeof property !== 'string' || !bindingMethods.has(property)) return value.bind(target)
 
+      /** @param {SQLQueryBinding[]} bindings */
       return (...bindings) => {
         if (bindings.length > 0 || !statementsWithBindings.has(target)) {
           assertPositionalBindingCount(target, bindings)
@@ -45,6 +54,7 @@ function wrapStatement(statement, hasInitialBindings = false) {
 }
 
 /** Opens a Bun SQLite connection that rejects missing positional and named bindings. */
+/** @param {string} filename @param {SqliteDatabaseOptions} [options] @returns {import('bun:sqlite').Database} */
 export function openSqliteDatabase(filename, options = {}) {
   const database = new Database(filename, { ...options, strict: true })
 
@@ -52,7 +62,9 @@ export function openSqliteDatabase(filename, options = {}) {
     get(target, property) {
       const value = Reflect.get(target, property, target)
       if (property === 'prepare') {
+        /** @param {string} sql @param {SQLQueryBinding | SQLQueryBinding[]} [bindings] @returns {SQLiteStatement} */
         return (sql, bindings) => {
+          /** @type {SQLiteStatement} */
           const statement = Reflect.apply(value, target, [sql, bindings])
           if (bindings !== undefined) {
             assertPositionalBindingCount(statement, Array.isArray(bindings) ? bindings : [bindings])
@@ -61,6 +73,7 @@ export function openSqliteDatabase(filename, options = {}) {
         }
       }
       if (property === 'query') {
+        /** @param {string} sql @returns {SQLiteStatement} */
         return (sql) => wrapStatement(Reflect.apply(value, target, [sql]))
       }
       return typeof value === 'function' ? value.bind(target) : value

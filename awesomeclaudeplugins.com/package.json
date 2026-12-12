@@ -16,6 +16,7 @@
     "lint:ui": "bun run --filter awesome-claude-plugins lint",
     "lint": "bun run lint:crawler && bun run lint:ui && bun run lint:shared && bun run lint:scripts",
     "test:snapshot": "bun run --filter @awesome-claude-plugins/catalog-snapshot test",
+    "typecheck:shared": "bun --bun tsc --noEmit -p shared/tsconfig.typecheck.json && bun --bun shared/scripts/checkJsContracts.ts",
     "prepare:catalog": "bun run --filter awesome-claude-plugins prepare:catalog",
     "prepare": "cd .. && husky awesomeclaudeplugins.com/ui/.husky",
     "lint:shared": "cd shared && bun --bun biome lint --error-on-warnings .",

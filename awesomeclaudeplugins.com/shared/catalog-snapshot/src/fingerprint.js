@@ -10,6 +10,7 @@ export function createCatalogFingerprintHasher() {
   hash.update('[')
 
   return {
+    /** @param {import('./index.d.ts').CatalogRecord | string} recordOrJson */
     updateRecord(recordOrJson) {
       if (!first) {
         hash.update(',')

@@ -11,6 +11,7 @@ const PARSER_BLOB_SHA_BY_CACHE_VERSION: Readonly<Record<number, string>> = {
   7: '101a3a2da595897b0e96a1c869407a09758deeff',
   8: '0ee9b64a9ac8dbb147b8a0ec6ad47506161145f9',
   9: 'd217cd0e0fc7f17cbc765dd90f6b78725efa494d',
+  10: '2a53c858fe1d3943f4b0e3133e47efc9170bd4e7',
 }
 
 function gitBlobSha(content: Buffer): string {

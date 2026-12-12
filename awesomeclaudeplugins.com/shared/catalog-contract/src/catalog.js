@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { isGitHubSegment } from './identity.js'
 
+/** @param {string} value */
 function isWellFormedUnicode(value) {
   for (let index = 0; index < value.length; index += 1) {
     const unit = value.charCodeAt(index)

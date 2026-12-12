@@ -86,6 +86,10 @@ jobs:
         run: bun install --frozen-lockfile
         working-directory: awesomeclaudeplugins.com
 
+      - name: Typecheck shared JavaScript packages
+        run: bun run typecheck:shared
+        working-directory: awesomeclaudeplugins.com
+
       - name: Verify Husky pre-commit hook is installed
         run: test "$(git config --local --get core.hooksPath)" = "awesomeclaudeplugins.com/ui/.husky/_"
 

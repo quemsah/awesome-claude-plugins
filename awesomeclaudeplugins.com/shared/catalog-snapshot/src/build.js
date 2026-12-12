@@ -15,9 +15,29 @@ import {
 import { openSqliteDatabase } from './sqliteDatabase.js'
 import { sqlitePragma } from './sqlitePragma.js'
 
+export {
+  CatalogSnapshotError,
+  IncompatibleSchemaError,
+  CorruptedSnapshotError,
+  SnapshotMismatchError,
+  SnapshotBuildLockedError,
+  InvalidSnapshotInputError,
+  MarkdownPathCollisionError,
+} from './errors.js'
+
+/** @typedef {import('bun:sqlite').Database} Database */
+/** @typedef {import('./index.d.ts').CatalogRecord} CatalogRecord */
+/** @typedef {import('./index.d.ts').StatRecord} StatRecord */
+/** @typedef {import('./index.d.ts').CatalogFingerprintHasher} CatalogFingerprintHasher */
+/** @typedef {import('./internal.d.ts').SnapshotStatement<import('./internal.d.ts').StatisticsRow>} StatisticsStatement */
+/** @typedef {import('./internal.d.ts').SnapshotStatement<import('./internal.d.ts').SnapshotMetadataRow>} MetadataStatement */
+/** @typedef {import('./internal.d.ts').SnapshotStatement<import('./internal.d.ts').CanonicalFtsRow>} CanonicalFtsStatement */
+/** @typedef {import('./internal.d.ts').SnapshotRecord} SnapshotRecord */
+
 export const SCHEMA_VERSION = 1
 export const GENERATOR_VERSION = '1.1.0'
 
+/** @param {import('./index.d.ts').SnapshotInput} input @param {string} outputPath */
 function validateSnapshotInput(input, outputPath) {
   if (!input || typeof input !== 'object') {
     throw new InvalidSnapshotInputError('Invalid snapshot input: expected an object')
@@ -36,10 +56,11 @@ function validateSnapshotInput(input, outputPath) {
   }
 }
 
+/** @param {Database} existingDb @param {readonly StatRecord[]} stats */
 function statsMatchExistingSnapshot(existingDb, stats) {
-  const rows = existingDb
-    .prepare('SELECT id, date, size FROM statistics ORDER BY source_order')
-    .all()
+  /** @type {StatisticsStatement} */
+  const statistics = existingDb.prepare('SELECT id, date, size, source_order FROM statistics ORDER BY source_order')
+  const rows = statistics.all()
 
   if (rows.length !== stats.length) return false
   return stats.every((stat, index) => {
@@ -48,6 +69,7 @@ function statsMatchExistingSnapshot(existingDb, stats) {
   })
 }
 
+/** @param {string} filePath */
 function hashFileSha256Sync(filePath) {
   const fd = openSync(filePath, 'r')
   try {
@@ -64,7 +86,9 @@ function hashFileSha256Sync(filePath) {
   }
 }
 
+/** @param {Database} db */
 function ftsMatchesCanonicalRecords(db) {
+  /** @type {CanonicalFtsStatement} */
   const rows = db.prepare(`
     SELECT repositories.record_json, repositories.owner, repositories.repo_name,
            repo_fts.text AS indexed_text
@@ -79,11 +103,17 @@ function ftsMatchesCanonicalRecords(db) {
     if (row.indexed_text !== expected) return false
     indexedCount++
   }
-  return db.prepare('SELECT count(*) AS count FROM repo_fts').get().count === indexedCount
+  /** @type {import('./internal.d.ts').SnapshotStatement<import('./internal.d.ts').FtsCountRow>} */
+  const count = db.prepare('SELECT count(*) AS count FROM repo_fts')
+  return count.get()?.count === indexedCount
 }
 
+/** @param {Database} db @param {string} outputPath */
 function manifestFromDatabase(db, outputPath) {
-  const meta = db.prepare('SELECT * FROM catalog_metadata WHERE id = 1').get()
+  /** @type {MetadataStatement} */
+  const metadata = db.prepare('SELECT * FROM catalog_metadata WHERE id = 1')
+  const meta = metadata.get()
+  if (!meta) throw new CorruptedSnapshotError('Catalog metadata record not found')
   return {
     schemaVersion: meta.schema_version,
     generatorVersion: meta.generator_version,
@@ -100,6 +130,7 @@ function manifestFromDatabase(db, outputPath) {
   }
 }
 
+/** @param {string} outputPath @param {string} stagingPath @param {string} snapshotId */
 function compareExistingToStaging(outputPath, stagingPath, snapshotId) {
   if (!existsSync(outputPath)) return null
   const existing = openSqliteDatabase(outputPath, { readonly: true, create: false })
@@ -108,12 +139,19 @@ function compareExistingToStaging(outputPath, stagingPath, snapshotId) {
     if (!Array.isArray(check) || check[0]?.quick_check !== 'ok') {
       throw new CorruptedSnapshotError(`Existing snapshot failed quick_check: ${outputPath}`)
     }
-    const meta = existing.prepare('SELECT * FROM catalog_metadata WHERE id = 1').get()
+    /** @type {MetadataStatement} */
+    const metaStatement = existing.prepare('SELECT * FROM catalog_metadata WHERE id = 1')
+    const meta = metaStatement.get()
     if (!meta || meta.snapshot_id !== snapshotId) return null
     const staging = openSqliteDatabase(stagingPath, { readonly: true, create: false })
     try {
-      const candidate = staging.prepare('SELECT * FROM catalog_metadata WHERE id = 1').get()
-      const candidateStats = staging.prepare('SELECT id, date, size FROM statistics ORDER BY source_order').all()
+      /** @type {MetadataStatement} */
+      const candidateStatement = staging.prepare('SELECT * FROM catalog_metadata WHERE id = 1')
+      const candidate = candidateStatement.get()
+      if (!candidate) throw new CorruptedSnapshotError('Staging catalog metadata record not found')
+      /** @type {StatisticsStatement} */
+      const candidateStatistics = staging.prepare('SELECT id, date, size, source_order FROM statistics ORDER BY source_order')
+      const candidateStats = candidateStatistics.all()
       if (
         meta.schema_version !== candidate.schema_version ||
         meta.generator_version !== candidate.generator_version ||
@@ -134,6 +172,7 @@ function compareExistingToStaging(outputPath, stagingPath, snapshotId) {
   }
 }
 
+/** @param {string} outputPath @param {string} snapshotId @param {Iterable<CatalogRecord | string>} records @param {readonly StatRecord[]} stats */
 function tryReuseExistingSnapshot(outputPath, snapshotId, records, stats) {
   if (!existsSync(outputPath)) return null
   try {
@@ -143,7 +182,9 @@ function tryReuseExistingSnapshot(outputPath, snapshotId, records, stats) {
       if (!Array.isArray(check) || check.length === 0 || check[0].quick_check !== 'ok') {
         throw new CorruptedSnapshotError(`Existing catalog database failed quick_check: ${outputPath}`)
       }
-      const meta = existingDb.prepare('SELECT * FROM catalog_metadata WHERE id = 1').get()
+      /** @type {MetadataStatement} */
+      const metadata = existingDb.prepare('SELECT * FROM catalog_metadata WHERE id = 1')
+      const meta = metadata.get()
       if (!meta) throw new CorruptedSnapshotError(`Existing catalog database lacks metadata: ${outputPath}`)
 
       if (meta.snapshot_id === snapshotId) {
@@ -181,6 +222,8 @@ function tryReuseExistingSnapshot(outputPath, snapshotId, records, stats) {
   return null
 }
 
+/** @param {Database} db */
+/** @param {Database} db */
 function initCatalogSchema(db) {
   sqlitePragma(db, 'journal_mode = WAL')
   sqlitePragma(db, 'synchronous = OFF')
@@ -269,12 +312,15 @@ function initCatalogSchema(db) {
   `)
 }
 
+/** @param {string | null | undefined} d */
 function parseUnixDate(d) {
   if (!d) return 0
   const ms = Date.parse(d)
   return Number.isFinite(ms) ? ms : 0
 }
 
+/** @param {CatalogRecord} parsed @param {string} owner @param {string} repoName */
+/** @param {SnapshotRecord} parsed @param {string} owner @param {string} repoName */
 function extractFtsText(parsed, owner, repoName) {
   const textParts = [
     repoName,
@@ -288,16 +334,19 @@ function extractFtsText(parsed, owner, repoName) {
   return textParts.filter((v) => typeof v === 'string' && v.trim().length > 0).join(' ')
 }
 
+/** @template T @param {T | null | undefined} val @returns {T | null} */
 function getNullable(val) {
   if (val === undefined) return null
   return val
 }
 
+/** @param {number | null | undefined} val */
 function getNum(val) {
   if (typeof val === 'number') return val
   return 0
 }
 
+/** @param {string | null | undefined} description @returns {[number, number]} */
 function calcDescMetrics(description) {
   if (!description) return [0, 0]
   const len = description.trim().length
@@ -305,11 +354,13 @@ function calcDescMetrics(description) {
   return [1, len >= 40 ? 2 : 1]
 }
 
+/** @param {number | null | undefined} pluginsCount @param {number} stars @returns {[number | null, number]} */
 function calcPluginMetrics(pluginsCount, stars) {
   if (typeof pluginsCount !== 'number') return [null, 0]
   return [pluginsCount, pluginsCount * Math.log10(stars + 10)]
 }
 
+/** @param {CatalogRecord} parsed @param {number} sourceOrder @param {number} isCanonical @param {string} canonicalKey @param {string} recordJson @returns {import('bun:sqlite').SQLQueryBindings[]} */
 function extractRepoRowParams(parsed, sourceOrder, isCanonical, canonicalKey, recordJson) {
   const stars = getNum(parsed.stargazers_count)
   const [pluginsCount, pluginSignal] = calcPluginMetrics(parsed.plugins_count, stars)
@@ -348,6 +399,7 @@ function extractRepoRowParams(parsed, sourceOrder, isCanonical, canonicalKey, re
   ]
 }
 
+/** @param {Database} db @param {Iterable<CatalogRecord | string>} records @param {CatalogFingerprintHasher} hasher */
 function populateRepositories(db, records, hasher) {
   const insertRepo = db.prepare(`
     INSERT INTO repositories (
@@ -371,6 +423,7 @@ function populateRepositories(db, records, hasher) {
     for (const record of records) {
       const sourceOrder = recordCount++
       const recordJson = typeof record === 'string' ? record : JSON.stringify(record)
+      /** @type {SnapshotRecord} */
       const parsed = typeof record === 'string' ? JSON.parse(record) : record
 
       hasher.updateRecord(recordJson)
@@ -417,6 +470,7 @@ function populateRepositories(db, records, hasher) {
   return { recordCount, canonicalCount, pluginsCountTotal }
 }
 
+/** @param {Database} db @param {readonly StatRecord[]} stats */
 function populateStatistics(db, stats) {
   const insertStat = db.prepare('INSERT INTO statistics (id, date, size, source_order) VALUES (?, ?, ?, ?)')
   let statsCount = 0
@@ -429,6 +483,7 @@ function populateStatistics(db, stats) {
   return statsCount
 }
 
+/** @param {Database} db */
 function calculateDenseRanksAndIndexes(db) {
   db.exec(`
     CREATE TEMP TABLE calculated_ranks AS
@@ -473,6 +528,7 @@ function calculateDenseRanksAndIndexes(db) {
   `)
 }
 
+/** @param {Database} db @param {string} stagingPath */
 function verifyAndCloseDatabase(db, stagingPath) {
   const integrityCheck = sqlitePragma(db, 'integrity_check')
   if (!Array.isArray(integrityCheck) || integrityCheck[0]?.integrity_check !== 'ok') {
@@ -506,7 +562,7 @@ export function buildPublicCatalog(input, outputPath) {
   try {
     mkdirSync(lockPath)
   } catch (error) {
-    if (error.code === 'EEXIST') {
+    if (error instanceof Error && 'code' in error && error.code === 'EEXIST') {
       throw new SnapshotBuildLockedError(`Catalog snapshot build already in progress: ${outputPath}`)
     }
     throw error
@@ -519,6 +575,7 @@ export function buildPublicCatalog(input, outputPath) {
   }
 }
 
+/** @param {import('./index.d.ts').SnapshotInput} input @param {string} outputPath */
 function buildUnderLock(input, outputPath) {
   const existingManifest = tryReuseExistingSnapshot(
     outputPath, input.snapshotId, input.records, input.stats
@@ -527,7 +584,8 @@ function buildUnderLock(input, outputPath) {
 
   const stagingPath = `${outputPath}.staging.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}.sqlite`
 
-  let db
+  /** @type {Database | null} */
+  let db = null
   try {
     db = openSqliteDatabase(stagingPath)
     initCatalogSchema(db)

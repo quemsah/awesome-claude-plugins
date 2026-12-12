@@ -1,4 +1,12 @@
-export * from './build.js'
-export * from './read.js'
-export * from './fingerprint.js'
-export * from './errors.js'
+export { SCHEMA_VERSION, GENERATOR_VERSION, buildPublicCatalog } from './build.js'
+export { SUPPORTED_SCHEMA_VERSION, openPublicCatalog } from './read.js'
+export { calculateCatalogFingerprint, createCatalogFingerprintHasher } from './fingerprint.js'
+export {
+  CatalogSnapshotError,
+  IncompatibleSchemaError,
+  CorruptedSnapshotError,
+  SnapshotMismatchError,
+  SnapshotBuildLockedError,
+  InvalidSnapshotInputError,
+  MarkdownPathCollisionError,
+} from './errors.js'

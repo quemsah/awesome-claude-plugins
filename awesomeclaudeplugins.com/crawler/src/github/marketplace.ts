@@ -11,7 +11,7 @@ export {
 } from '@awesome-claude-plugins/catalog-contract'
 export type Marketplace = { plugins: unknown[] }
 
-export const MARKETPLACE_INVALID_CONTENT_CACHE_VERSION = 9
+export const MARKETPLACE_INVALID_CONTENT_CACHE_VERSION = 10
 export const MARKETPLACE_PARSER_VERSION = 5
 
 export function parseMarketplace(value: unknown): Marketplace {

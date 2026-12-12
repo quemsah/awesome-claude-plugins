@@ -3,6 +3,7 @@
  * @param {import('bun:sqlite').Database} db
  * @param {string} source
  * @param {{ simple?: boolean }} [options]
+ * @returns {unknown}
  */
 export function sqlitePragma(db, source, options) {
   if (/^\s*[a-z_]+\s*=/i.test(source)) {
@@ -11,5 +12,10 @@ export function sqlitePragma(db, source, options) {
   }
 
   const rows = db.query(`PRAGMA ${source}`).all()
-  return options?.simple ? (rows[0] ? Object.values(rows[0])[0] : undefined) : rows
+  if (!options?.simple) return rows
+  const firstRow = rows[0]
+  if (firstRow === undefined || firstRow === null || typeof firstRow !== 'object' || Array.isArray(firstRow)) {
+    return undefined
+  }
+  return Object.values(firstRow)[0]
 }
