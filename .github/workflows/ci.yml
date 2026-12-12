@@ -37,6 +37,7 @@ jobs:
             app:
               - 'awesomeclaudeplugins.com/ui/**'
               - 'awesomeclaudeplugins.com/shared/**'
+              - 'awesomeclaudeplugins.com/scripts/**'
               - 'awesomeclaudeplugins.com/package.json'
               - 'awesomeclaudeplugins.com/scripts/**'
               - 'awesomeclaudeplugins.com/bun.lock'
@@ -99,6 +100,10 @@ jobs:
 
       - name: Run shared package linter
         run: bun run lint:shared
+        working-directory: awesomeclaudeplugins.com
+
+      - name: Run workspace scripts linter
+        run: bun run lint:scripts
         working-directory: awesomeclaudeplugins.com
 
       - name: Build and verify catalog SQLite snapshot

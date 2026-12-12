@@ -1,15 +1,19 @@
 staged_files=$(git diff --cached --name-only --no-renames) || exit 1
 
-shared_tooling_pattern='awesomeclaudeplugins\.com/(package\.json|bun\.lock|bunfig\.toml|\.bun-version|\.npmrc)'
+workspace_tooling_pattern='awesomeclaudeplugins\.com/(package\.json|bun\.lock|bunfig\.toml|\.bun-version|\.npmrc|scripts/)'
 
-if printf '%s\n' "$staged_files" | grep -Eq "^awesomeclaudeplugins\.com/(ui|shared)/|^$shared_tooling_pattern"; then
+if printf '%s\n' "$staged_files" | grep -Eq "^awesomeclaudeplugins\.com/(ui|shared)/|^$workspace_tooling_pattern"; then
   bun run --cwd awesomeclaudeplugins.com/ui lint || exit $?
 fi
 
-if printf '%s\n' "$staged_files" | grep -Eq "^awesomeclaudeplugins\.com/(crawler|shared)/|^$shared_tooling_pattern"; then
+if printf '%s\n' "$staged_files" | grep -Eq "^awesomeclaudeplugins\.com/(crawler|shared)/|^$workspace_tooling_pattern"; then
   bun run --cwd awesomeclaudeplugins.com/crawler lint || exit $?
 fi
 
-if printf '%s\n' "$staged_files" | grep -Eq "^awesomeclaudeplugins\.com/shared/|^$shared_tooling_pattern"; then
+if printf '%s\n' "$staged_files" | grep -Eq "^awesomeclaudeplugins\.com/shared/|^$workspace_tooling_pattern"; then
   bun run --cwd awesomeclaudeplugins.com lint:shared || exit $?
+fi
+
+if printf '%s\n' "$staged_files" | grep -Eq "^$workspace_tooling_pattern"; then
+  bun run --cwd awesomeclaudeplugins.com lint:scripts || exit $?
 fi
