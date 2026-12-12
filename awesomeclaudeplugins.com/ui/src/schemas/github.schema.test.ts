@@ -118,15 +118,15 @@ it('rejects malformed, insecure, credential-bearing and noncanonical repository 
 
 it('rejects inconsistent owner links but accepts case-insensitive repository identities', () => {
   for (const htmlUrl of ['https://github.com/different-owner', 'https://github.com/example-owner/extra', 'not-a-url']) {
-    expect(
-      GitHubRepositorySchema.safeParse({ ...validRepository, owner: { ...validRepository.owner, html_url: htmlUrl } }).success,
-    ).toBe(false)
+    expect(GitHubRepositorySchema.safeParse({ ...validRepository, owner: { ...validRepository.owner, html_url: htmlUrl } }).success).toBe(
+      false
+    )
   }
   expect(
     GitHubRepositorySchema.safeParse({
       ...validRepository,
       html_url: 'https://github.com/EXAMPLE-OWNER/EXAMPLE-REPO',
       owner: { ...validRepository.owner, html_url: 'https://github.com/EXAMPLE-OWNER' },
-    }).success,
+    }).success
   ).toBe(true)
 })
