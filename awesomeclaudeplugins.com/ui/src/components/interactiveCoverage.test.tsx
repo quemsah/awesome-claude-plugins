@@ -321,7 +321,10 @@ it('shows invalid manifest entries while keeping valid plugins available', async
       : Response.json({
           name: 'catalog',
           owner: { name: 'team' },
-          plugins: [{ name: 'reviewer', source: './reviewer' }, { name: '', source: './invalid' }],
+          plugins: [
+            { name: 'reviewer', source: './reviewer' },
+            { name: '', source: './invalid' },
+          ],
         })
   )
   await render(repoPage())
