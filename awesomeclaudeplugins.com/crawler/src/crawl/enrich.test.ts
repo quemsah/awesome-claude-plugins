@@ -1070,7 +1070,9 @@ it('falls back to REST without negative-caching a stale metadata OID when the Gr
     }),
   }
 
-  const counts = await enrichRepositories(db, client, 'crawl-1')
+  const log = vi.fn()
+  const counts = await enrichRepositories(db, client, 'crawl-1', undefined, undefined, log)
+  expect(log).toHaveBeenCalledWith(expect.objectContaining({ event: 'crawl.marketplace_oid_changed_during_read', marketplaceOid: metadataOid, contentOid, fallback: 'REST' }))
 
   expect(counts).toMatchObject({ updated: 1, conclusive: 1, warnings: 0 })
   expect(getMarketplace).toHaveBeenCalledOnce()
@@ -1825,7 +1827,9 @@ it('splits a timed-out marketplace GraphQL batch before falling back to REST', a
     noteRetry,
   }
 
-  const counts = await enrichRepositories(db, client, 'crawl-1')
+  const log = vi.fn()
+  const counts = await enrichRepositories(db, client, 'crawl-1', undefined, undefined, log)
+  expect(log).toHaveBeenCalledWith(expect.objectContaining({ event: 'crawl.graphql_marketplace_batch_fallback', fallback: 'split', batchSize: 2 }))
 
   expect(counts).toMatchObject({ updated: 2, conclusive: 2, warnings: 0 })
   expect(getMarketplaceBlobsByNodeId.mock.calls.map(([nodeIds]) => nodeIds)).toEqual([['node-one', 'node-two'], ['node-one'], ['node-two']])
@@ -2096,7 +2100,9 @@ it('falls back to per-repository REST when a small GraphQL batch fails', async (
     getRepositoriesByNodeId: async () => ({ kind: 'temporary-error' as const, status: 503, reason: 'temporary' }),
   }
 
-  const counts = await enrichRepositories(db, client, 'crawl-1')
+  const log = vi.fn()
+  const counts = await enrichRepositories(db, client, 'crawl-1', undefined, undefined, log)
+  expect(log).toHaveBeenCalledWith(expect.objectContaining({ event: 'crawl.graphql_batch_fallback', fallback: 'REST', status: 503 }))
 
   expect(counts).toMatchObject({ updated: 1, unchangedOnError: 0, warnings: 0, conclusive: 1 })
   expect(getRepository).toHaveBeenCalledWith('team', 'repo', undefined, { maxAttempts: 1 })
@@ -2568,7 +2574,9 @@ it('aborts on fatal reader errors while retaining earlier per-row updates', asyn
     return { kind: 'found', data: githubRepo(owner, name) }
   })
 
-  await expect(enrichRepositories(db, client, 'crawl-1')).rejects.toBeInstanceOf(GitHubFatalError)
+  const log = vi.fn()
+  await expect(enrichRepositories(db, client, 'crawl-1', undefined, undefined, log)).rejects.toBeInstanceOf(GitHubFatalError)
+  expect(log).toHaveBeenCalledWith(expect.objectContaining({ event: 'crawl.request_failed', request: 'GET /repos/team/second', status: 401 }))
   expect(db.prepare('SELECT owner FROM repositories WHERE id = ?').get(first)).toEqual({ owner: 'team' })
   expect(db.prepare('SELECT owner FROM repositories WHERE id = ?').get(second)).toEqual({ owner: null })
   expect(getRun(db, 'crawl-1')).toMatchObject({ phase: 'enrichment', phase_total: 2, phase_processed: 1 })
@@ -3371,7 +3379,15 @@ function graphQLFallbackReader(nodeId: string, marketplace: () => Promise<RepoRe
     ...reader(undefined, marketplace),
     getRepositoriesByNodeId: async () => ({
       kind: 'found',
-      data: [{ ...githubRepo('team', 'repo'), node_id: nodeId, marketplace_oid: 'b'.repeat(40) }],
+      data: [
+        {
+          ...githubRepo('team', 'repo'),
+          node_id: nodeId,
+          marketplace_oid: 'b'.repeat(40),
+          marketplace_byte_size: 100,
+          marketplace_is_binary: false,
+        },
+      ],
       rateLimit: coverageRateLimit,
     }),
   }
@@ -3384,12 +3400,14 @@ it.each(['metadata', 'blob', 'rest'] as const)('reports fatal GraphQL enrichment
   const fatal = async (): Promise<never> => {
     throw new GitHubFatalError('bad credentials', 401)
   }
-  const client = graphQLFallbackReader(nodeId, fatal)
+  const marketplace = vi.fn(fatal)
+  const client = graphQLFallbackReader(nodeId, marketplace)
   if (boundary === 'metadata') client.getRepositoriesByNodeId = fatal
   if (boundary === 'blob') client.getMarketplaceBlobsByNodeId = fatal
   const log = vi.fn()
   await expect(enrichRepositories(db, client, 'crawl-1', undefined, undefined, log)).rejects.toBeInstanceOf(GitHubFatalError)
   expect(log).toHaveBeenCalledWith(expect.objectContaining({ event: 'crawl.request_failed', category: 'github_fatal_error', status: 401 }))
+  expect(marketplace).toHaveBeenCalledTimes(boundary === 'rest' ? 1 : 0)
   expect(db.prepare('SELECT owner FROM repositories WHERE id = ?').get(id)).toEqual({ owner: null })
 })
 
