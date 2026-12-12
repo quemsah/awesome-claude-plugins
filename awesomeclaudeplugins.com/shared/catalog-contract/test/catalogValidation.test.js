@@ -10,7 +10,7 @@ import {
   parseGitHubRepositoryUrl,
   parseStandalonePlugin,
   StandalonePluginFormatError,
-} from '@awesome-claude-plugins/catalog-contract'
+} from '../src/index.js'
 
 it('validates owner and repository URLs without accepting extra paths or other hosts', () => {
   expect(parseGitHubOwnerUrl('https://github.com/Octocat')).toBe('Octocat')
@@ -53,7 +53,7 @@ it('identifies the exact invalid marketplace source field', () => {
     [{ source: 'github', repo: 'owner/repo', ref: '' }, 'ref'],
     [{ source: 'github', repo: 'owner/repo', commit: 'abc' }, 'commit'],
     [{ source: 'github', repo: 'owner/repo', sha: 'not-hex' }, 'sha'],
-  ] as const
+  ]
   for (const [source, field] of cases) {
     expect(isValidSource(source)).toBe(false)
     expect(getMarketplacePluginIssue({ name: 'valid-plugin', source })?.path).toEqual(['source', field])
