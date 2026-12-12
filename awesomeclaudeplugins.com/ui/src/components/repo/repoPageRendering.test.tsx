@@ -7,6 +7,9 @@ import { BackToRepositoriesLink } from './BackToRepositoriesLink.tsx'
 import { RepoPageClient } from './RepoPageClient.tsx'
 import RepoStructuredData from './RepoStructuredData.tsx'
 
+const JSON_LD_SCRIPT_PATTERN = /<script type="application\/ld\+json">([^<]*)<\/script>/g
+const SCRIPT_OPEN_PATTERN = /<script\b/g
+
 const repo = GitHubRepositorySchema.parse({
   default_branch: 'main',
   html_url: 'https://github.com/example/review-tools',
@@ -42,12 +45,10 @@ it('renders a safe back link without requiring browser storage', () => {
 it('renders repository structured data as JSON-LD without raw markup injection', () => {
   const description = 'Review <tools> </script><script>alert("injected")</script>'
   const markup = renderToStaticMarkup(createElement(RepoStructuredData, { description, repo }))
-  const scripts = [...markup.matchAll(/<script type="application\/ld\+json">([^<]*)<\/script>/g)]
+  const scripts = [...markup.matchAll(JSON_LD_SCRIPT_PATTERN)]
   expect(scripts).toHaveLength(2)
-  expect(markup.match(/<script\b/g)).toHaveLength(2)
+  expect(markup.match(SCRIPT_OPEN_PATTERN)).toHaveLength(2)
   expect(markup).not.toContain(description)
-  const nodes = scripts.map((match) => JSON.parse(match[1] ?? ''))
-  expect(nodes).toContainEqual(
-    expect.objectContaining({ '@type': 'SoftwareSourceCode', name: 'review-tools', description })
-  )
+  const nodes: unknown[] = scripts.map((match) => JSON.parse(match[1] ?? ''))
+  expect(nodes).toContainEqual(expect.objectContaining({ '@type': 'SoftwareSourceCode', name: 'review-tools', description }))
 })
