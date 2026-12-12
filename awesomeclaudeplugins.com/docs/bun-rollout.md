@@ -4,9 +4,9 @@ Keep both services on Railpack and keep the existing root directory `/awesomecla
 
 ## Required before merging/deploying
 
-- Wait for CI and both catalog A/B jobs to pass. Baseline selects Node only while its `.nvmrc` exists; later comparisons use Bun on both sides.
+- Wait for CI and both catalog A/B jobs to pass. Both baseline and candidate now use Bun; comparisons against pre-migration revisions require the historical workflow.
 - Check that the crawler is idle and stop scheduled/manual runs during the cutover. Take a verified backup of the existing `/data` volume and retain the previous successful Railway deployment for rollback.
-- Using the currently deployed Node runtime, inspect the existing database read-only (e.g. SQLite CLI or the existing `better-sqlite3` dependency). The following queries must return no rows before switching runtimes:
+- Inspect the existing database read-only (e.g. using the SQLite CLI or the currently deployed runtime). The following queries must return no rows before switching runtimes:
 
 ```sql
 SELECT run_id, status, pending_commit_sha FROM runs

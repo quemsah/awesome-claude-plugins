@@ -179,8 +179,8 @@ if (values.baseline || values.candidate) {
     const rssAfterSecondMiB = sample()
     const report = {
       label: values.label,
-      runtime: typeof Bun === 'undefined' ? 'node' : 'bun',
-      runtimeVersion: typeof Bun === 'undefined' ? process.version : Bun.version,
+      runtime: 'bun',
+      runtimeVersion: Bun.version,
       first,
       firstResponseMs,
       secondResponseMs,

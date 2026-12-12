@@ -12,11 +12,7 @@ runs:
         cd ../../..
         if [ -f baseline/awesomeclaudeplugins.com/ui/scripts/prepare-catalog.mjs ]; then
           cd baseline/awesomeclaudeplugins.com/ui
-          if [[ -f ../.nvmrc ]]; then
-            node scripts/prepare-catalog.mjs
-          else
-            bun scripts/prepare-catalog.mjs
-          fi
+          bun scripts/prepare-catalog.mjs
         elif [ -f baseline/awesomeclaudeplugins.com/ui/src/data/repos.json ]; then
           cd candidate/awesomeclaudeplugins.com/ui
           bun scripts/prepare-catalog.mjs --source ../../../baseline/awesomeclaudeplugins.com/ui/src/data --output ../../../baseline/awesomeclaudeplugins.com/ui/src/data/catalog.sqlite

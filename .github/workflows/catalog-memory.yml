@@ -17,15 +17,6 @@ on:
       - 'awesomeclaudeplugins.com/ui/scripts/benchmark-catalog-memory.test.mjs'
       - 'awesomeclaudeplugins.com/ui/package.json'
   workflow_dispatch:
-    inputs:
-      comparison:
-        description: 'Use the migration improvement gate only for the dedicated migration A/B test'
-        required: true
-        default: regression
-        type: choice
-        options:
-          - regression
-          - migration
 
 permissions:
   contents: read
@@ -48,11 +39,6 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           path: candidate
           persist-credentials: false
-      - name: Setup Node for a legacy baseline
-        if: hashFiles('baseline/awesomeclaudeplugins.com/.nvmrc') != ''
-        uses: actions/setup-node@395ad3262231945c25e8478fd5baf05154b1d79f # v6.1.0
-        with:
-          node-version-file: baseline/awesomeclaudeplugins.com/.nvmrc
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
@@ -117,9 +103,7 @@ jobs:
           for iteration in 1 2 3; do
             (
               cd baseline/awesomeclaudeplugins.com/ui
-              runtime=(bun)
-              if [[ -f ../.nvmrc ]]; then runtime=(node --expose-gc); fi
-              "${runtime[@]}" "$GITHUB_WORKSPACE/candidate/awesomeclaudeplugins.com/ui/scripts/benchmark-catalog-memory.mjs" \
+              bun "$GITHUB_WORKSPACE/candidate/awesomeclaudeplugins.com/ui/scripts/benchmark-catalog-memory.mjs" \
                 --label main --out "$GITHUB_WORKSPACE/memory-results/main-$iteration.json"
             )
             (
@@ -129,17 +113,10 @@ jobs:
             )
           done
       - name: Publish RSS comparison
-        env:
-          MIGRATION_COMPARISON: ${{ github.event_name == 'workflow_dispatch' && inputs.comparison == 'migration' }}
         run: |
-          args=(
-            --baseline memory-results/main-1.json,memory-results/main-2.json,memory-results/main-3.json
+          bun candidate/awesomeclaudeplugins.com/ui/scripts/benchmark-catalog-memory.mjs \
+            --baseline memory-results/main-1.json,memory-results/main-2.json,memory-results/main-3.json \
             --candidate memory-results/pr-1.json,memory-results/pr-2.json,memory-results/pr-3.json
-          )
-          if [[ "$MIGRATION_COMPARISON" == "true" ]]; then
-            args+=(--require-import-improvement)
-          fi
-          bun candidate/awesomeclaudeplugins.com/ui/scripts/benchmark-catalog-memory.mjs "${args[@]}"
       - name: Upload raw measurements
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -166,11 +143,6 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           path: candidate
           persist-credentials: false
-      - name: Setup Node for a legacy baseline
-        if: hashFiles('baseline/awesomeclaudeplugins.com/.nvmrc') != ''
-        uses: actions/setup-node@395ad3262231945c25e8478fd5baf05154b1d79f # v6.1.0
-        with:
-          node-version-file: baseline/awesomeclaudeplugins.com/.nvmrc
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
@@ -185,13 +157,7 @@ jobs:
         uses: ./candidate/.github/actions/prepare-catalog-snapshots
       - name: Build baseline production Next.js
         working-directory: baseline/awesomeclaudeplugins.com
-        shell: bash
-        run: |
-          if [[ -f .nvmrc ]]; then
-            npm --prefix ui run build
-          else
-            bun run build:ui
-          fi
+        run: bun run build:ui
         env:
           NEXT_TELEMETRY_DISABLED: '1'
           GITHUB_API_URL: http://127.0.0.1:3100
@@ -208,11 +174,9 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p coldstart-results
-          baseline_runtime=bun
-          if [[ -f baseline/awesomeclaudeplugins.com/.nvmrc ]]; then baseline_runtime=node; fi
           for first in api home search; do
             for iteration in 1 2 3; do
-              "$baseline_runtime" candidate/awesomeclaudeplugins.com/ui/scripts/benchmark-catalog-coldstart.mjs \
+              bun candidate/awesomeclaudeplugins.com/ui/scripts/benchmark-catalog-coldstart.mjs \
                 --cwd baseline/awesomeclaudeplugins.com/ui --label baseline \
                 --first "$first" --out "coldstart-results/baseline-$first-$iteration.json"
               bun candidate/awesomeclaudeplugins.com/ui/scripts/benchmark-catalog-coldstart.mjs \
