@@ -39,11 +39,11 @@ The fixed minimums are in `scripts/coverage-thresholds.json`.
 
 | Scope | Minimum | Source roots | Job |
 | --- | ---: | --- | --- |
-| Crawler | 85% | `crawler/src`, `crawler/scripts` | crawler |
-| Frontend overall | 56.3% (target 75%) | `ui/src` | app |
-| Frontend business logic | 85% | `ui/src/lib`, `ui/src/hooks`, `ui/src/schemas`, `ui/src/app/api` | app |
+| Crawler | 90% | `crawler/src`, `crawler/scripts` | crawler |
+| Frontend overall | 90% | `ui/src` | app |
+| Frontend business logic | 90% | `ui/src/lib`, `ui/src/hooks`, `ui/src/schemas`, `ui/src/app/api` | app |
 | Shared packages | 90% | both shared package source roots | app |
 
 The gate uses the existing LCOV reports, normalizes paths, restricts to eligible tracked files and unions unique file/line pairs across suites (a line is covered if any suite hits it). The shared gate deliberately uses only the app job's UI and catalog-snapshot reports so it does not depend on cross-job uploads; both shared packages must be represented. Frontend scripts are not frontend application code. Thresholds compare exact counts before display rounding. Missing and zero-hit files are separately reported; unmeasured files do not have known executable line counts and are not independently blocking. Thus the gate is measured-line coverage, not a whole-inventory guarantee. Empty scopes fail closed. Partial test runs preserve existing reporting and do not evaluate the gate; successful steps with missing or malformed reports still fail. Path-skipped jobs do not run the gate.
 
-The first CI run of PR #481 measured 2706/4805 frontend lines (56.316%), 87.2% frontend business logic, 91.9% shared and 88.8% crawler. The frontend overall blocking floor is 56.3% (rounded down), with an explicit 75% target shown in the summary. Increase the floor in a follow-up when meaningful tests reach the target. All other owner-selected thresholds remain blocking. Never lower the floor automatically or change exclusions to pass. No branch protection, function or branch gate, base-commit retest or new runtime dependency is introduced.
+The first CI run of PR #481 measured 2706/4805 frontend lines (56.316%), 87.2% frontend business logic, 91.9% shared and 88.8% crawler. All four scopes now require at least 90% measured line coverage. This is an owner-selected target, not a verified current baseline; CI will fail below it. Achieve the thresholds with meaningful tests before merging. Never lower the floor automatically or change exclusions to pass. No branch protection, function or branch gate, base-commit retest or new runtime dependency is introduced.
