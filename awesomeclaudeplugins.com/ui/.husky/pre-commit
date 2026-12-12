@@ -19,6 +19,7 @@ run_lint_if_staged() {
 run_lint_if_staged awesomeclaudeplugins.com/ui lint \
   ':(glob)awesomeclaudeplugins.com/ui/**' \
   ':(glob)awesomeclaudeplugins.com/shared/**' \
+  awesomeclaudeplugins.com/biome.base.json \
   awesomeclaudeplugins.com/package.json \
   awesomeclaudeplugins.com/bun.lock \
   awesomeclaudeplugins.com/bunfig.toml \
@@ -29,6 +30,7 @@ run_lint_if_staged awesomeclaudeplugins.com/ui lint \
 run_lint_if_staged awesomeclaudeplugins.com/crawler lint \
   ':(glob)awesomeclaudeplugins.com/crawler/**' \
   ':(glob)awesomeclaudeplugins.com/shared/**' \
+  awesomeclaudeplugins.com/biome.base.json \
   awesomeclaudeplugins.com/package.json \
   awesomeclaudeplugins.com/bun.lock \
   awesomeclaudeplugins.com/bunfig.toml \
@@ -38,6 +40,7 @@ run_lint_if_staged awesomeclaudeplugins.com/crawler lint \
 
 run_lint_if_staged awesomeclaudeplugins.com lint:shared \
   ':(glob)awesomeclaudeplugins.com/shared/**' \
+  awesomeclaudeplugins.com/biome.base.json \
   awesomeclaudeplugins.com/package.json \
   awesomeclaudeplugins.com/bun.lock \
   awesomeclaudeplugins.com/bunfig.toml \
@@ -46,6 +49,7 @@ run_lint_if_staged awesomeclaudeplugins.com lint:shared \
   ':(glob)awesomeclaudeplugins.com/scripts/**'
 
 run_lint_if_staged awesomeclaudeplugins.com lint:scripts \
+  awesomeclaudeplugins.com/biome.base.json \
   awesomeclaudeplugins.com/package.json \
   awesomeclaudeplugins.com/bun.lock \
   awesomeclaudeplugins.com/bunfig.toml \

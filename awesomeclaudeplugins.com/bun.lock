@@ -34,6 +34,9 @@
     "shared/catalog-snapshot": {
       "name": "@awesome-claude-plugins/catalog-snapshot",
       "version": "0.1.0",
+      "dependencies": {
+        "@awesome-claude-plugins/catalog-contract": "workspace:*",
+      },
     },
     "ui": {
       "name": "awesome-claude-plugins",
