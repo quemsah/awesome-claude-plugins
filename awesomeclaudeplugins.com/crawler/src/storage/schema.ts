@@ -1,7 +1,7 @@
 import type { Database } from 'bun:sqlite'
 import { sqlitePragma } from '@awesome-claude-plugins/catalog-snapshot/sqlitePragma'
 
-const schemaVersion = 25
+const schemaVersion = 26
 
 function createSchema(db: Database): void {
   db.exec(`
@@ -517,6 +517,48 @@ function migrateTo25(db: Database): void {
   `)
 }
 
+function migrateTo26(db: Database): void {
+  if (!hasRepoColumn(db, 'pending_since')) db.exec('ALTER TABLE repositories ADD COLUMN pending_since TEXT')
+  if (!hasRepoColumn(db, 'pending_since_estimated'))
+    db.exec('ALTER TABLE repositories ADD COLUMN pending_since_estimated INTEGER NOT NULL DEFAULT 0 CHECK(pending_since_estimated IN (0, 1))')
+  if (!hasRepoColumn(db, 'plugin_manifest_failed_etag')) db.exec('ALTER TABLE repositories ADD COLUMN plugin_manifest_failed_etag TEXT')
+  if (!hasRepoColumn(db, 'plugin_manifest_failed_parser_version'))
+    db.exec('ALTER TABLE repositories ADD COLUMN plugin_manifest_failed_parser_version INTEGER CHECK(plugin_manifest_failed_parser_version >= 1)')
+  if (!hasRepoColumn(db, 'plugin_manifest_failed_checked_at')) db.exec('ALTER TABLE repositories ADD COLUMN plugin_manifest_failed_checked_at TEXT')
+
+  if (hasRepoColumn(db, 'plugins_count')) {
+    // The true entry time of an already-pending legacy row cannot be recovered.
+    // Its age is a lower bound starting at this migration, not its discovery date.
+    db.exec(`
+      UPDATE repositories
+      SET pending_since = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), pending_since_estimated = 1
+      WHERE plugins_count IS NULL AND pending_since IS NULL;
+      CREATE TRIGGER IF NOT EXISTS repositories_pending_since_after_insert
+      AFTER INSERT ON repositories WHEN NEW.plugins_count IS NULL
+      BEGIN
+        UPDATE repositories SET
+          pending_since = CASE WHEN julianday(NEW.createdAt) IS NOT NULL THEN NEW.createdAt
+            ELSE strftime('%Y-%m-%dT%H:%M:%fZ', 'now') END,
+          pending_since_estimated = CASE WHEN julianday(NEW.createdAt) IS NULL THEN 1 ELSE 0 END
+        WHERE id = NEW.id;
+      END;
+      CREATE TRIGGER IF NOT EXISTS repositories_pending_since_after_update
+      AFTER UPDATE OF plugins_count ON repositories
+      WHEN (OLD.plugins_count IS NULL) != (NEW.plugins_count IS NULL)
+      BEGIN
+        UPDATE repositories SET
+          pending_since = CASE WHEN NEW.plugins_count IS NULL THEN strftime('%Y-%m-%dT%H:%M:%fZ', 'now') ELSE NULL END,
+          pending_since_estimated = 0
+        WHERE id = NEW.id;
+      END;
+    `)
+  }
+  if (db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'run_errors'").get()) {
+    db.exec('CREATE INDEX IF NOT EXISTS run_errors_by_repository ON run_errors(repository_id, id)')
+  }
+  sqlitePragma(db, 'user_version = 26')
+}
+
 // Keep the migration sequence explicit while avoiding a growing chain of conditional branches.
 const migrations: readonly ((db: Database) => void)[] = [
   migrateTo2,
@@ -543,6 +585,7 @@ const migrations: readonly ((db: Database) => void)[] = [
   migrateTo23,
   migrateTo24,
   migrateTo25,
+  migrateTo26,
 ]
 
 function migrateSchema(db: Database, version: number): void {
