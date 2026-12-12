@@ -56,13 +56,22 @@ describe('searchCatalogRepos', () => {
     const plugins = searchCatalogRepos(query, 'plugins-desc', 0, pageSize).repos
 
     for (let index = 1; index < stars.length; index += 1) {
-      expect(stars[index - 1].stargazers_count ?? 0).toBeGreaterThanOrEqual(stars[index].stargazers_count ?? 0)
+      const previous = stars.at(index - 1)
+      const current = stars.at(index)
+      if (!(previous && current)) throw new Error('Expected adjacent repositories in star-sorted results')
+      expect(previous.stargazers_count ?? 0).toBeGreaterThanOrEqual(current.stargazers_count ?? 0)
     }
     for (let index = 1; index < forks.length; index += 1) {
-      expect(forks[index - 1].forks_count ?? 0).toBeGreaterThanOrEqual(forks[index].forks_count ?? 0)
+      const previous = forks.at(index - 1)
+      const current = forks.at(index)
+      if (!(previous && current)) throw new Error('Expected adjacent repositories in fork-sorted results')
+      expect(previous.forks_count ?? 0).toBeGreaterThanOrEqual(current.forks_count ?? 0)
     }
     for (let index = 1; index < plugins.length; index += 1) {
-      expect(pluginSignal(plugins[index - 1])).toBeGreaterThanOrEqual(pluginSignal(plugins[index]))
+      const previous = plugins.at(index - 1)
+      const current = plugins.at(index)
+      if (!(previous && current)) throw new Error('Expected adjacent repositories in plugin-sorted results')
+      expect(pluginSignal(previous)).toBeGreaterThanOrEqual(pluginSignal(current))
     }
   })
 
@@ -89,8 +98,9 @@ describe('searchCatalogRepos', () => {
     for (const { repos, keys } of cases) {
       let sawTie = false
       for (let index = 1; index < repos.length; index += 1) {
-        const left = repos[index - 1]
-        const right = repos[index]
+        const left = repos.at(index - 1)
+        const right = repos.at(index)
+        if (!(left && right)) throw new Error('Expected adjacent repositories in sorted results')
         if (JSON.stringify(keys(left)) !== JSON.stringify(keys(right))) continue
 
         sawTie = true

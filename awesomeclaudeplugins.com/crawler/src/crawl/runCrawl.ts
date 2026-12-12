@@ -202,7 +202,7 @@ async function crawlAndComplete(
     if (!heartbeatRun(db, runId, now())) throw new CrawlError('run_not_active')
   }
   throwIfShutdown(options.signal)
-  const health = await healthCheck(db, reader, runId, heartbeat, now, options.log, { signal: options.signal })
+  const health = await healthCheck(db, reader, runId, heartbeat, now, options.log, options)
   startRunPhase(db, runId, 'discovery', now())
   options.onPhase?.('discovery')
   const acceptedRepositories = () =>
@@ -323,7 +323,8 @@ async function crawlAndComplete(
   const errors = listRunErrors(db, runId)
   const errorCategories: Record<string, number> = {}
   for (const error of errors) {
-    errorCategories[error.error_type] = (Object.hasOwn(errorCategories, error.error_type) ? errorCategories[error.error_type] : 0) + 1
+    const previousCount = Object.hasOwn(errorCategories, error.error_type) ? errorCategories[error.error_type] : undefined
+    errorCategories[error.error_type] = (previousCount ?? 0) + 1
   }
   const warningCount = errors.length + Number(repo.state === 'incomplete')
   if (!completeRun(db, runId, now(), warningCount)) throw new CrawlError('run_not_active')

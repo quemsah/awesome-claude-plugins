@@ -18,6 +18,10 @@ on:
       - 'awesomeclaudeplugins.com/ui/package.json'
   workflow_dispatch:
 
+concurrency:
+  group: catalog-memory-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 

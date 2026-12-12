@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { requiredTestValue } from '../../test/helpers/assertions.js'
 import { updateEnriched, upsertDiscovery } from '../storage/repositories.js'
 import { beginRun, completeRun } from '../storage/runs.js'
 import { initializeSchema } from '../storage/schema.js'
@@ -292,10 +293,21 @@ describe('release pointer recovery', () => {
     return { runId, outputPath, pointerPath, publication, manifest }
   }
 
+  function persistPointerState(runId: string, releasePointer: string | null, artifactUrl: string | null, artifactPath: string | null) {
+    db.prepare('UPDATE artifact_publications SET release_pointer = ?, artifact_url = ?, artifact_path = ? WHERE run_id = ?').run(
+      releasePointer,
+      artifactUrl,
+      artifactPath,
+      runId,
+    )
+    return requiredTestValue(getArtifactPublication(db, runId))
+  }
+
   it('updates a stale stored artifact URL in the pointer file and database', () => {
     const { publication, pointerPath, runId } = fixture()
     const artifactUrl = 'https://example.com/new.sqlite'
-    ensureReleasePointerFile({ pointerPath }, { ...publication, artifact_url: artifactUrl }, db)
+    const stored = persistPointerState(runId, publication.release_pointer, artifactUrl, publication.artifact_path)
+    ensureReleasePointerFile({ pointerPath }, stored, db)
     const pointer = JSON.parse(readFileSync(pointerPath, 'utf8'))
     expect(pointer.artifactUrl).toBe(artifactUrl)
     expect(pointer.snapshotId).toBe(publication.snapshot_id)
@@ -307,7 +319,8 @@ describe('release pointer recovery', () => {
     const { publication, pointerPath, manifest, runId } = fixture()
     const artifactUrl = 'https://example.com/original.sqlite'
     const pointer = writeReleasePointer(manifest, pointerPath, artifactUrl, { releaseId: 7, assetId: 11 })
-    ensureReleasePointerFile({ pointerPath }, { ...publication, release_pointer: '{broken' }, db)
+    const stored = persistPointerState(runId, '{broken', null, publication.artifact_path)
+    ensureReleasePointerFile({ pointerPath }, stored, db)
     expect(JSON.parse(readFileSync(pointerPath, 'utf8'))).toEqual(pointer)
     expect(getArtifactPublication(db, runId)?.artifact_url).toBe(artifactUrl)
     expect(JSON.parse(getArtifactPublication(db, runId)?.release_pointer ?? 'null')).toEqual(pointer)
@@ -317,21 +330,19 @@ describe('release pointer recovery', () => {
     const { publication, pointerPath, manifest, runId } = fixture()
     const previous = writeReleasePointer(manifest, pointerPath, 'https://example.com/old.sqlite')
     const artifactUrl = 'https://example.com/new.sqlite'
-    ensureReleasePointerFile({ pointerPath }, { ...publication, release_pointer: null, artifact_url: artifactUrl }, db)
+    const stored = persistPointerState(runId, null, artifactUrl, publication.artifact_path)
+    ensureReleasePointerFile({ pointerPath }, stored, db)
     const expected = { ...previous, artifactUrl }
     expect(JSON.parse(readFileSync(pointerPath, 'utf8'))).toEqual(expected)
     expect(JSON.parse(getArtifactPublication(db, runId)?.release_pointer ?? 'null')).toEqual(expected)
   })
 
   it.each(['{broken', 'null', '{"snapshotId":"wrong"}'])('reconstructs invalid pointer %s from the actual artifact', (invalid) => {
-    const { publication, pointerPath, manifest, outputPath, runId } = fixture()
+    const { pointerPath, manifest, outputPath, runId } = fixture()
     const artifactUrl = 'https://example.com/recovered.sqlite'
     writeFileSync(pointerPath, invalid)
-    ensureReleasePointerFile(
-      { pointerPath, outputPath },
-      { ...publication, artifact_path: null, release_pointer: invalid, artifact_url: artifactUrl },
-      db,
-    )
+    const stored = persistPointerState(runId, invalid, artifactUrl, null)
+    ensureReleasePointerFile({ pointerPath, outputPath }, stored, db)
     const pointer = JSON.parse(readFileSync(pointerPath, 'utf8'))
     verifyReleasePointer(pointer, manifest)
     expect(pointer.artifactUrl).toBe(artifactUrl)
@@ -339,10 +350,12 @@ describe('release pointer recovery', () => {
   })
 
   it('does not fabricate a pointer when no valid pointer or artifact remains', () => {
-    const { publication, outputPath, pointerPath } = fixture()
+    const { publication, outputPath, pointerPath, runId } = fixture()
     rmSync(outputPath)
-    ensureReleasePointerFile({ pointerPath }, { ...publication, release_pointer: null }, db)
+    const stored = persistPointerState(runId, null, null, publication.artifact_path)
+    ensureReleasePointerFile({ pointerPath }, stored, db)
     expect(existsSync(pointerPath)).toBe(false)
+    expect(getArtifactPublication(db, runId)).toEqual(stored)
   })
 
   it('still writes the pointer when the optional database update fails', () => {

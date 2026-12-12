@@ -43,8 +43,8 @@ export function buildPublicCatalogFromCrawler(db: Database, options: BuildPublic
     records,
     stats: history,
     snapshotId,
-    provenance: options.provenance,
-    createdAt: options.createdAt,
+    ...(options.provenance === undefined ? {} : { provenance: options.provenance }),
+    ...(options.createdAt === undefined ? {} : { createdAt: options.createdAt }),
   }
 
   return buildPublicCatalog(input, options.outputPath)

@@ -395,6 +395,7 @@ function summary(
   const report = counts?.enrichment ?? saved?.enrichment
   const health = counts?.healthCheck ?? saved?.healthCheck
   const categories = errorCategories(errors, counts, saved)
+  const rateBuckets = buckets ?? saved?.rateBuckets
   return {
     runId,
     catalogSize: run?.draft_size ?? listPublishable(db).length,
@@ -404,7 +405,7 @@ function summary(
     ...(report ? { enrichment: report } : {}),
     ...(health ? { healthCheck: health } : {}),
     ...(counts || saved || Object.keys(categories).length ? { errorCategories: categories } : {}),
-    ...((buckets ?? saved?.rateBuckets) ? { rateBuckets: buckets ?? saved?.rateBuckets } : {}),
+    ...(rateBuckets === undefined ? {} : { rateBuckets }),
     ...(saved?.durationMs === undefined ? {} : { durationMs: saved.durationMs }),
     ...(progress ? { progress } : {}),
     problematicRanges: problematicRanges(errors),
@@ -444,6 +445,7 @@ async function notifyFailure(
 }
 
 function guardGit(db: Database, git: GitHubGit, onBlocked: () => void, signal?: AbortSignal): GitHubGit {
+  const uploadReleaseAsset = git.uploadReleaseAsset
   const check = () => {
     if (signal?.aborted) throw new PublicationError('terminated')
     if (getActiveRun(db)) {
@@ -472,14 +474,14 @@ function guardGit(db: Database, git: GitHubGit, onBlocked: () => void, signal?: 
       check()
       return git.isCommitReachable(sha)
     },
-    uploadReleaseAsset: (() => {
-      const uploader = git.uploadReleaseAsset
-      if (!uploader) return undefined
-      return (tagName: string, assetName: string, filePath: string) => {
-        check()
-        return uploader.call(git, tagName, assetName, filePath)
-      }
-    })(),
+    ...(uploadReleaseAsset === undefined
+      ? {}
+      : {
+          uploadReleaseAsset: (tagName: string, assetName: string, filePath: string) => {
+            check()
+            return uploadReleaseAsset.call(git, tagName, assetName, filePath)
+          },
+        }),
   }
 }
 
@@ -538,7 +540,11 @@ export async function executePublish(
         options.signal,
       ),
       runId,
-      { writeEnabled: options.writeEnabled, recover: options.recover, now },
+      {
+        writeEnabled: options.writeEnabled,
+        ...(options.recover === undefined ? {} : { recover: options.recover }),
+        now,
+      },
     )
   } catch (error) {
     const failure = blocked ? new ActiveRunError() : error
@@ -576,16 +582,18 @@ async function crawlAndPrepare(
 ): Promise<{ counts: CrawlSummary; size: number; report: RunReport }> {
   const crawlStartedAt = performance.now()
   const counts = await runCrawl(db, reader, runId, {
-    ranges: options.ranges,
+    ...(options.ranges === undefined ? {} : { ranges: options.ranges }),
     now,
-    signal: options.signal,
-    started: options.started,
-    repositorySearchEnabled: options.repositorySearchEnabled,
-    repositorySearchMaxRequests: options.repositorySearchMaxRequests,
-    reconcileExpiredGaps: options.reconcileExpiredGaps,
-    enrichmentMaxPendingCandidates: options.enrichmentMaxPendingCandidates,
-    readyRefreshMaxCandidates: options.readyRefreshMaxCandidates,
-    log: options.log,
+    ...(options.signal === undefined ? {} : { signal: options.signal }),
+    ...(options.started === undefined ? {} : { started: options.started }),
+    ...(options.repositorySearchEnabled === undefined ? {} : { repositorySearchEnabled: options.repositorySearchEnabled }),
+    ...(options.repositorySearchMaxRequests === undefined ? {} : { repositorySearchMaxRequests: options.repositorySearchMaxRequests }),
+    ...(options.reconcileExpiredGaps === undefined ? {} : { reconcileExpiredGaps: options.reconcileExpiredGaps }),
+    ...(options.enrichmentMaxPendingCandidates === undefined
+      ? {}
+      : { enrichmentMaxPendingCandidates: options.enrichmentMaxPendingCandidates }),
+    ...(options.readyRefreshMaxCandidates === undefined ? {} : { readyRefreshMaxCandidates: options.readyRefreshMaxCandidates }),
+    ...(options.log === undefined ? {} : { log: options.log }),
     onPhase,
   })
   onCrawlComplete(counts)
@@ -890,9 +898,9 @@ export async function executeCrawl(
     }
     const published = await executePublish(db, options.git, runId, {
       now,
-      notifier: options.notifier,
+      ...(options.notifier === undefined ? {} : { notifier: options.notifier }),
       log,
-      signal: options.signal,
+      ...(options.signal === undefined ? {} : { signal: options.signal }),
       writeEnabled: true,
     })
     return { status: 'published', runId, sha: published.sha, report: prepared.report }

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 import { createHash } from 'node:crypto'
+import { requiredTestValue } from '../../test/helpers/assertions.js'
 import { buildRepoDetailsShards, buildSearchIndex } from './splitCatalog.js'
 
 describe('splitCatalog', () => {
@@ -64,12 +65,12 @@ describe('splitCatalog', () => {
   })
 
   it('keeps the first canonical case alias and rejects different paths sharing an ID', () => {
-    const samePath = { ...sampleRepos[0], owner: 'YKDOJO', repo_name: 'CLAUDE-CODE-TIPS', description: 'Wrong alias' }
-    const shards = buildRepoDetailsShards([sampleRepos[0], samePath], 10)
-    expect(JSON.parse(shards['1.json'])['1'].description).toBe('Useful tips for claude')
-    expect(() => buildRepoDetailsShards([sampleRepos[0], { ...sampleRepos[0], owner: 'unrelated' }], 10)).toThrow(
-      'Conflicting repository identity',
-    )
+    const samePath = { ...requiredTestValue(sampleRepos[0]), owner: 'YKDOJO', repo_name: 'CLAUDE-CODE-TIPS', description: 'Wrong alias' }
+    const shards = buildRepoDetailsShards([requiredTestValue(sampleRepos[0]), samePath], 10)
+    expect(JSON.parse(requiredTestValue(shards['1.json']))['1'].description).toBe('Useful tips for claude')
+    expect(() =>
+      buildRepoDetailsShards([requiredTestValue(sampleRepos[0]), { ...requiredTestValue(sampleRepos[0]), owner: 'unrelated' }], 10),
+    ).toThrow('Conflicting repository identity')
   })
 
   it('fingerprints the exact canonical JSON bytes for stale-index detection', () => {
@@ -82,13 +83,13 @@ describe('splitCatalog', () => {
     const shards = buildRepoDetailsShards(sampleRepos, 10)
     expect(Object.keys(shards)).toHaveLength(10)
 
-    const shard1 = JSON.parse(shards['1.json'])
+    const shard1 = JSON.parse(requiredTestValue(shards['1.json']))
     expect(shard1['1']).toBeDefined()
     expect(shard1['1'].description).toBe('Useful tips for claude')
     expect(shard1['1'].plugins).toHaveLength(1)
     expect(shard1['1'].subscribers_count).toBe(5)
 
-    const shard2 = JSON.parse(shards['2.json'])
+    const shard2 = JSON.parse(requiredTestValue(shards['2.json']))
     expect(shard2['2']).toBeDefined()
     expect(shard2['2'].description).toBeNull()
   })

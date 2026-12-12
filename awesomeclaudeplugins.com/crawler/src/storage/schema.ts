@@ -77,7 +77,8 @@ function migrateTo3(db: Database): void {
     run_id: string
     status: string
   }[]
-  if (pending.length > 1 || (pending.length === 1 && pending[0].status !== 'completed')) {
+  const singlePending = pending[0]
+  if (pending.length > 1 || (singlePending !== undefined && singlePending.status !== 'completed')) {
     throw new Error('Cannot migrate ambiguous pending Git publication; reconcile the runs before upgrading')
   }
   db.exec(`

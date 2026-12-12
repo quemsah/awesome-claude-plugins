@@ -55,7 +55,13 @@ function splitFrontmatter(markdown: string) {
     throw new Error(`markdown does not start with a frontmatter block:\n${markdown}`)
   }
 
-  return { frontmatter: frontmatterMatch[1], body: frontmatterMatch[2] }
+  const frontmatter = frontmatterMatch[1]
+  const body = frontmatterMatch[2]
+  if (frontmatter === undefined || body === undefined) {
+    throw new Error(`markdown frontmatter block is incomplete:\n${markdown}`)
+  }
+
+  return { frontmatter, body }
 }
 
 function headingLines(markdown: string) {

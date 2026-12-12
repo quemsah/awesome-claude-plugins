@@ -1,5 +1,6 @@
 import { Database } from 'bun:sqlite'
 import { afterEach, expect, it } from 'bun:test'
+import { requiredTestValue } from '../../test/helpers/assertions.js'
 import {
   historicalWindows,
   repositorySearchQueries,
@@ -44,14 +45,14 @@ it('reports never-run bounded sources without creating checkpoints', () => {
 it('reports incomplete pushed partitions from an older rolling window until resumed', () => {
   const db = database()
   const oldWindow = { field: 'pushed' as const, start: '2026-09-20', end: '2026-10-19' }
-  const oldPartition = ensureRepositorySearchPartition(db, repositorySearchQueries[0].queryId, oldWindow)
+  const oldPartition = ensureRepositorySearchPartition(db, requiredTestValue(repositorySearchQueries[0]).queryId, oldWindow)
   Object.assign(oldPartition, { status: 'incomplete', last_attempt_at: '2026-10-20T12:00:00Z', next_page: 2 })
   saveRepositorySearchPartition(db, oldPartition)
 
   expect(inspect(db, new Date(at)).sources.repo_search).toMatchObject({ freshness: 'incomplete' })
   expect(inspect(db, new Date(at)).sources.repo_search.partitions).toContainEqual(
     expect.objectContaining({
-      queryId: repositorySearchQueries[0].queryId,
+      queryId: requiredTestValue(repositorySearchQueries[0]).queryId,
       partitionKey: oldPartition.partition_key,
       state: 'incomplete',
       nextPage: 2,

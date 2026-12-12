@@ -5,6 +5,7 @@ import { GitHubClient } from '../../src/github/client.js'
 import { readDraftSnapshot } from '../../src/publish/publishRun.js'
 import { executeCrawl } from '../../src/service/execute.js'
 import { initializeSchema } from '../../src/storage/schema.js'
+import { requiredTestValue } from '../helpers/assertions.js'
 
 it.each(['code', 'repository'])('indexes a standalone discovered only through %s search into a validated draft', async (source) => {
   const db = new Database(':memory:')
@@ -79,8 +80,8 @@ it.each(['code', 'repository'])('indexes a standalone discovered only through %s
     expect(repeatSnapshot.reposJson).toBeDefined()
     const repeated = PublishedReposArraySchema.parse(JSON.parse(repeatSnapshot.reposJson ?? '[]'))
     expect(repeated).toHaveLength(1)
-    expect(repeated[0].id).toBe(records[0].id)
-    expect(repeated[0].plugins_count).toBe(1)
+    expect(requiredTestValue(repeated[0]).id).toBe(requiredTestValue(records[0]).id)
+    expect(requiredTestValue(repeated[0]).plugins_count).toBe(1)
   } finally {
     db.close(true)
   }
