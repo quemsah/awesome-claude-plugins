@@ -7,15 +7,8 @@ import fixtureRepos from '../../test/fixtures/repos.json' with { type: 'json' }
 import { RepoList } from './RepoList.tsx'
 
 const onAction = () => {}
-const router = {
-  back: onAction,
-  forward: onAction,
-  hmrRefresh: onAction,
-  prefetch: onAction,
-  push: onAction,
-  refresh: onAction,
-  replace: onAction,
-} as AppRouterInstance
+// RetryButton only reads refresh; keep this render-local stub limited to that contract.
+const router = { refresh: onAction } as AppRouterInstance
 
 function renderRepoList(overrides: Partial<Parameters<typeof RepoList>[0]> = {}): string {
   return renderToStaticMarkup(
