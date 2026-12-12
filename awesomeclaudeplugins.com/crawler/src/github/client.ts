@@ -84,6 +84,7 @@ export type RepoResult<T> =
     }
   | {
       kind: 'invalid-content'
+      etag?: string
       failure: 'invalid-json' | 'invalid-manifest'
       status: number
       reason: string
@@ -388,7 +389,8 @@ function parseGraphQLRateLimit(value: unknown): GraphQLRateLimit {
 function safeEntityTag(value: string | null): string | null {
   if (value === null) return null
   const trimmed = value.trim()
-  return trimmed.length > 0 && trimmed.length <= 512 && !trimmed.includes('\r') && !trimmed.includes('\n') ? trimmed : null
+  // A wildcard or a list in If-None-Match could validate unrelated content.
+  return trimmed.length <= 512 && /^(?:W\/)?"[!#-~\x80-\xff]*"$/.test(trimmed) ? trimmed : null
 }
 
 function retryAfter(headers: Headers, now: number): number | null {
@@ -1328,6 +1330,7 @@ export class GitHubClient implements GitHubReader {
     finalAttempt: boolean,
   ): Promise<ResponseAction<T>> {
     const manifestType = parse === parseStandalonePlugin ? 'plugin' : 'marketplace'
+    const invalidEtag = manifestType === 'plugin' ? safeEntityTag(response.headers.get('etag')) : undefined
     let text: string
     try {
       text = await response.text()
@@ -1352,6 +1355,7 @@ export class GitHubClient implements GitHubReader {
           kind: 'result',
           result: {
             kind: 'invalid-content',
+            ...(invalidEtag ? { etag: invalidEtag } : {}),
             failure: 'invalid-json',
             status: response.status,
             reason: `Invalid ${manifestType} JSON`,
@@ -1381,6 +1385,7 @@ export class GitHubClient implements GitHubReader {
           kind: 'result',
           result: {
             kind: 'invalid-content',
+            ...(invalidEtag ? { etag: invalidEtag } : {}),
             failure: 'invalid-manifest',
             status: response.status,
             reason: error.message,

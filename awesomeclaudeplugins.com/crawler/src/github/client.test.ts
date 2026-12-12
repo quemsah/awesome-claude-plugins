@@ -24,6 +24,17 @@ it('reads and validates a root plugin manifest without marketplace fields', asyn
   expect(new Headers(requests[0].init?.headers).get('if-none-match')).toBe('"plugin"')
 })
 
+it('rejects wildcard validators for invalid plugins and accepts a single weak ETag', async () => {
+  const { client, requests } = harness([
+    new Response('{bad', { headers: { etag: '*' } }),
+    Response.json({ description: 'missing name' }, { headers: { etag: 'W/"bad"' } }),
+  ])
+  const first = await client.getPluginManifest('acme', 'reviewer')
+  expect(first).not.toHaveProperty('etag')
+  expect(await client.getPluginManifest('acme', 'reviewer', '*')).toMatchObject({ kind: 'invalid-content', etag: 'W/"bad"' })
+  expect(new Headers(requests[1].init?.headers).has('if-none-match')).toBe(false)
+})
+
 it('names the standalone manifest in the malformed JSON error', async () => {
   const { client } = harness([new Response('{broken', { status: 200 })])
   expect(await client.getPluginManifest('acme', 'reviewer')).toMatchObject({

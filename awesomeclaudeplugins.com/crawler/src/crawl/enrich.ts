@@ -15,6 +15,7 @@ import { STANDALONE_PLUGIN_PARSER_VERSION } from '../github/standalonePlugin.js'
 import type { Log } from '../logging.js'
 import { recordRejectedCandidate } from '../storage/rejectedCandidates.js'
 import {
+  BLOCKED_REPOSITORY_RECHECK_INTERVAL_MS,
   clearRepositoryBlocked,
   deleteById,
   deleteCanonicalRows,
@@ -53,7 +54,9 @@ export type EnrichmentCounts = {
   pendingQueueBefore: number
   pendingQueueSelected: number
   pendingQueueAfter: number
+  /** Discovery timestamp, not time spent waiting for enrichment. */
   oldestPendingCreatedAt: string | null
+  pendingQueueHealth?: PendingQueueHealth
   knownInvalidSkipped?: number
 }
 
@@ -83,45 +86,154 @@ function selectReadyRefreshIds(db: Database, cursor: number, limit: number): num
   return ids
 }
 
-function selectPendingCandidateIds(db: Database, cursor: number, limit: number): number[] {
+// Use the same identity and strict TTL boundary as isBlockedRepositoryCandidate.
+// Materialize blocked identities once per query instead of scanning them for every pending row.
+const BLOCKED_PENDING = `
+  (COALESCE(r.html_url COLLATE NOCASE IN (
+    SELECT b.html_url FROM repositories b
+    WHERE b.blocked_at IS NOT NULL AND julianday(b.blocked_at) > julianday(?) AND b.html_url IS NOT NULL
+  ), 0) OR COALESCE(r.github_node_id IN (
+    SELECT b.github_node_id FROM repositories b
+    WHERE b.blocked_at IS NOT NULL AND julianday(b.blocked_at) > julianday(?) AND b.github_node_id IS NOT NULL
+  ), 0))
+`
+const KNOWN_INVALID_MARKETPLACE = `
+  r.marketplace_failed_oid IS NOT NULL AND r.marketplace_failed_parser_version IS NOT NULL
+    AND r.marketplace_failed_parser_version = ?
+`
+// A known-invalid standalone manifest has a bounded cooldown, not permanent exclusion.
+// Its parser version and conditional validator are checked again after the cooldown.
+const STANDALONE_INVALID_RECHECK_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000
+const KNOWN_INVALID_STANDALONE = `
+  r.plugin_manifest_failed_parser_version IS NOT NULL AND r.plugin_manifest_failed_parser_version = ?
+    AND COALESCE(julianday(r.plugin_manifest_failed_checked_at) > julianday(?), 0)
+`
+const ACTIVE_PENDING = `
+  r.plugins_count IS NULL AND NOT (${BLOCKED_PENDING}) AND NOT (${KNOWN_INVALID_MARKETPLACE})
+    AND NOT (${KNOWN_INVALID_STANDALONE})
+`
+
+function pendingQueueBindings(at: string): [string, string, number, number, string] {
+  const blockedCutoff = new Date(Date.parse(at) - BLOCKED_REPOSITORY_RECHECK_INTERVAL_MS).toISOString()
+  return [
+    blockedCutoff,
+    blockedCutoff,
+    MARKETPLACE_INVALID_CONTENT_CACHE_VERSION,
+    STANDALONE_PLUGIN_PARSER_VERSION,
+    new Date(Date.parse(at) - STANDALONE_INVALID_RECHECK_INTERVAL_MS).toISOString(),
+  ]
+}
+
+function selectPendingCandidateIds(db: Database, cursor: number, limit: number, at: string): number[] {
   if (limit === 0) return []
-  const parserVersion = MARKETPLACE_INVALID_CONTENT_CACHE_VERSION
+  const bindings = pendingQueueBindings(at)
   const after = db
-    .prepare(`
-      SELECT id FROM repositories
-      WHERE plugins_count IS NULL
-        AND (marketplace_failed_oid IS NULL OR marketplace_failed_parser_version IS NULL OR marketplace_failed_parser_version != ?)
-        AND id > ?
-      ORDER BY id LIMIT ?
-    `)
-    .all(parserVersion, cursor, limit) as Array<{ id: number }>
+    .prepare(`SELECT r.id FROM repositories r WHERE ${ACTIVE_PENDING} AND r.id > ? ORDER BY r.id LIMIT ?`)
+    .all(...bindings, cursor, limit) as Array<{ id: number }>
   const ids = after.map(({ id }) => id)
   const remaining = limit - ids.length
   if (remaining > 0 && cursor > 0) {
     const before = db
-      .prepare(`
-        SELECT id FROM repositories
-        WHERE plugins_count IS NULL
-          AND (marketplace_failed_oid IS NULL OR marketplace_failed_parser_version IS NULL OR marketplace_failed_parser_version != ?)
-          AND id <= ?
-        ORDER BY id LIMIT ?
-      `)
-      .all(parserVersion, cursor, remaining) as Array<{ id: number }>
+      .prepare(`SELECT r.id FROM repositories r WHERE ${ACTIVE_PENDING} AND r.id <= ? ORDER BY r.id LIMIT ?`)
+      .all(...bindings, cursor, remaining) as Array<{ id: number }>
     ids.push(...before.map(({ id }) => id))
   }
   return ids
 }
 
-/** Count the exact candidate pool used by the rotating per-run enrichment cap. */
-function snapshotPendingCandidateQueue(db: Database): { count: number; oldestCreatedAt: string | null } {
+/** Count exactly the active pool eligible for the rotating per-run cap. */
+function snapshotPendingCandidateQueue(db: Database, at: string): { count: number; oldestCreatedAt: string | null } {
   return db
+    .prepare(`SELECT COUNT(*) AS count, MIN(r.createdAt) AS oldestCreatedAt FROM repositories r WHERE ${ACTIVE_PENDING}`)
+    .get(...pendingQueueBindings(at)) as { count: number; oldestCreatedAt: string | null }
+}
+
+type PendingQueueHealth = {
+  blockedCooldown: number
+  knownInvalidMarketplace: number
+  knownInvalidStandalone: number
+  oldestActivePendingSince: string | null
+  oldestActivePendingAgeDays: number | null
+  p50PendingAgeDays: number | null
+  p95PendingAgeDays: number | null
+  pendingOlderThan30Days: number
+  pendingAgeEstimated: number
+  oldestActiveCandidates: Array<{
+    id: number
+    repositoryUrl: string | null
+    createdAt: string
+    pendingSince: string | null
+    pendingSinceEstimated: number
+    recentErrors: Array<{ errorType: string; occurredAt: string }>
+  }>
+}
+
+type PendingCooldownCounts = Pick<PendingQueueHealth, 'blockedCooldown' | 'knownInvalidMarketplace' | 'knownInvalidStandalone'>
+
+function pendingCooldownCounts(db: Database, at: string): PendingCooldownCounts {
+  const buckets = db
     .prepare(`
-      SELECT COUNT(*) AS count, MIN(createdAt) AS oldestCreatedAt
-      FROM repositories
-      WHERE plugins_count IS NULL
-        AND (marketplace_failed_oid IS NULL OR marketplace_failed_parser_version IS NULL OR marketplace_failed_parser_version != ?)
+      SELECT CASE
+        WHEN ${BLOCKED_PENDING} THEN 'blockedCooldown'
+        WHEN ${KNOWN_INVALID_MARKETPLACE} THEN 'knownInvalidMarketplace'
+        WHEN ${KNOWN_INVALID_STANDALONE} THEN 'knownInvalidStandalone'
+        ELSE 'active'
+      END AS bucket, COUNT(*) AS count
+      FROM repositories r WHERE r.plugins_count IS NULL
+      GROUP BY bucket
     `)
-    .get(MARKETPLACE_INVALID_CONTENT_CACHE_VERSION) as { count: number; oldestCreatedAt: string | null }
+    .all(...pendingQueueBindings(at)) as Array<{ bucket: keyof PendingCooldownCounts | 'active'; count: number }>
+  const counts: PendingCooldownCounts = { blockedCooldown: 0, knownInvalidMarketplace: 0, knownInvalidStandalone: 0 }
+  for (const { bucket, count } of buckets) {
+    if (bucket !== 'active') counts[bucket] = count
+  }
+  return counts
+}
+
+function pendingQueueHealth(db: Database, at: string): PendingQueueHealth {
+  const bindings = pendingQueueBindings(at)
+  const oldest = db
+    .prepare(`
+      SELECT r.id, r.html_url AS repositoryUrl, r.createdAt, r.pending_since AS pendingSince,
+        r.pending_since_estimated AS pendingSinceEstimated
+      FROM repositories r WHERE ${ACTIVE_PENDING}
+      ORDER BY julianday(r.pending_since), r.id LIMIT 20
+    `)
+    .all(...bindings) as Array<{
+    id: number
+    repositoryUrl: string | null
+    createdAt: string
+    pendingSince: string | null
+    pendingSinceEstimated: number
+  }>
+  const recentErrors = db.prepare(`
+    SELECT error_type AS errorType, occurred_at AS occurredAt FROM run_errors
+    WHERE repository_id = ? AND phase = 'enrich' ORDER BY id DESC LIMIT 3
+  `)
+  const ages = db
+    .prepare(`
+      SELECT MAX(0, julianday(?) - julianday(r.pending_since)) AS ageDays, r.pending_since_estimated AS estimated
+      FROM repositories r WHERE ${ACTIVE_PENDING} AND julianday(r.pending_since) IS NOT NULL
+      ORDER BY ageDays
+    `)
+    .all(at, ...bindings) as Array<{ ageDays: number; estimated: number }>
+  const percentile = (fraction: number) => {
+    const age = ages[Math.ceil(ages.length * fraction) - 1]?.ageDays
+    return age === undefined ? null : Math.round(age * 100) / 100
+  }
+  return {
+    ...pendingCooldownCounts(db, at),
+    oldestActivePendingSince: oldest[0]?.pendingSince ?? null,
+    oldestActivePendingAgeDays: percentile(1),
+    p50PendingAgeDays: percentile(0.5),
+    p95PendingAgeDays: percentile(0.95),
+    pendingOlderThan30Days: ages.filter(({ ageDays }) => ageDays > 30).length,
+    pendingAgeEstimated: ages.filter(({ estimated }) => estimated === 1).length,
+    oldestActiveCandidates: oldest.map((row) => ({
+      ...row,
+      recentErrors: recentErrors.all(row.id) as Array<{ errorType: string; occurredAt: string }>,
+    })),
+  }
 }
 
 type EnrichmentWriteBatch = {
@@ -426,6 +538,10 @@ function persistEnrichment(
       db.prepare('UPDATE repositories SET marketplace_failed_oid = NULL, marketplace_failed_parser_version = NULL WHERE id = ?').run(
         rebound.id,
       )
+    db.prepare(`
+      UPDATE repositories SET plugin_manifest_failed_etag = NULL, plugin_manifest_failed_parser_version = NULL,
+        plugin_manifest_failed_checked_at = NULL WHERE id = ?
+    `).run(rebound.id)
     if (clearMarketplaceEtag) {
       if (writes) writes.clearMarketplaceEtag.run(rebound.id)
       else db.prepare('UPDATE repositories SET marketplace_etag = NULL WHERE id = ?').run(rebound.id)
@@ -638,13 +754,14 @@ type InvalidMarketplaceIdentity = {
 
 function marketplaceStateScore(row: RepositoryRow): number {
   let score = 0
-  if (row.marketplace_oid !== null) score += 4
-  if (row.marketplace_etag !== null) score += 2
-  if (row.plugins_count !== null) score += 1
+  // Accepted snapshots take precedence over any combination of legacy validators.
+  if (row.plugins_count !== null) score += 4
+  if (row.marketplace_oid !== null) score += 2
+  if (row.marketplace_etag !== null) score += 1
   return score
 }
 
-function persistRepositoryMetadataOnMarketplaceError(
+function persistRepositoryMetadataOnManifestError(
   db: Database,
   runId: string,
   row: RepositoryRow,
@@ -747,7 +864,7 @@ function recordInvalidMarketplace(
   log?: Log,
   writes?: EnrichmentWriteBatch,
 ): null {
-  const target = persistRepositoryMetadataOnMarketplaceError(db, runId, row, loaded, removedIds, now(), writes)
+  const target = persistRepositoryMetadataOnManifestError(db, runId, row, loaded, removedIds, now(), writes)
   if (identity.cacheOid) {
     persistEnrichmentWrite(db, runId, writes, () => {
       if (writes) writes.setMarketplaceFailure.run(identity.cacheOid, MARKETPLACE_INVALID_CONTENT_CACHE_VERSION, target.id)
@@ -794,7 +911,7 @@ function recordKnownInvalidMarketplace(
   writes?: EnrichmentWriteBatch,
 ): null {
   const failedOid = row.marketplace_failed_oid
-  const target = persistRepositoryMetadataOnMarketplaceError(db, runId, row, loaded, removedIds, now(), writes)
+  const target = persistRepositoryMetadataOnManifestError(db, runId, row, loaded, removedIds, now(), writes)
   if (failedOid) {
     persistEnrichmentWrite(db, runId, writes, () => {
       if (writes) writes.setMarketplaceFailure.run(failedOid, MARKETPLACE_INVALID_CONTENT_CACHE_VERSION, target.id)
@@ -912,12 +1029,13 @@ async function fetchPluginManifest(
   row: RepositoryRow,
   usable: boolean,
   policy: RestAttemptPolicy,
+  invalidEtag?: string,
 ) {
-  const cachedEtag = usable ? (row.plugin_manifest_etag ?? undefined) : undefined
+  const cachedEtag = invalidEtag ?? (usable ? (row.plugin_manifest_etag ?? undefined) : undefined)
   let result = await reader.getPluginManifest(owner, repo, cachedEtag, {
     maxAttempts: policy.maxAttempts,
   })
-  if (result.kind === 'not-modified' && !usable) {
+  if (result.kind === 'not-modified' && !usable && !invalidEtag) {
     result = await reader.getPluginManifest(owner, repo, undefined, { maxAttempts: policy.maxAttempts })
   }
   return result
@@ -979,6 +1097,83 @@ function recordPluginManifestProblem(
   )
 }
 
+function persistInvalidStandalone(
+  db: Database,
+  runId: string,
+  target: Pick<RepositoryRow, 'id'>,
+  etag: string | null,
+  at: string,
+  writes?: EnrichmentWriteBatch,
+): void {
+  persistEnrichmentWrite(db, runId, writes, () => {
+    db.prepare(`
+      UPDATE repositories SET plugin_manifest_failed_etag = ?, plugin_manifest_failed_parser_version = ?,
+        plugin_manifest_failed_checked_at = ?, marketplace_failed_oid = NULL, marketplace_failed_parser_version = NULL
+      WHERE id = ?
+    `).run(etag, STANDALONE_PLUGIN_PARSER_VERSION, at, target.id)
+  })
+}
+
+function invalidStandaloneEtag(row: RepositoryRow, loaded: LoadedRepository): string | undefined {
+  if (loaded.moved || row.plugin_manifest_failed_parser_version !== STANDALONE_PLUGIN_PARSER_VERSION) return undefined
+  return row.plugin_manifest_failed_etag ?? undefined
+}
+
+function recordStandaloneFailure(
+  db: Database,
+  runId: string,
+  row: RepositoryRow,
+  loaded: LoadedRepository,
+  result: Exclude<Awaited<ReturnType<GitHubReader['getPluginManifest']>>, { kind: 'found' }>,
+  invalidEtag: string | undefined,
+  removedIds: Set<number>,
+  counts: EnrichmentCounts,
+  now: () => string,
+  log?: Log,
+  writes?: EnrichmentWriteBatch,
+): void {
+  if (result.kind === 'not-modified' && invalidEtag) {
+    persistInvalidStandalone(db, runId, row, result.etag ?? invalidEtag, now(), writes)
+    counts.knownInvalidSkipped = (counts.knownInvalidSkipped ?? 0) + 1
+    recordProblem(
+      db,
+      runId,
+      counts,
+      row,
+      'plugin_manifest_known_invalid_content',
+      loaded.ready,
+      true,
+      now,
+      0,
+      log,
+      {
+        request: `GET /repos/${loaded.owner}/${loaded.repo}/contents/.claude-plugin/plugin.json`,
+        reason: 'Unchanged standalone manifest previously rejected by the current parser',
+        skippedDownload: true,
+      },
+      writes,
+    )
+    return
+  }
+  let problemRow = row
+  if (result.kind === 'invalid-content') {
+    const at = now()
+    const target = loaded.moved ? persistRepositoryMetadataOnManifestError(db, runId, row, loaded, removedIds, at, writes) : row
+    persistInvalidStandalone(db, runId, target, result.etag ?? null, at, writes)
+    if (loaded.moved) {
+      // A prior rebind in the same GraphQL batch can change the target before the error insert runs.
+      problemRow = {
+        ...row,
+        html_url: loaded.canonical.htmlUrl,
+        get id() {
+          return target.id
+        },
+      }
+    }
+  }
+  recordPluginManifestProblem(db, runId, problemRow, loaded, result, counts, now, log, writes)
+}
+
 async function loadStandalonePlugin(
   db: Database,
   reader: GitHubReader,
@@ -993,7 +1188,8 @@ async function loadStandalonePlugin(
   writes?: EnrichmentWriteBatch,
 ): Promise<MarketplaceState | null | RetryLater> {
   const usable = hasUsableStandaloneCache(row)
-  const result = await fetchPluginManifest(reader, loaded.owner, loaded.repo, row, usable, policy)
+  const invalidEtag = invalidStandaloneEtag(row, loaded)
+  const result = await fetchPluginManifest(reader, loaded.owner, loaded.repo, row, usable, policy, invalidEtag)
   if (result.kind === 'not-found') {
     removeLoadedRepository(db, runId, row, loaded, counts, removedIds, now, log, writes)
     return null
@@ -1002,14 +1198,14 @@ async function loadStandalonePlugin(
     handleBlockedRepository(db, runId, row, loaded.canonical, result, counts, loaded.ready, now, log, writes)
     return null
   }
-  if (result.kind === 'found' || (result.kind === 'not-modified' && usable)) {
+  if (result.kind === 'found' || (result.kind === 'not-modified' && usable && !invalidEtag)) {
     return toStandalonePluginState(result, row)
   }
   if (result.kind === 'temporary-error') {
     const deferred = deferTransient(result, policy)
     if (deferred) return deferred
   }
-  recordPluginManifestProblem(db, runId, row, loaded, result, counts, now, log, writes)
+  recordStandaloneFailure(db, runId, row, loaded, result, invalidEtag, removedIds, counts, now, log, writes)
   return null
 }
 
@@ -2344,6 +2540,13 @@ function hasStaleReadyCache(row: RepositoryRow): boolean {
   )
 }
 
+function isStandaloneInCooldown(row: RepositoryRow, at: string): boolean {
+  return (
+    row.plugin_manifest_failed_parser_version === STANDALONE_PLUGIN_PARSER_VERSION &&
+    Date.parse(row.plugin_manifest_failed_checked_at ?? '') > Date.parse(at) - STANDALONE_INVALID_RECHECK_INTERVAL_MS
+  )
+}
+
 function selectEligibleEnrichmentRows(
   rows: RepositoryRow[],
   { db, counts, pendingCandidateIds, readyRefreshIds, now, markRepositoryProcessed }: EnrichmentPageContext,
@@ -2366,6 +2569,8 @@ function selectEligibleEnrichmentRows(
       row.marketplace_failed_oid !== null && row.marketplace_failed_parser_version === MARKETPLACE_INVALID_CONTENT_CACHE_VERSION
     if (row.plugins_count !== null || knownInvalidMarketplace || pendingCandidateIds.has(row.id)) {
       eligibleRows.push(row)
+    } else if (isStandaloneInCooldown(row, now())) {
+      markRepositoryProcessed(row)
     } else {
       counts.deferredCandidates++
     }
@@ -2405,11 +2610,11 @@ async function enrichPage(rows: RepositoryRow[], context: EnrichmentPageContext)
   }
 }
 
-function selectPendingCandidatesForRun(db: Database, counts: EnrichmentCounts, limit: number): Set<number> {
+function selectPendingCandidatesForRun(db: Database, counts: EnrichmentCounts, limit: number, at: string): Set<number> {
   const storedCursor = Number(getSetting(db, PENDING_CANDIDATE_CURSOR_SETTING) ?? '0')
   const candidateCursor = Number.isSafeInteger(storedCursor) && storedCursor > 0 ? storedCursor : 0
-  counts.pendingQueueBefore = snapshotPendingCandidateQueue(db).count
-  const ids = new Set(selectPendingCandidateIds(db, candidateCursor, limit))
+  counts.pendingQueueBefore = snapshotPendingCandidateQueue(db, at).count
+  const ids = new Set(selectPendingCandidateIds(db, candidateCursor, limit, at))
   counts.pendingQueueSelected = ids.size
   if (ids.size > 0) setSetting(db, PENDING_CANDIDATE_CURSOR_SETTING, String([...ids].at(-1)))
   return ids
@@ -2496,7 +2701,7 @@ export async function enrichRepositories(
     knownInvalidSkipped: 0,
   }
   let lastId = 0
-  const pendingCandidateIds = selectPendingCandidatesForRun(db, counts, maxPendingCandidates)
+  const pendingCandidateIds = selectPendingCandidatesForRun(db, counts, maxPendingCandidates, now())
   const readyRefreshSelection = selectReadyCandidatesForRun(db, counts, maxReadyRefreshCandidates)
   const readyRefreshIds = new Set(readyRefreshSelection)
   const removedIds = new Set<number>()
@@ -2527,8 +2732,10 @@ export async function enrichRepositories(
   }
 
   await drainEnrichmentRetries(retryQueue, runId, markRepositoryProcessed, onProgress, log)
-  const pendingQueueAfter = snapshotPendingCandidateQueue(db)
+  const snapshotAt = now()
+  const pendingQueueAfter = snapshotPendingCandidateQueue(db, snapshotAt)
   counts.pendingQueueAfter = pendingQueueAfter.count
   counts.oldestPendingCreatedAt = pendingQueueAfter.oldestCreatedAt
+  counts.pendingQueueHealth = pendingQueueHealth(db, snapshotAt)
   return counts
 }
