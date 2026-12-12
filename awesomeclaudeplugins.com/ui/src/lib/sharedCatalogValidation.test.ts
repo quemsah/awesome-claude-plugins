@@ -1,3 +1,4 @@
+import { expect, it } from 'bun:test'
 import {
   encodeGitHubPath,
   getGitHubBlobUrl,
@@ -10,7 +11,6 @@ import {
   parseStandalonePlugin,
   StandalonePluginFormatError,
 } from '@awesome-claude-plugins/catalog-contract'
-import { expect, it } from 'bun:test'
 
 it('validates owner and repository URLs without accepting extra paths or other hosts', () => {
   expect(parseGitHubOwnerUrl('https://github.com/Octocat')).toBe('Octocat')
