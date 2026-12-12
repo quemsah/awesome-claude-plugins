@@ -120,3 +120,62 @@ async function post(payload: Record<string, unknown>, clientIp = '198.51.100.1')
 
   return POST(request)
 }
+
+describe('web vital input boundaries', () => {
+  it('rejects oversized declared bodies and invalid or oversized JSON', async () => {
+    const info = mockInfo()
+    const cases = [
+      { body: '{}', length: '4097', status: 413 },
+      { body: 'x'.repeat(4097), length: '2', status: 400 },
+      { body: '{', length: '1', status: 400 },
+      { body: 'null', length: '4', status: 400 },
+    ]
+    for (const { body, length, status } of cases) {
+      const response = await POST(
+        new Request('http://localhost/api/vitals', {
+          method: 'POST',
+          headers: { 'content-length': length, 'x-forwarded-for': '198.51.100.30' },
+          body,
+        })
+      )
+      expect(response.status).toBe(status)
+    }
+    expect(info).not.toHaveBeenCalled()
+  })
+
+  it('rejects unsafe context and malformed metric values', async () => {
+    const info = mockInfo()
+    for (const invalid of [
+      { path: 'relative' },
+      { release: 'bad\nrelease' },
+      { navigationType: 'x'.repeat(129) },
+      { value: '12' },
+      { rating: 'x'.repeat(33) },
+    ]) {
+      expect((await post({ ...BASE_METRIC, ...invalid }, '198.51.100.31')).status).toBe(400)
+    }
+    expect(info).not.toHaveBeenCalled()
+  })
+
+  it('omits LCP-only fields for other metrics and normalizes unknown ratings', async () => {
+    const info = mockInfo()
+    const response = await post({ ...BASE_METRIC, name: 'CLS', rating: 'unexpected', lcpResourceOrigin: 'not a URL' }, '198.51.100.32')
+    expect(response.status).toBe(204)
+    const event = parseEvent(info)
+    expect(event).toMatchObject({ metric: 'CLS', rating: 'unknown', level: 'warn' })
+    expect(event).not.toHaveProperty('lcpResourceOrigin')
+    expect(event).not.toHaveProperty('lcpElementType')
+  })
+
+  it('rate limits one client independently of others', async () => {
+    const info = mockInfo()
+    for (let index = 0; index < 30; index++) {
+      expect((await post({}, '198.51.100.33')).status).toBe(400)
+    }
+    const limited = await post({}, '198.51.100.33')
+    expect(limited.status).toBe(429)
+    expect(limited.headers.get('retry-after')).toBe('60')
+    expect((await post({}, '198.51.100.34')).status).toBe(400)
+    expect(info).not.toHaveBeenCalled()
+  })
+})

@@ -109,3 +109,74 @@ async function post(payload: unknown, clientIp = '198.51.100.1') {
 
   return POST(request)
 }
+
+describe('CSP report input boundaries', () => {
+  it('rejects oversized declared and actual bodies without logging them', async () => {
+    const info = mockInfo()
+    for (const { body, length } of [
+      { body: '{}', length: '16385' },
+      { body: 'x'.repeat(16_385), length: '2' },
+    ]) {
+      const response = await POST(
+        new Request('http://localhost/api/reports', {
+          method: 'POST',
+          headers: { 'content-length': length, 'x-forwarded-for': '198.51.100.20' },
+          body,
+        })
+      )
+      expect(response.status).toBe(413)
+    }
+    expect(info).not.toHaveBeenCalled()
+  })
+
+  it('ignores malformed JSON and unrelated reports', async () => {
+    const info = mockInfo()
+    const response = await POST(
+      new Request('http://localhost/api/reports', {
+        method: 'POST',
+        headers: { 'x-forwarded-for': '198.51.100.21' },
+        body: '{',
+      })
+    )
+    expect(response.status).toBe(204)
+    expect((await post([null, 42, [], { type: 'deprecation', body: {} }], '198.51.100.21')).status).toBe(204)
+    expect(info).not.toHaveBeenCalled()
+  })
+
+  it('accepts legacy reports and removes private or malformed URL data', async () => {
+    const info = mockInfo()
+    await post(
+      [
+        {
+          'csp-report': {
+            'document-uri': 'not a URL',
+            'blocked-uri': 'not a URL',
+            'violated-directive': 'script-src',
+            disposition: 'unknown',
+          },
+        },
+        { 'csp-report': { 'blocked-uri': 'moz-extension://private-id/script.js' } },
+        { 'csp-report': { 'blocked-uri': ' ' } },
+      ],
+      '198.51.100.22'
+    )
+    expect(info.mock.calls.map(([entry]) => parseLogEntry(entry))).toEqual([
+      expect.objectContaining({ route: null, blockedKind: 'other', disposition: null }),
+      expect.objectContaining({ route: null, blockedKind: 'extension', blockedScheme: 'moz-extension', blockedOrigin: null }),
+      expect.objectContaining({ route: null, blockedKind: null, directive: null }),
+    ])
+    expect(JSON.stringify(info.mock.calls)).not.toContain('private-id')
+  })
+
+  it('rate limits repeated reports from one client without blocking another', async () => {
+    const info = mockInfo()
+    for (let index = 0; index < 30; index++) {
+      expect((await post(null, '198.51.100.23')).status).toBe(204)
+    }
+    const limited = await post(null, '198.51.100.23')
+    expect(limited.status).toBe(429)
+    expect(limited.headers.get('retry-after')).toBe('60')
+    expect((await post(null, '198.51.100.24')).status).toBe(204)
+    expect(info).not.toHaveBeenCalled()
+  })
+})
