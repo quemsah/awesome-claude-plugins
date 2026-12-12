@@ -214,21 +214,38 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
-          key: ${{ runner.os }}-${{ runner.arch }}-playwright-${{ steps.playwright-version.outputs.version }}
+          key: ${{ runner.os }}-${{ runner.arch }}-playwright-${{ steps.playwright-version.outputs.version }}-${{ matrix.suite == 'chromium' && 'chromium-firefox-webkit' || 'chromium' }}
 
-      - name: Install Playwright browsers
+      - name: Install Chromium, Firefox, and WebKit browsers
+        run: bunx --bun --no-install playwright install --with-deps chromium firefox webkit
+        working-directory: awesomeclaudeplugins.com/ui
+        if: steps.playwright-cache.outputs.cache-hit != 'true' && matrix.suite == 'chromium'
+
+      - name: Install Chromium browser
         run: bunx --bun --no-install playwright install --with-deps chromium
         working-directory: awesomeclaudeplugins.com/ui
-        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        if: steps.playwright-cache.outputs.cache-hit != 'true' && matrix.suite != 'chromium'
 
-      - name: Ensure Playwright system dependencies
+      - name: Ensure Chromium, Firefox, and WebKit system dependencies
+        run: bunx --bun --no-install playwright install-deps chromium firefox webkit
+        working-directory: awesomeclaudeplugins.com/ui
+        if: steps.playwright-cache.outputs.cache-hit == 'true' && matrix.suite == 'chromium'
+
+      - name: Ensure Chromium system dependencies
         run: bunx --bun --no-install playwright install-deps chromium
         working-directory: awesomeclaudeplugins.com/ui
-        if: steps.playwright-cache.outputs.cache-hit == 'true'
+        if: steps.playwright-cache.outputs.cache-hit == 'true' && matrix.suite != 'chromium'
 
       - name: Run browser e2e tests
         if: matrix.suite != 'standalone'
         run: bun run test:e2e --project=${{ matrix.suite }}
+        working-directory: awesomeclaudeplugins.com/ui
+        env:
+          PLAYWRIGHT_PREBUILT: '1'
+
+      - name: Run Firefox and WebKit smoke tests
+        if: matrix.suite == 'chromium'
+        run: bun run test:e2e:smoke
         working-directory: awesomeclaudeplugins.com/ui
         env:
           PLAYWRIGHT_PREBUILT: '1'
@@ -256,7 +273,9 @@ jobs:
           name: playwright-failure-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.suite }}
           path: |
             awesomeclaudeplugins.com/ui/playwright-report/
+            awesomeclaudeplugins.com/ui/playwright-report-smoke/
             awesomeclaudeplugins.com/ui/test-results/
+            awesomeclaudeplugins.com/ui/test-results-smoke/
           if-no-files-found: ignore
           retention-days: 7
 
