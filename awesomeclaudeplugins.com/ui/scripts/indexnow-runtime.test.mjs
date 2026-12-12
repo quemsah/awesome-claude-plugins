@@ -166,6 +166,74 @@ test('failed IndexNow API submission leaves the previous baseline intact', async
   }
 })
 
+test('a later failed batch leaves the old baseline so a retry resubmits every changed URL', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'indexnow-partial-batch-'))
+  const baselinePath = join(dir, 'indexnow-state.sqlite')
+  const previous = new Map(catalogRecords)
+  const changedEntries = [...previous.entries()].slice(0, 2)
+  assert.equal(changedEntries.length, 2, 'The fixture needs two changed URLs for two batches')
+  for (const [index, [key, record]] of changedEntries.entries()) {
+    previous.set(key, { ...record, fingerprint: `previous-fingerprint-${index}` })
+  }
+  const changedUrls = changedEntries.map(([, record]) => record.url)
+  saveBaseline(baselinePath, previous)
+  const failedAttemptBatches = []
+  let submissions = 0
+
+  try {
+    await assert.rejects(
+      runWithMockedFetch({
+        baselinePath,
+        batchSize: 1,
+        fetcher: async (url, options) => {
+          const endpoint = String(url)
+          if (endpoint === `${site}/api/catalog-version`) return { ok: true, json: async () => ({ sha256: catalogFingerprint }) }
+          if (changedUrls.includes(endpoint) && options?.method === 'HEAD') return { status: 200 }
+          if (endpoint === 'https://api.indexnow.org/indexnow') {
+            failedAttemptBatches.push(JSON.parse(options.body).urlList)
+            submissions++
+            return submissions === 2
+              ? { ok: false, status: 503, statusText: 'Service Unavailable', text: async () => 'retry later' }
+              : { ok: true }
+          }
+          throw new Error(`Unexpected request: ${endpoint}`)
+        },
+      }),
+      API_FAILURE_PATTERN
+    )
+
+    assert.deepEqual(
+      failedAttemptBatches,
+      changedUrls.map((changedUrl) => [changedUrl])
+    )
+    assert.deepEqual([...loadBaseline(baselinePath)], [...previous])
+
+    const retryBatches = []
+    await runWithMockedFetch({
+      baselinePath,
+      batchSize: 1,
+      fetcher: async (url, options) => {
+        const endpoint = String(url)
+        if (endpoint === `${site}/api/catalog-version`) return { ok: true, json: async () => ({ sha256: catalogFingerprint }) }
+        if (changedUrls.includes(endpoint) && options?.method === 'HEAD') return { status: 200 }
+        if (endpoint === 'https://api.indexnow.org/indexnow') {
+          retryBatches.push(JSON.parse(options.body).urlList)
+          return { ok: true }
+        }
+        throw new Error(`Unexpected request: ${endpoint}`)
+      },
+    })
+
+    assert.deepEqual(
+      retryBatches,
+      changedUrls.map((changedUrl) => [changedUrl])
+    )
+    assert.deepEqual([...loadBaseline(baselinePath)], [...catalogRecords])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('scheduled IndexNow aborts without submitting or mutating baseline if deployment version changes between check 1 and check 2', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'indexnow-version-switch-'))
   const baselinePath = join(dir, 'indexnow-state.sqlite')

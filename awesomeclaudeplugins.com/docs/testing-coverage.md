@@ -15,11 +15,13 @@ bun run test:coverage:catalog-data
 bun run test:coverage:scripts
 ```
 
+The shared catalog contract has a standalone `bun test` suite. Run it from the workspace root with `bun run --filter @awesome-claude-plugins/catalog-contract test`; CI runs it in the app checks when shared package paths change.
+
 The existing UI test groups remain separate: parallel unit tests keep `setupSmallCatalog.ts`, catalog-data tests stay serial, and script tests run independently. Reports go to `ui/coverage/unit`, `ui/coverage/catalog-data`, and `ui/coverage/scripts`.
 
 Crawler coverage builds first, then reports its unit, integration, and `NODE_ENV=development` suites to `crawler/coverage/unit`, `crawler/coverage/integration`, and `crawler/coverage/development`. `catalog-snapshot` writes to `shared/catalog-snapshot/coverage/test`. The root command runs packages sequentially. CI enforces aggregate line thresholds after complete successful coverage runs; Bun's native per-file thresholds are not used.
 
-`catalog-contract` has no standalone suite; its source appears in the UI and crawler LCOV reports when their in-process tests import it. Crawler CLI tests also launch the built `dist/cli.js` in a separate Bun process. That child process does not contribute to its parent's coverage profile, and `dist/**` stays excluded. The in-process `runCli` tests do contribute coverage for source modules they execute.
+The shared catalog contract suite directly tests package-level validation and identity behavior. Its source also appears in the UI and crawler LCOV reports when their in-process tests import it. Crawler CLI tests launch the built `dist/cli.js` in a separate Bun process. That child process does not contribute to its parent's coverage profile, and `dist/**` stays excluded. The in-process `runCli` tests do contribute coverage for source modules they execute.
 
 The workspace `bunfig.toml` is passed explicitly because Bun resolves configuration from the current working directory. UI additionally has a test-only `bunfig.toml` so Bun 1.4.5 `--parallel` workers running from the UI directory receive the same coverage exclusions. Keep its coverage options aligned with the workspace file. `coverage = false` is intentionally omitted: coverage is disabled by default, and Bun 1.4.5 otherwise silently ignores `--coverage`.
 

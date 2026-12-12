@@ -9,6 +9,9 @@
       "import": "./src/index.js"
     }
   },
+  "scripts": {
+    "test": "bun test"
+  },
   "dependencies": {
     "zod": "^4.4.3"
   }

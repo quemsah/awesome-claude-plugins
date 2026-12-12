@@ -109,6 +109,11 @@ jobs:
         run: bun run typecheck:scripts
         working-directory: awesomeclaudeplugins.com
 
+      - name: Run shared catalog contract coverage
+        id: contract_coverage
+        run: bun run --filter @awesome-claude-plugins/catalog-contract test:coverage
+        working-directory: awesomeclaudeplugins.com
+
       - name: Run workspace scripts linter
         run: bun run lint:scripts
         working-directory: awesomeclaudeplugins.com
