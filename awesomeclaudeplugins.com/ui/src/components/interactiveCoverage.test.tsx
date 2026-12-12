@@ -10,6 +10,7 @@ import type { Repo } from '../schemas/repo.schema.ts'
 
 let createRoot: typeof import('react-dom/client').createRoot
 let SearchPage: typeof import('./search/SearchPage.tsx').SearchPage
+let useInstallCommand: typeof import('../hooks/useInstallCommand.ts').useInstallCommand
 let InfiniteRepoGrid: typeof import('./search/InfiniteRepoGrid.tsx').InfiniteRepoGrid
 let RepoPageClient: typeof import('./repo/RepoPageClient.tsx').RepoPageClient
 let host: HTMLDivElement
@@ -40,6 +41,7 @@ beforeAll(async () => {
   GlobalRegistrator.register({ url: 'https://awesomeclaudeplugins.com/' })
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
   ;({ createRoot } = await import('react-dom/client'))
+  ;({ useInstallCommand } = await import('../hooks/useInstallCommand.ts'))
   ;({ SearchPage } = await import('./search/SearchPage.tsx'))
   ;({ InfiniteRepoGrid } = await import('./search/InfiniteRepoGrid.tsx'))
   ;({ RepoPageClient } = await import('./repo/RepoPageClient.tsx'))
@@ -330,4 +332,72 @@ it('shows invalid manifest entries while keeping valid plugins available', async
   await render(repoPage())
   expect(host.textContent).toContain('reviewer')
   expect(host.textContent).toContain('1 invalid plugin entry was skipped.')
+})
+
+it('copies a marketplace command and reports clipboard rejection', async () => {
+  const write = spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined)
+  await render(searchPage(1))
+  const button = host.querySelector<HTMLButtonElement>('[aria-label="Copy marketplace command"]')
+  if (!button) throw new Error('Missing copy button')
+  await act(async () => button.click())
+  expect(write).toHaveBeenCalledWith('/plugin marketplace add team/first')
+  expect(button.getAttribute('aria-label')).toBe('Marketplace command copied')
+  write.mockRejectedValueOnce(new Error('permission denied'))
+  await act(async () => button.click())
+  expect(host.textContent).toContain('Unable to copy the marketplace command')
+})
+
+it('copies verified install commands and refuses unverified names', async () => {
+  const write = spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined)
+  function Install({ verified }: { verified: boolean }) {
+    const { handleCopyClick, copyError, isCopied, installCommand } = useInstallCommand(
+      verified ? { pluginName: 'reviewer', marketplaceName: 'catalog', repoPath: 'team/first' } : { pluginName: 'reviewer' }
+    )
+    return (
+      <div>
+        <button onClick={handleCopyClick} type="button">
+          Copy
+        </button>
+        <p>{installCommand}</p>
+        <p>{isCopied ? 'Copied' : copyError}</p>
+      </div>
+    )
+  }
+  await render(<Install verified={false} />)
+  await click('Copy')
+  expect(write).not.toHaveBeenCalled()
+  await render(<Install verified />)
+  await click('Copy')
+  expect(write).toHaveBeenCalledWith('/plugin install reviewer --marketplace team/first')
+  expect(host.textContent).toContain('Copied')
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 2100))
+  })
+  expect(host.textContent).not.toContain('Copied')
+  write.mockRejectedValueOnce(new Error('permission denied'))
+  await click('Copy')
+  expect(host.textContent).toContain('Unable to copy the install command')
+})
+
+it('focuses search from a fragment and applies typed text to the catalog and address bar', async () => {
+  window.history.replaceState(null, '', '/#search')
+  const fetchMock = spyOn(globalThis, 'fetch').mockResolvedValue(
+    Response.json({ repos: [], total: 0, pluginsCount: 0, hasMore: false })
+  )
+  await render(searchPage(1))
+  const input = host.querySelector<HTMLInputElement>('#search')
+  if (!input) throw new Error('Missing search field')
+  expect(document.activeElement).toBe(input)
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, 'reviewer')
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 300))
+  })
+  expect(String(fetchMock.mock.calls[0]?.[0])).toContain('q=reviewer')
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 550))
+  })
+  expect(replace).toHaveBeenCalledWith('/?q=reviewer', { scroll: false })
 })
