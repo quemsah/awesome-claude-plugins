@@ -690,3 +690,16 @@ it('preserves shutdown as terminated when Git branch-head retrieval aborts', asy
   expect(listRunErrors(db, 'shutdown-head')).toContainEqual(expect.objectContaining({ phase: 'publish', error_type: 'terminated' }))
   db.close(true)
 })
+
+it('retains the completed draft when no publication writer is configured', async () => {
+  const db = await dbFixture()
+  const notify = notifier()
+  try {
+    await expect(executeCrawl(db, reader, 'no-writer', { now, ranges: range, dryRun: false, notifier: notify })).rejects.toThrow()
+    expect(getRun(db, 'no-writer')).toMatchObject({ status: 'completed' })
+    expect(notify.notifyFailure).toHaveBeenCalledTimes(1)
+    expect(notify.notifySuccess).not.toHaveBeenCalled()
+  } finally {
+    db.close(true)
+  }
+})
