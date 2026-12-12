@@ -11,7 +11,7 @@ afterAll(closeMarkdownPathDatabase)
 function responseFor(pathname: string, accept?: string) {
   return proxy(
     new NextRequest(`${ORIGIN}${pathname}`, {
-      headers: accept ? { accept } : undefined,
+      ...(accept ? { headers: { accept } } : {}),
     })
   )
 }

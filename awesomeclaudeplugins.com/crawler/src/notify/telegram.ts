@@ -225,7 +225,7 @@ export class TelegramNotifier {
   readonly #chatId: string
   readonly #transport: FetchTransport
   readonly #clock: TelegramClock
-  readonly #signal?: AbortSignal
+  readonly #signal: AbortSignal | undefined
 
   constructor(options: TelegramOptions) {
     if (typeof options?.botToken !== 'string' || !options.botToken.trim() || typeof options.chatId !== 'string' || !options.chatId.trim()) {

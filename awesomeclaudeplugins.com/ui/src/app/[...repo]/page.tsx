@@ -98,8 +98,8 @@ export default async function RepoPage({ params }: RouteParams) {
       <RepoStructuredData description={getRepoPageMetadata(catalogRepo).description} repo={repository} />
       <RepoPageClient
         apiBaseUrl={GITHUB_API_URL}
-        catalogPlugins={catalogRepo.plugins}
-        manifestKind={catalogRepo.manifest_kind}
+        {...(catalogRepo.plugins === undefined ? {} : { catalogPlugins: catalogRepo.plugins })}
+        {...(catalogRepo.manifest_kind === undefined ? {} : { manifestKind: catalogRepo.manifest_kind })}
         owner={repo[0]}
         rawBaseUrl={GITHUB_RAW_URL}
         repo={repository}

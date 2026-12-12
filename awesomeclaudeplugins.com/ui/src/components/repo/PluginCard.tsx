@@ -23,17 +23,22 @@ export function PluginCard({ marketplaceName, plugin, repoPath, repo, manifestKi
   const [ownerFromPath, repoFromPath] = repoPath.split('/')
   const owner = repo?.owner?.login ?? ownerFromPath
   const repoName = repo?.name ?? repoFromPath
+  const defaultBranch = repo?.default_branch
 
   return (
     <Card className="group hover:border-primary/30 hover:from-muted hover:to-background w-full transition-all duration-300 hover:bg-linear-to-tl">
-      <PluginHeader category={plugin.category} name={plugin.name} version={plugin.version} />
+      <PluginHeader
+        {...(plugin.category === undefined ? {} : { category: plugin.category })}
+        {...(plugin.name === undefined ? {} : { name: plugin.name })}
+        {...(plugin.version === undefined ? {} : { version: plugin.version })}
+      />
       {manifestKind === 'standalone-plugin' ? (
         <StandalonePluginLoad owner={owner} repoName={repoName} />
       ) : plugin.name ? (
         <InstallCommand
-          marketplaceName={marketplaceName}
+          {...(marketplaceName === undefined ? {} : { marketplaceName })}
           owner={owner}
-          pluginId={plugin.id}
+          {...(plugin.id === undefined ? {} : { pluginId: plugin.id })}
           pluginName={plugin.name}
           repoName={repoName}
           repoPath={repoPath}
@@ -41,30 +46,34 @@ export function PluginCard({ marketplaceName, plugin, repoPath, repo, manifestKi
       ) : null}
       <CardContent className="pt-1">
         <dl className="space-y-2">
-          <PluginDescription description={plugin.description} />
-          <PluginSource defaultBranch={repo?.default_branch} repoPath={repoPath} source={plugin.source} />
-          <PluginAuthor author={plugin.author} />
-          <PluginId id={plugin.id} />
-          <PluginKeywords keywords={plugin.keywords} />
-          <PluginList
-            defaultBranch={repo?.default_branch}
-            items={plugin.commands}
+          <PluginDescription {...(plugin.description === undefined ? {} : { description: plugin.description })} />
+          <PluginSource
+            {...(defaultBranch === undefined ? {} : { defaultBranch })}
             repoPath={repoPath}
-            source={plugin.source}
+            {...(plugin.source === undefined ? {} : { source: plugin.source })}
+          />
+          <PluginAuthor {...(plugin.author === undefined ? {} : { author: plugin.author })} />
+          <PluginId {...(plugin.id === undefined ? {} : { id: plugin.id })} />
+          <PluginKeywords {...(plugin.keywords === undefined ? {} : { keywords: plugin.keywords })} />
+          <PluginList
+            {...(defaultBranch === undefined ? {} : { defaultBranch })}
+            {...(plugin.commands === undefined ? {} : { items: plugin.commands })}
+            repoPath={repoPath}
+            {...(plugin.source === undefined ? {} : { source: plugin.source })}
             title="Commands"
           />
           <PluginList
-            defaultBranch={repo?.default_branch}
-            items={plugin.agents}
+            {...(defaultBranch === undefined ? {} : { defaultBranch })}
+            {...(plugin.agents === undefined ? {} : { items: plugin.agents })}
             repoPath={repoPath}
-            source={plugin.source}
+            {...(plugin.source === undefined ? {} : { source: plugin.source })}
             title="Agents"
           />
           <PluginList
-            defaultBranch={repo?.default_branch}
-            items={plugin.mcpServers}
+            {...(defaultBranch === undefined ? {} : { defaultBranch })}
+            {...(plugin.mcpServers === undefined ? {} : { items: plugin.mcpServers })}
             repoPath={repoPath}
-            source={plugin.source}
+            {...(plugin.source === undefined ? {} : { source: plugin.source })}
             title="MCP Servers"
           />
         </dl>

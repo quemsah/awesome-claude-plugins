@@ -1,8 +1,0 @@
-{
-  "extends": "./tsconfig.standalone.json",
-  "compilerOptions": {
-    "exactOptionalPropertyTypes": true,
-    "noEmit": true,
-    "incremental": false
-  }
-}

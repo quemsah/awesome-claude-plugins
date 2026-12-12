@@ -81,7 +81,7 @@ interface PluginSourceTarget {
 }
 
 /** Prefer immutable source commits over moving branches and refs. */
-function resolvePluginRef(source: { sha?: string; ref?: string; branch?: string; commit?: string }): string {
+function resolvePluginRef(source: Pick<PluginSource, 'sha' | 'ref' | 'branch' | 'commit'>): string {
   return source.sha ?? source.commit ?? source.ref ?? source.branch ?? 'HEAD'
 }
 
@@ -98,7 +98,7 @@ function resolveStringSource(source: string, marketplaceRepo: string, marketplac
   if (source === '.' || source.startsWith('./')) {
     return {
       repo: marketplaceRepo,
-      ref: marketplaceDefaultBranch,
+      ...(marketplaceDefaultBranch === undefined ? {} : { ref: marketplaceDefaultBranch }),
       pluginRoot: source,
     }
   }

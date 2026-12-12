@@ -508,9 +508,11 @@ function persistEnrichment(
     const rebound = loaded.moved ? rebindCanonicalUrl(db, row.id, loaded.canonical.htmlUrl, at) : { id: row.id, removedId: null }
     const target = loaded.moved ? getRepositoryById(db, rebound.id) : null
     if (loaded.moved && !target) throw new Error('Canonical repository disappeared during rebind')
+    const pluginManifestEtag = manifestState?.pluginEtag
+    const license = licenseFromGitHub(loaded.data)
     const fields = {
       manifest_kind: manifestState?.manifestKind ?? 'marketplace',
-      plugin_manifest_etag: manifestState?.pluginEtag,
+      ...(pluginManifestEtag === undefined ? {} : { plugin_manifest_etag: pluginManifestEtag }),
       plugin_manifest_parser_version: manifestState?.manifestKind === 'standalone-plugin' ? STANDALONE_PLUGIN_PARSER_VERSION : null,
       stargazers_count: loaded.data.stargazers_count,
       forks_count: loaded.data.forks_count,
@@ -520,7 +522,7 @@ function persistEnrichment(
       owner_url: loaded.ownerUrl,
       repo_name: loaded.repo,
       repo_updated: loaded.data.pushed_at,
-      license: licenseFromGitHub(loaded.data),
+      ...(license === undefined ? {} : { license }),
       archived: typeof loaded.data.archived === 'boolean' ? Number(loaded.data.archived) : null,
       plugins_count: pluginsCount,
       plugins_json: pluginsJson,
@@ -796,6 +798,9 @@ function persistRepositoryMetadataOnManifestError(
         `).run(loaded.githubNodeId, loaded.repositoryEtag, at, rebound.id)
       }
     } else {
+      const license = licenseFromGitHub(loaded.data)
+      const pluginManifestEtag = preserved.plugin_manifest_etag
+      const pluginManifestParserVersion = preserved.plugin_manifest_parser_version
       const fields = {
         stargazers_count: loaded.data.stargazers_count,
         forks_count: loaded.data.forks_count,
@@ -805,13 +810,13 @@ function persistRepositoryMetadataOnManifestError(
         owner_url: loaded.ownerUrl,
         repo_name: loaded.repo,
         repo_updated: loaded.data.pushed_at,
-        license: licenseFromGitHub(loaded.data),
+        ...(license === undefined ? {} : { license }),
         archived: typeof loaded.data.archived === 'boolean' ? Number(loaded.data.archived) : null,
         plugins_count: preserved.plugins_count,
         plugins_json: preserved.plugins_json,
         manifest_kind: preserved.manifest_kind ?? 'marketplace',
-        plugin_manifest_etag: preserved.plugin_manifest_etag,
-        plugin_manifest_parser_version: preserved.plugin_manifest_parser_version,
+        ...(pluginManifestEtag === undefined ? {} : { plugin_manifest_etag: pluginManifestEtag }),
+        ...(pluginManifestParserVersion === undefined ? {} : { plugin_manifest_parser_version: pluginManifestParserVersion }),
         github_node_id: loaded.githubNodeId,
         marketplace_oid: preserved.marketplace_oid,
         repository_etag: loaded.repositoryEtag,
@@ -1055,9 +1060,10 @@ function toStandalonePluginState(
       marketplaceEtag: null,
     }
   }
+  const pluginEtag = result.etag ?? row.plugin_manifest_etag
   return {
     manifestKind: 'standalone-plugin',
-    pluginEtag: result.etag ?? row.plugin_manifest_etag,
+    ...(pluginEtag === undefined ? {} : { pluginEtag }),
     pluginsCount: 1,
     pluginsJson: row.plugins_json,
     marketplaceOid: null,
@@ -2724,8 +2730,8 @@ export async function enrichRepositories(
       retryQueue,
       batchState,
       now,
-      onProgress,
-      log,
+      ...(onProgress === undefined ? {} : { onProgress }),
+      ...(log === undefined ? {} : { log }),
       markRepositoryProcessed,
     })
     onProgress?.()

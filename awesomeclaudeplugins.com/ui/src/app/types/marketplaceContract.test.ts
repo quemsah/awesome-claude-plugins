@@ -44,8 +44,8 @@ it.each(fixtures)('matches marketplace contract v$version for $name: $expected.r
       if (!marketplaceName) throw new Error(`Fixture ${fixture.name} requires a marketplace name`)
       expect(
         getPluginInstallCommand({
-          pluginName: result.data.plugins[0]?.name,
-          pluginId: result.data.plugins[0]?.id,
+          ...(result.data.plugins[0]?.name === undefined ? {} : { pluginName: result.data.plugins[0].name }),
+          ...(result.data.plugins[0]?.id === undefined ? {} : { pluginId: result.data.plugins[0].id }),
           marketplaceName,
         })
       ).toBe(fixture.expected.installCommand)

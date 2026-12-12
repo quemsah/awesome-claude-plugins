@@ -8,6 +8,7 @@
     "allowJs": true,
     "skipLibCheck": true,
     "strict": true,
+    "exactOptionalPropertyTypes": true,
     "types": ["bun"],
     "noEmit": true,
     "esModuleInterop": true,

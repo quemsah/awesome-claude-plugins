@@ -21,7 +21,7 @@ function run(label: string, args: string[], env?: Record<string, string | undefi
   console.log(`\n${label}`)
   const result = Bun.spawnSync([process.execPath, ...args], {
     cwd: packageRoot,
-    env,
+    ...(env === undefined ? {} : { env }),
     stdout: 'inherit',
     stderr: 'inherit',
   })

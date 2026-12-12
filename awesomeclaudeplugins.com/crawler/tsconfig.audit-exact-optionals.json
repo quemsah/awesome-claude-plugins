@@ -1,7 +1,0 @@
-{
-  "extends": "./tsconfig.typecheck.json",
-  "compilerOptions": {
-    "exactOptionalPropertyTypes": true,
-    "noEmit": true
-  }
-}

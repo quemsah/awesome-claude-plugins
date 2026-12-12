@@ -1121,7 +1121,6 @@ describe('GitHubClient', () => {
       status: 451,
       reason: 'Repository access blocked',
       blockReason: 'Unavailable for legal reasons',
-      blockedAt: undefined,
       retryCount: 0,
     })
     expect(test.requests).toHaveLength(2)

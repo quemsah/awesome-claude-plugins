@@ -404,7 +404,7 @@ function splitSaturatedPartition(context: SearchContext, index: number): void {
           window: child,
           partition: ensureRepositorySearchPartition(db, query.queryId, child),
           resumedRolling: work[index].resumedRolling,
-          gapRecovery,
+          ...(gapRecovery === undefined ? {} : { gapRecovery }),
         })),
     )
     const scheduled = [
@@ -561,9 +561,9 @@ export async function discoverRepositories(
     db,
     reader,
     runId,
-    onProgress,
+    ...(onProgress === undefined ? {} : { onProgress }),
     now,
-    log,
+    ...(log === undefined ? {} : { log }),
     summary,
     work,
     countedUrls,

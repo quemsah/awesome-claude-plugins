@@ -28,11 +28,14 @@ export class ConfigurationError extends Error {
   }
 }
 
-function telegramCredentials(env: NodeJS.ProcessEnv, publishEnabled: boolean) {
+function telegramCredentials(env: NodeJS.ProcessEnv, publishEnabled: boolean): Pick<RuntimeConfig, 'botToken' | 'chatId'> {
   const botToken = env.TELEGRAM_BOT_TOKEN?.trim()
   const chatId = env.TELEGRAM_CHAT_ID?.trim()
   if (Boolean(botToken) !== Boolean(chatId) || (publishEnabled && (!botToken || !chatId))) throw new ConfigurationError()
-  return { botToken, chatId }
+  return {
+    ...(botToken === undefined ? {} : { botToken }),
+    ...(chatId === undefined ? {} : { chatId }),
+  }
 }
 
 function publicationConfig(env: NodeJS.ProcessEnv, readToken?: string) {
@@ -74,7 +77,7 @@ export function parseConfig(command: 'crawl' | 'publish', env: NodeJS.ProcessEnv
   )
   const readyRefreshMaxCandidates = parsePositiveInteger(env.READY_REFRESH_MAX_CANDIDATES, DEFAULT_READY_REFRESH_MAX_CANDIDATES)
   const reconcileExpiredGaps = parseBooleanFlag(env.RECONCILE_EXPIRED_GAPS, false)
-  const { botToken, chatId } = telegramCredentials(env, publishEnabled)
+  const credentials = telegramCredentials(env, publishEnabled)
   if (command === 'publish' && !publishEnabled) throw new ConfigurationError()
   const readToken = env.GITHUB_READ_TOKEN?.trim()
   if (command === 'crawl' && !readToken) throw new ConfigurationError()
@@ -87,9 +90,8 @@ export function parseConfig(command: 'crawl' | 'publish', env: NodeJS.ProcessEnv
     reconcileExpiredGaps,
     enrichmentMaxPendingCandidates,
     readyRefreshMaxCandidates,
-    readToken,
+    ...(readToken === undefined ? {} : { readToken }),
     ...publisher,
-    botToken,
-    chatId,
+    ...credentials,
   }
 }

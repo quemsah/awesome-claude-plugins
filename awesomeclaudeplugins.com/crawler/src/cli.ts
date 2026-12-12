@@ -54,7 +54,7 @@ function gitFor(config: RuntimeConfig, dependencies: CliDependencies): GitHubGit
       owner: config.owner ?? '',
       repo: config.repo ?? '',
       branch: config.branch ?? '',
-      signal: dependencies.signal,
+      ...(dependencies.signal === undefined ? {} : { signal: dependencies.signal }),
     })
   )
 }
@@ -63,7 +63,11 @@ function notifierFor(config: RuntimeConfig, dependencies: CliDependencies): Noti
   return (
     dependencies.notifier?.(config) ??
     (config.botToken && config.chatId
-      ? new TelegramNotifier({ botToken: config.botToken, chatId: config.chatId, signal: dependencies.signal })
+      ? new TelegramNotifier({
+          botToken: config.botToken,
+          chatId: config.chatId,
+          ...(dependencies.signal === undefined ? {} : { signal: dependencies.signal }),
+        })
       : undefined)
   )
 }
@@ -275,7 +279,11 @@ async function runCrawl(
 ): Promise<void> {
   const reader =
     dependencies.reader?.(config, rates.log, dependencies.signal) ??
-    new GitHubClient({ token: config.readToken ?? '', log: rates.log, signal: dependencies.signal })
+    new GitHubClient({
+      token: config.readToken ?? '',
+      log: rates.log,
+      ...(dependencies.signal === undefined ? {} : { signal: dependencies.signal }),
+    })
   const git = !options.dryRun && config.publishEnabled ? gitFor(config, dependencies) : undefined
   const notifier = notifierFor(config, dependencies)
   const log = (event: LogEvent) =>
@@ -290,12 +298,12 @@ async function runCrawl(
   try {
     const result = await executeCrawl(db, reader, runId, {
       now,
-      ranges: dependencies.ranges,
+      ...(dependencies.ranges === undefined ? {} : { ranges: dependencies.ranges }),
       dryRun: options.dryRun || !config.publishEnabled,
-      git,
-      notifier,
+      ...(git === undefined ? {} : { git }),
+      ...(notifier === undefined ? {} : { notifier }),
       rateBuckets: () => rates.buckets,
-      signal: dependencies.signal,
+      ...(dependencies.signal === undefined ? {} : { signal: dependencies.signal }),
       started: true,
       repositorySearchEnabled: config.repositorySearchEnabled,
       repositorySearchMaxRequests: config.repositorySearchMaxRequests,
@@ -397,10 +405,10 @@ async function runPublishCommand(
     JSON.stringify(
       await executePublish(db, git, options.publishId, {
         now,
-        notifier,
+        ...(notifier === undefined ? {} : { notifier }),
         writeEnabled: true,
-        recover: options.recoverPublication,
-        signal: dependencies.signal,
+        ...(options.recoverPublication === undefined ? {} : { recover: options.recoverPublication }),
+        ...(dependencies.signal === undefined ? {} : { signal: dependencies.signal }),
       }),
     ),
   )

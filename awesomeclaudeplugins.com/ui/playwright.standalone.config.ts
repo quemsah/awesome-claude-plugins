@@ -13,22 +13,26 @@ export default defineConfig({
   ...baseConfig,
   testMatch: 'standalone-plugin.spec.ts',
   testIgnore: [],
-  webServer: Array.isArray(baseConfig.webServer)
-    ? baseConfig.webServer.map((server) =>
-        server.command.includes('bun run start')
-          ? {
-              ...server,
-              // The default CI build belongs to the production catalog; build this fixture separately.
-              command: standaloneAppCommand,
-              env: {
-                ...server.env,
-                CATALOG_DATA_PATH: catalogPath,
-                CATALOG_SQLITE_PATH: sqlitePath,
-                CATALOG_MANIFEST_PATH: manifestPath,
-                STANDALONE_E2E: '1',
-              },
-            }
-          : server
-      )
-    : undefined,
+  ...(baseConfig.webServer === undefined
+    ? {}
+    : {
+        webServer: Array.isArray(baseConfig.webServer)
+          ? baseConfig.webServer.map((server) =>
+              server.command.includes('bun run start')
+                ? {
+                    ...server,
+                    // The default CI build belongs to the production catalog; build this fixture separately.
+                    command: standaloneAppCommand,
+                    env: {
+                      ...server.env,
+                      CATALOG_DATA_PATH: catalogPath,
+                      CATALOG_SQLITE_PATH: sqlitePath,
+                      CATALOG_MANIFEST_PATH: manifestPath,
+                      STANDALONE_E2E: '1',
+                    },
+                  }
+                : server
+            )
+          : baseConfig.webServer,
+      }),
 })
