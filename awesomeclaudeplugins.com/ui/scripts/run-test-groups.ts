@@ -44,7 +44,16 @@ const configPath = resolve(packageRoot, '../bunfig.toml')
 
 for (const group of selectedGroups as (keyof typeof groups)[]) {
   console.log(`\nRunning UI ${group} tests${coverage ? ' with coverage' : ''}`)
-  const coverageArgs = coverage ? ['--coverage', '--coverage-reporter=lcov', `--coverage-dir=coverage/${group}`] : []
+  const coverageArgs = coverage
+    ? [
+        '--coverage',
+        '--coverage-reporter=lcov',
+        `--coverage-dir=coverage/${group}`,
+        '--reporter=junit',
+        '--reporter-junit-suites=flat',
+        `--reporter-outfile=coverage/${group}/junit.xml`,
+      ]
+    : []
   const result = Bun.spawnSync([process.execPath, `--config=${configPath}`, 'test', ...coverageArgs, ...groups[group]], {
     cwd: packageRoot,
     stdout: 'inherit',

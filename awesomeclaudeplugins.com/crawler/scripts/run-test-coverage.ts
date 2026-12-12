@@ -39,6 +39,9 @@ for (const group of selectedGroups as (keyof typeof groups)[]) {
     '--coverage',
     '--coverage-reporter=lcov',
     `--coverage-dir=${coverageDir}`,
+    '--reporter=junit',
+    '--reporter-junit-suites=flat',
+    `--reporter-outfile=${coverageDir}/junit.xml`,
     ...groups[group],
   ]
   const env = group === 'development' ? { ...process.env, NODE_ENV: 'development' } : undefined

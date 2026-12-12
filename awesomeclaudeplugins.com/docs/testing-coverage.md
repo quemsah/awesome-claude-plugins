@@ -25,7 +25,9 @@ The workspace `bunfig.toml` is passed explicitly because Bun resolves configurat
 
 Coverage artifacts are ignored by Git. The UI catalog-data and scripts suites that use the production SQLite snapshot require `bun run prepare:catalog` before running locally; CI prepares the snapshot before tests.
 
-CI validates each expected LCOV file for non-empty content, source (`SF:`) and line (`DA:`) records, then prints per-suite line coverage in the GitHub Actions job summary. LCOV files are not uploaded as workflow artifacts.
+CI validates each expected LCOV file for non-empty content, source (`SF:`) and line (`DA:`) records. The native Bun JUnit reporter records per-suite test counts and reported time (the sum of file times is explicitly labeled when wall time is unavailable). The job summary shows measured line coverage and function coverage when all source records provide `FNF`/`FNH`; otherwise functions are `n/a`. Coverage percentages are not whole-project percentages.
+
+Each job lists tracked JS/TS source files absent from the union of its available LCOV reports. The inventory includes that package's `src` and `scripts` plus both shared packages' `src`, excluding tests, declarations, fixtures and generated output. Shared files can appear in both jobs; these are not global totals. Unmeasured files are not assigned invented executable-line counts. A partial run can include files belonging to suites that did not start. If a test step fails, the summary still reports available data without masking the original failure. A successful test step with an absent or invalid expected report fails reporting. JUnit and LCOV files stay in ignored coverage directories and are not uploaded as workflow artifacts.
 
 ## Runtime and memory impact
 
