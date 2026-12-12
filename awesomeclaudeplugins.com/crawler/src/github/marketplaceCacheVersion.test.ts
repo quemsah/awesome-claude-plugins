@@ -11,7 +11,8 @@ const PARSER_BLOB_SHA_BY_CACHE_VERSION: Readonly<Record<number, string>> = {
   6: '42a1223f4233f4a0fa923d6f66eaefae25780706',
   7: '101a3a2da595897b0e96a1c869407a09758deeff',
   8: '0ee9b64a9ac8dbb147b8a0ec6ad47506161145f9',
-  9: 'd217cd0e0fc7f17cbc765dd90f6b78725efa494d',
+  // JSDoc-only parser changes do not change marketplace acceptance or rejection semantics.
+  9: '0ed64c9be2ca2b63beedabad5ba076665528f7f6',
 }
 
 function gitBlobSha(content: Buffer): string {

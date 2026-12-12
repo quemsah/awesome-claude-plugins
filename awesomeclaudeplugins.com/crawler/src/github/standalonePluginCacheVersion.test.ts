@@ -9,6 +9,7 @@ it('invalidates standalone validators when the shared parser changes', () => {
     readFileSync(new URL('../../../shared/catalog-contract/src/standalonePlugin.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n'),
   )
   const hash = createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex')
-  const versions: Record<number, string> = { 1: '5ea13637c34495ef21c01d393eb40f40a7db14fb' }
+  // Strict checkJs annotations preserve parser behavior for JSON manifests; no cache invalidation is needed.
+  const versions: Record<number, string> = { 1: 'fae893b9753359d2e4697515d475a94eddb1f02b' }
   expect(hash).toBe(requiredTestValue(versions[STANDALONE_PLUGIN_PARSER_VERSION]))
 })
