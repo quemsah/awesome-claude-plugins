@@ -11,6 +11,7 @@
     "start:ui": "bun run --filter awesome-claude-plugins start",
     "build:crawler": "bun run --filter catalog-crawler build && bun run --filter catalog-crawler smoke:sqlite",
     "start:crawler": "bun run --filter catalog-crawler crawl",
+    "test:coverage": "bun run --filter awesome-claude-plugins test:coverage && bun run --filter catalog-crawler test:coverage && bun run --filter @awesome-claude-plugins/catalog-snapshot test:coverage",
     "test:snapshot": "bun run --filter @awesome-claude-plugins/catalog-snapshot test",
     "prepare:catalog": "bun run --filter awesome-claude-plugins prepare:catalog",
     "prepare": "cd .. && husky awesomeclaudeplugins.com/ui/.husky"

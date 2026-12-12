@@ -30,6 +30,7 @@
     }
   },
   "scripts": {
-    "test": "bun test --max-concurrency=1 test/*.test.mjs"
+    "test": "bun --config=../../bunfig.toml test --max-concurrency=1 test/*.test.mjs",
+    "test:coverage": "bun --config=../../bunfig.toml test --max-concurrency=1 --coverage --coverage-reporter=lcov --coverage-dir=coverage/test test/*.test.mjs"
   }
 }

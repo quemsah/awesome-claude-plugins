@@ -8,6 +8,7 @@
     "src/**/*.tsx",
     "src/**/*.mts",
     "tests/**/*.ts",
+    "scripts/**/*.ts",
     ".next/types/**/*.ts",
     ".next/dev/types/**/*.ts"
   ],
