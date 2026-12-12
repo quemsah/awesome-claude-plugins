@@ -155,49 +155,65 @@ function attributes(tag: string): Map<string, string> {
 	return attrs;
 }
 
-function readJunitTags(xml: string) {
-	const stack: string[] = [];
-	const suites: Map<string, string>[] = [];
-	let root: Map<string, string> | undefined;
+type JunitStructure = {
+	stack: string[];
+	suites: Map<string, string>[];
+	root?: Map<string, string>;
+};
+
+function* xmlTokens(xml: string) {
 	let end = 0;
 	for (const match of xml.matchAll(xmlTokenPattern)) {
 		if (match.index !== end) throw new Error("Invalid JUnit XML");
 		const token = match[0];
 		end = match.index + token.length;
+		yield token;
+	}
+	if (end !== xml.length) throw new Error("Incomplete JUnit XML");
+}
+
+function readOpeningTag(structure: JunitStructure, name: string, attrs: Map<string, string>) {
+	if (!structure.stack.length) {
+		if (structure.root || name !== "testsuites") throw new Error("Invalid JUnit root");
+		structure.root = attrs;
+		return;
+	}
+	if (name === "testsuites") throw new Error("Nested JUnit root");
+	if (name === "testsuite") {
+		if (structure.stack.length !== 1) throw new Error("Expected flat JUnit suites");
+		structure.suites.push(attrs);
+	}
+}
+
+function readTag(structure: JunitStructure, token: string) {
+	const tag = tagPattern.exec(token);
+	const name = tag?.[2];
+	if (!tag || !name) throw new Error("Invalid JUnit tag");
+	const selfClosing = tag[4] === "/";
+	const attrText = tag[3] ?? "";
+	if (tag[1] === "/") {
+		if (selfClosing || attrText.trim() || structure.stack.pop() !== name)
+			throw new Error("Mismatched JUnit closing tag");
+		return;
+	}
+	readOpeningTag(structure, name, attributes(attrText));
+	if (!selfClosing) structure.stack.push(name);
+}
+
+function readJunitTags(xml: string) {
+	const structure: JunitStructure = { stack: [], suites: [] };
+	for (const token of xmlTokens(xml)) {
 		if (token.startsWith("<!--") || token.startsWith("<?")) continue;
 		if (token.startsWith("<![CDATA[")) {
-			if (!stack.length) throw new Error("Invalid JUnit CDATA");
-			continue;
+			if (!structure.stack.length) throw new Error("Invalid JUnit CDATA");
+		} else if (token.startsWith("<")) {
+			readTag(structure, token);
+		} else if (!structure.stack.length && token.trim()) {
+			throw new Error("Invalid JUnit XML text");
 		}
-		if (!token.startsWith("<")) {
-			if (!stack.length && token.trim()) throw new Error("Invalid JUnit XML text");
-			continue;
-		}
-		const tag = tagPattern.exec(token);
-		const name = tag?.[2];
-		if (!tag || !name) throw new Error("Invalid JUnit tag");
-		const closing = tag[1] === "/";
-		const selfClosing = tag[4] === "/";
-		const attrText = tag[3] ?? "";
-		if (closing) {
-			if (selfClosing || attrText.trim() || stack.pop() !== name)
-				throw new Error("Mismatched JUnit closing tag");
-			continue;
-		}
-		const attrs = attributes(attrText);
-		if (!stack.length) {
-			if (root || name !== "testsuites") throw new Error("Invalid JUnit root");
-			root = attrs;
-		} else if (name === "testsuites") {
-			throw new Error("Nested JUnit root");
-		} else if (name === "testsuite") {
-			if (stack.length !== 1) throw new Error("Expected flat JUnit suites");
-			suites.push(attrs);
-		}
-		if (!selfClosing) stack.push(name);
 	}
-	if (end !== xml.length || stack.length || !root)
-		throw new Error("Incomplete JUnit report");
+	const { root, stack, suites } = structure;
+	if (stack.length || !root) throw new Error("Incomplete JUnit report");
 	if (!root.has("tests") && !suites.length)
 		throw new Error("JUnit test count is missing");
 	return { attrs: root, suites };
