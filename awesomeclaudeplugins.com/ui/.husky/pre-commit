@@ -1,19 +1,50 @@
-staged_files=$(git diff --cached --name-only --no-renames) || exit 1
+run_lint_if_staged() {
+  workspace=$1
+  script=$2
+  shift 2
 
-workspace_tooling_pattern='awesomeclaudeplugins\.com/(package\.json|bun\.lock|bunfig\.toml|\.bun-version|\.npmrc|scripts/)'
+  git diff --cached --quiet --no-renames -- "$@"
+  status=$?
+  if [ "$status" -eq 1 ]; then
+    bun run --cwd "$workspace" "$script" || exit $?
+  elif [ "$status" -ne 0 ]; then
+    exit "$status"
+  fi
+}
 
-if printf '%s\n' "$staged_files" | grep -Eq "^awesomeclaudeplugins\.com/(ui|shared)/|^$workspace_tooling_pattern"; then
-  bun run --cwd awesomeclaudeplugins.com/ui lint || exit $?
-fi
+run_lint_if_staged awesomeclaudeplugins.com/ui lint \
+  ':(glob)awesomeclaudeplugins.com/ui/**' \
+  ':(glob)awesomeclaudeplugins.com/shared/**' \
+  awesomeclaudeplugins.com/package.json \
+  awesomeclaudeplugins.com/bun.lock \
+  awesomeclaudeplugins.com/bunfig.toml \
+  awesomeclaudeplugins.com/.bun-version \
+  awesomeclaudeplugins.com/.npmrc \
+  ':(glob)awesomeclaudeplugins.com/scripts/**'
 
-if printf '%s\n' "$staged_files" | grep -Eq "^awesomeclaudeplugins\.com/(crawler|shared)/|^$workspace_tooling_pattern"; then
-  bun run --cwd awesomeclaudeplugins.com/crawler lint || exit $?
-fi
+run_lint_if_staged awesomeclaudeplugins.com/crawler lint \
+  ':(glob)awesomeclaudeplugins.com/crawler/**' \
+  ':(glob)awesomeclaudeplugins.com/shared/**' \
+  awesomeclaudeplugins.com/package.json \
+  awesomeclaudeplugins.com/bun.lock \
+  awesomeclaudeplugins.com/bunfig.toml \
+  awesomeclaudeplugins.com/.bun-version \
+  awesomeclaudeplugins.com/.npmrc \
+  ':(glob)awesomeclaudeplugins.com/scripts/**'
 
-if printf '%s\n' "$staged_files" | grep -Eq "^awesomeclaudeplugins\.com/shared/|^$workspace_tooling_pattern"; then
-  bun run --cwd awesomeclaudeplugins.com lint:shared || exit $?
-fi
+run_lint_if_staged awesomeclaudeplugins.com lint:shared \
+  ':(glob)awesomeclaudeplugins.com/shared/**' \
+  awesomeclaudeplugins.com/package.json \
+  awesomeclaudeplugins.com/bun.lock \
+  awesomeclaudeplugins.com/bunfig.toml \
+  awesomeclaudeplugins.com/.bun-version \
+  awesomeclaudeplugins.com/.npmrc \
+  ':(glob)awesomeclaudeplugins.com/scripts/**'
 
-if printf '%s\n' "$staged_files" | grep -Eq "^$workspace_tooling_pattern"; then
-  bun run --cwd awesomeclaudeplugins.com lint:scripts || exit $?
-fi
+run_lint_if_staged awesomeclaudeplugins.com lint:scripts \
+  awesomeclaudeplugins.com/package.json \
+  awesomeclaudeplugins.com/bun.lock \
+  awesomeclaudeplugins.com/bunfig.toml \
+  awesomeclaudeplugins.com/.bun-version \
+  awesomeclaudeplugins.com/.npmrc \
+  ':(glob)awesomeclaudeplugins.com/scripts/**'
