@@ -179,10 +179,10 @@ function pendingQueueHealth(db: Database, at: string): PendingQueueHealth {
       FROM repositories r WHERE r.plugins_count IS NULL
     `)
     .get(cutoff, cutoff, marketplaceVersion, cutoff, marketplaceVersion, standaloneVersion, standaloneCutoff) as {
-      blockedCooldown: number
-      knownInvalidMarketplace: number
-      knownInvalidStandalone: number
-    }
+    blockedCooldown: number
+    knownInvalidMarketplace: number
+    knownInvalidStandalone: number
+  }
   const oldest = db
     .prepare(`
       SELECT r.id, r.html_url AS repositoryUrl, r.createdAt, r.pending_since AS pendingSince,
@@ -191,12 +191,12 @@ function pendingQueueHealth(db: Database, at: string): PendingQueueHealth {
       ORDER BY julianday(r.pending_since), r.id LIMIT 20
     `)
     .all(...bindings) as Array<{
-      id: number
-      repositoryUrl: string | null
-      createdAt: string
-      pendingSince: string | null
-      pendingSinceEstimated: number
-    }>
+    id: number
+    repositoryUrl: string | null
+    createdAt: string
+    pendingSince: string | null
+    pendingSinceEstimated: number
+  }>
   const recentErrors = db.prepare(`
     SELECT error_type AS errorType, occurred_at AS occurredAt FROM run_errors
     WHERE repository_id = ? AND phase = 'enrich' ORDER BY id DESC LIMIT 3
