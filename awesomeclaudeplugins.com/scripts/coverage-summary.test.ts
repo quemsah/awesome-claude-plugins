@@ -31,6 +31,15 @@ test("JUnit totals prefer root counts, including failed and skipped tests", () =
 	});
 });
 
+test("JUnit accepts Bun nested suites without double counting", () => {
+	expect(parseJunit('<testsuites tests="3" time="1"><testsuite tests="3"><testsuite tests="2"/><testcase name="outer"/></testsuite></testsuites>')).toEqual({
+		tests: 3, failures: 0, errors: 0, skipped: 0, duration: "1.00 s",
+	});
+	expect(parseJunit('<testsuites><testsuite tests="3" time="1"><testsuite tests="2" time="0.5"/></testsuite><testsuite tests="1" time="0.2"/></testsuites>')).toEqual({
+		tests: 4, failures: 0, errors: 0, skipped: 0, duration: "1.20 s (file sum)",
+	});
+});
+
 test("inventory excludes tests and declarations and matches cross-package sources", () => {
 	const workspace = process.cwd();
 	const measured = new Set([

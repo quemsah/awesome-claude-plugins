@@ -179,8 +179,9 @@ function readOpeningTag(structure: JunitStructure, name: string, attrs: Map<stri
 		return;
 	}
 	if (name === "testsuites") throw new Error("Nested JUnit root");
-	if (name === "testsuite") {
-		if (structure.stack.length !== 1) throw new Error("Expected flat JUnit suites");
+	// Bun can emit nested describe suites even with the flat reporter option.
+	// Only top-level suites contribute to fallback totals, avoiding double counting.
+	if (name === "testsuite" && structure.stack.length === 1) {
 		structure.suites.push(attrs);
 	}
 }
@@ -243,7 +244,7 @@ function testCounts(attrs: Map<string, string>): TestCounts {
 
 export function parseJunit(xml: string): TestReport {
 	const { attrs, suites } = readJunitTags(xml);
-	// The runner explicitly requests flat suites; never sum nested suite counts.
+	// Prefer root totals, otherwise sum only top-level suites.
 	const counts = attrs.has("tests")
 		? testCounts(attrs)
 		: suites.map(testCounts).reduce(
