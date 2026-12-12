@@ -42,6 +42,18 @@ function getProxySqlite(): ProxySqliteState {
   return holder
 }
 
+export function closeMarkdownPathDatabase(): void {
+  const root = globalThis as ProxySqliteHolder
+  const holder = root[PROXY_SQLITE_KEY]
+  if (!holder) return
+
+  try {
+    holder.db.close(true)
+  } finally {
+    delete root[PROXY_SQLITE_KEY]
+  }
+}
+
 export function getRepoPagesEndingInMd(): readonly string[] {
   const holder = getProxySqlite()
   if (holder.cachedRepoPages) return holder.cachedRepoPages

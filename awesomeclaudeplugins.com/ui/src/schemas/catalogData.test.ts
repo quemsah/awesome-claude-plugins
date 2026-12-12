@@ -1,7 +1,9 @@
-import { describe, expect, it } from 'bun:test'
-import { getSqliteReader } from '../lib/sqliteCatalogStore.ts'
+import { afterAll, describe, expect, it } from 'bun:test'
+import { getSqliteReader, sqliteCloseCatalog } from '../lib/sqliteCatalogStore.ts'
 import { ReposArraySchema } from './repo.schema.ts'
 import { StatsArraySchema } from './stats.schema.ts'
+
+afterAll(sqliteCloseCatalog)
 
 describe('checked-in catalog data', () => {
   it('matches the repository schema', () => {

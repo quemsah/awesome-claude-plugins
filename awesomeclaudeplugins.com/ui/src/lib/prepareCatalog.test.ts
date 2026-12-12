@@ -3,7 +3,8 @@
 import { Database } from 'bun:sqlite'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { prepareCatalog, validateDownloadUrl, validateReleasePointer } from '../../scripts/prepare-catalog.mjs'
@@ -12,7 +13,7 @@ const MISSING_STATS_PATTERN = /Catalog statistics dataset not found/
 const ARTIFACT_MISMATCH_PATTERN = /published SHA-256/
 
 describe('prepareCatalog script', () => {
-  const tempDir = join(process.cwd(), 'src/lib/__temp_test_prepare_catalog__')
+  let tempDir: string
   let originalSqlitePath: string | undefined
   let originalManifestPath: string | undefined
 
@@ -21,7 +22,7 @@ describe('prepareCatalog script', () => {
     originalManifestPath = process.env.CATALOG_MANIFEST_PATH
     delete process.env.CATALOG_SQLITE_PATH
     delete process.env.CATALOG_MANIFEST_PATH
-    mkdirSync(tempDir, { recursive: true })
+    tempDir = mkdtempSync(join(tmpdir(), 'bun-test-prepare-catalog-'))
   })
 
   afterEach(() => {

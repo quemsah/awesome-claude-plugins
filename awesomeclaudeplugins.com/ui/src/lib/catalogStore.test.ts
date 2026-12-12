@@ -1,8 +1,11 @@
 /** biome-ignore-all lint/style/useNamingConvention: test fixtures mirror catalog snake_case fields */
 
-import { describe, expect, it } from 'bun:test'
+import { afterAll, describe, expect, it } from 'bun:test'
 
 import { getCatalog, getRepoDetails, hydrateCatalogRepo } from './catalogStore.ts'
+import { sqliteCloseCatalog } from './sqliteCatalogStore.ts'
+
+afterAll(sqliteCloseCatalog)
 
 describe('catalogStore', () => {
   it('does not return another repository when the supplied identity disagrees', async () => {

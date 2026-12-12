@@ -37,7 +37,6 @@ jobs:
             app:
               - 'awesomeclaudeplugins.com/ui/**'
               - 'awesomeclaudeplugins.com/shared/**'
-              - 'awesomeclaudeplugins.com/scripts/**'
               - 'awesomeclaudeplugins.com/package.json'
               - 'awesomeclaudeplugins.com/scripts/**'
               - 'awesomeclaudeplugins.com/bun.lock'
