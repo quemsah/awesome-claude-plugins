@@ -302,11 +302,14 @@ export function recordHealthCheck(db: Database, id: number, at: string, canonica
     let keepId = id
     if (canonicalUrl) {
       const identity = new URL(canonicalUrl).pathname.split('/')
+      const owner = identity.at(1)
+      const repo = identity.at(2)
+      if (!owner || !repo) throw new Error(`Canonical repository URL is missing owner or repository: ${canonicalUrl}`)
       keepId = rebindCanonicalUrl(db, id, canonicalUrl, at).id
       db.prepare('UPDATE repositories SET owner = ?, owner_url = ?, repo_name = ? WHERE id = ?').run(
-        identity[1],
-        `https://github.com/${identity[1]}`,
-        identity[2],
+        owner,
+        `https://github.com/${owner}`,
+        repo,
         keepId,
       )
     }
