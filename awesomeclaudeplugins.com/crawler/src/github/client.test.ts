@@ -1508,7 +1508,12 @@ describe('GraphQL failure classification', () => {
   })
 
   it('reports primary HTTP rate limit exhaustion after bounded retries', async () => {
-    const test = harness(Array.from({ length: 4 }, () => new Response(null, { status: 403, headers: { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '1' } })))
+    const test = harness(
+      Array.from(
+        { length: 4 },
+        () => new Response(null, { status: 403, headers: { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '1' } }),
+      ),
+    )
     expect(await test.client.getRepositoriesByNodeId(ids)).toMatchObject({
       kind: 'temporary-error',
       failureReason: 'primary_rate_limit',
