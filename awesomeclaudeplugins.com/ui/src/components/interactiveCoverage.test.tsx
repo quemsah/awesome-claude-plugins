@@ -64,6 +64,10 @@ afterAll(async () => {
   await GlobalRegistrator.unregister()
 })
 
+function mockFetch(implementation: (...args: Parameters<typeof fetch>) => ReturnType<typeof fetch>) {
+  return spyOn(globalThis, 'fetch').mockImplementation(Object.assign(implementation, { preconnect: () => {} }))
+}
+
 async function render(node: ReactNode, search = '') {
   await act(async () => {
     root.render(
@@ -143,7 +147,7 @@ it('normalizes an unknown sort from the address bar and records history navigati
 })
 
 it('renders a successful marketplace and then live repository metadata', async () => {
-  const fetchMock = spyOn(globalThis, 'fetch').mockImplementation(async (input) =>
+  const fetchMock = mockFetch(async (input) =>
     String(input).includes('api.github.com')
       ? Response.json({ ...snapshot, description: 'Fresh GitHub description' })
       : Response.json({ name: 'catalog', owner: { name: 'team' }, plugins: [{ name: 'reviewer', source: './reviewer' }] })
@@ -156,7 +160,7 @@ it('renders a successful marketplace and then live repository metadata', async (
 })
 
 it('falls back to a standalone plugin after marketplace 404 and preserves the snapshot when GitHub is missing', async () => {
-  spyOn(globalThis, 'fetch').mockImplementation(async (input) =>
+  mockFetch(async (input) =>
     String(input).endsWith('/plugin.json') ? Response.json({ name: 'standalone-reviewer' }) : new Response(null, { status: 404 })
   )
   await render(repoPage())
@@ -174,7 +178,7 @@ it('reports missing manifests without presenting an install action', async () =>
 })
 
 it('keeps catalog standalone summaries when the manifest request is temporarily unavailable', async () => {
-  spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(null, { status: 503 }))
+  mockFetch(async () => new Response(null, { status: 503 }))
   await render(repoPage({ manifestKind: 'standalone-plugin', catalogPlugins: [{ name: 'cached-reviewer' }] }))
   expect(host.textContent).toContain('Live plugin data is temporarily unavailable')
   expect(host.textContent).toContain('cached-reviewer')
@@ -183,7 +187,7 @@ it('keeps catalog standalone summaries when the manifest request is temporarily 
 
 it('retries a failed marketplace request and reports a valid empty marketplace', async () => {
   let manifestRequests = 0
-  spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+  mockFetch(async (input) => {
     if (String(input).includes('api.github.com')) return Response.json(snapshot)
     manifestRequests++
     return manifestRequests === 1
@@ -200,7 +204,7 @@ it('retries a failed marketplace request and reports a valid empty marketplace',
 
 it('aborts pending live and manifest requests on unmount', async () => {
   const signals: AbortSignal[] = []
-  spyOn(globalThis, 'fetch').mockImplementation((_input, init) => {
+  mockFetch((_input, init) => {
     if (init?.signal) signals.push(init.signal)
     return new Promise((_resolve, reject) => {
       init?.signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
