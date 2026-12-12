@@ -110,6 +110,7 @@ jobs:
           exit "$status"
 
       - name: Summarize benchmark
+        id: summary
         if: ${{ !cancelled() && (steps.benchmark.outcome == 'success' || steps.benchmark.outcome == 'failure') }}
         working-directory: awesomeclaudeplugins.com/ui
         env:
@@ -138,7 +139,7 @@ jobs:
                 if (total === 0) throw new Error("No tests recorded");
                 durations.push(duration / 1000);
                 counts.push(total);
-                unstable ||= unexpected > 0 || flaky > 0;
+                unstable ||= unexpected > 0 || flaky > 0 || skipped > 0;
                 summary.push("| " + [attempt, (duration / 1000).toFixed(1), expected, unexpected, flaky, skipped].join(" | ") + " |");
               } catch (error) {
                 summary.push("| " + attempt + " | unavailable | — | — | — | — |");
@@ -152,26 +153,121 @@ jobs:
               }
             }
             const complete = durations.length === repeats && new Set(counts).size === 1;
+            let median = null;
+            const stable = complete && !unstable && process.env.BENCHMARK_OUTCOME === "success";
             if (complete) {
               durations.sort((a, b) => a - b);
               const middle = Math.floor(durations.length / 2);
-              const median = durations.length % 2 ? durations[middle] : (durations[middle - 1] + durations[middle]) / 2;
+              median = durations.length % 2 ? durations[middle] : (durations[middle - 1] + durations[middle]) / 2;
               summary.push("", "**Median: " + median.toFixed(1) + " s**");
-              if (unstable || process.env.BENCHMARK_OUTCOME !== "success") {
-                summary.push("Not a stable candidate: at least one attempt failed or was flaky.");
+              if (!stable) {
+                summary.push("Not a stable candidate: at least one attempt failed, was flaky or skipped tests.");
               }
             } else {
               summary.push("", "**Median unavailable:** incomplete reports or inconsistent test counts.");
             }
             await Bun.write(process.env.GITHUB_STEP_SUMMARY, [...summary, ...details].join("\n") + "\n");
+            await Bun.write("worker-benchmark/summary.json", JSON.stringify({
+              suite: process.env.SUITE,
+              workers: Number(process.env.WORKERS),
+              runAttempt: Number(process.env.GITHUB_RUN_ATTEMPT),
+              testCount: complete ? counts[0] : null,
+              complete,
+              stable,
+              median,
+            }));
+            await Bun.write(process.env.GITHUB_OUTPUT, "stable=" + stable + "\n");
             if (!complete && process.env.BENCHMARK_OUTCOME === "success") process.exitCode = 1;
           '
 
+      - name: Upload benchmark measurements
+        if: ${{ !cancelled() && (steps.summary.outcome == 'success' || steps.summary.outcome == 'failure') }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-measurements-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.suite }}-${{ matrix.workers }}
+          path: |
+            awesomeclaudeplugins.com/ui/worker-benchmark/summary.json
+            awesomeclaudeplugins.com/ui/worker-benchmark/report-*.json
+            awesomeclaudeplugins.com/ui/worker-benchmark/resources-*.txt
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Upload benchmark diagnostics
-        if: ${{ !cancelled() && (steps.benchmark.outcome == 'failure' || failure()) }}
+        if: ${{ !cancelled() && (steps.benchmark.outcome == 'failure' || steps.summary.outputs.stable == 'false' || failure()) }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: playwright-workers-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.suite }}-${{ matrix.workers }}
           path: awesomeclaudeplugins.com/ui/worker-benchmark/
           if-no-files-found: ignore
           retention-days: 7
+
+  compare:
+    name: Compare Playwright worker configurations
+    needs: benchmark
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Clone repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version-file: awesomeclaudeplugins.com/.bun-version
+
+      - name: Download benchmark measurements
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: playwright-measurements-${{ github.run_id }}-*
+          path: worker-benchmark-results
+
+      - name: Verify comparable test counts and summarize candidates
+        env:
+          MATRIX_RESULT: ${{ needs.benchmark.result }}
+        run: |
+          bun -e '
+            const suites = ["chromium", "mobile-chrome"];
+            const workerCounts = [2, 3, 4];
+            const latest = new Map();
+            for await (const path of new Bun.Glob("*/summary.json").scan({ cwd: "worker-benchmark-results" })) {
+              const result = await Bun.file("worker-benchmark-results/" + path).json();
+              const key = result.suite + "/" + result.workers;
+              if (!suites.includes(result.suite) || !workerCounts.includes(result.workers)) continue;
+              if (!latest.has(key) || result.runAttempt > latest.get(key).runAttempt) latest.set(key, result);
+            }
+            const summary = ["## Cross-configuration comparison"];
+            let valid = process.env.MATRIX_RESULT === "success";
+            if (!valid) summary.push("", "Matrix did not complete successfully; no recommendation.");
+            for (const suite of suites) {
+              const results = workerCounts.map(workers => latest.get(suite + "/" + workers));
+              const comparable = results.every(result => result?.complete === true &&
+                Number.isInteger(result.testCount) && result.testCount > 0 &&
+                Number.isFinite(result.median) && result.median >= 0) &&
+                new Set(results.map(result => result?.testCount)).size === 1;
+              valid &&= comparable;
+              summary.push("", "### " + suite, "",
+                "| Workers | Tests per attempt | Median (s) | Status | Run attempt |",
+                "| ---: | ---: | ---: | --- | ---: |");
+              for (const [index, result] of results.entries()) {
+                const status = !result?.complete ? "Incomplete" : !comparable ? "Not comparable" :
+                  !result.stable ? "Unstable" : "Stable";
+                summary.push("| " + [workerCounts[index], result?.testCount ?? "—",
+                  result?.median?.toFixed(1) ?? "—", status, result?.runAttempt ?? "—"].join(" | ") + " |");
+              }
+              if (!comparable) {
+                summary.push("", "No comparison: missing/incomplete measurements or different test counts across worker configurations.");
+                continue;
+              }
+              if (process.env.MATRIX_RESULT !== "success" || !results[0].stable) {
+                summary.push("", "No recommendation: matrix or two-worker baseline is unstable.");
+                continue;
+              }
+              const fastest = results.filter(result => result.stable).sort((a, b) => a.median - b.median)[0];
+              summary.push("", "Fastest stable measured configuration: " + fastest.workers + " workers. Review variance and resource usage before changing the default.");
+            }
+            await Bun.write(process.env.GITHUB_STEP_SUMMARY, summary.join("\n") + "\n");
+            if (!valid) process.exitCode = 1;
+          '
