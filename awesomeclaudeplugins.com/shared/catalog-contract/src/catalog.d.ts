@@ -46,7 +46,7 @@ export type Repo = {
 // Zod optional fields accept an explicitly supplied undefined as well as an omitted key.
 // Keep the published JSON model unchanged and describe the schema's actual output separately.
 type SchemaOutput<T> = T extends Array<infer Item> ? Array<SchemaOutput<Item>> : T extends object ? {
-  [Key in keyof T]: {} extends Pick<T, Key> ? SchemaOutput<T[Key]> | undefined : SchemaOutput<T[Key]>
+  [Key in keyof T]: undefined extends T[Key] ? SchemaOutput<T[Key]> | undefined : SchemaOutput<T[Key]>
 } : T
 
 export declare const PluginSummarySchema: z.ZodType<SchemaOutput<PluginSummary>>
