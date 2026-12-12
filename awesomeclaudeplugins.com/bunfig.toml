@@ -5,3 +5,22 @@ linker = "hoisted"
 [run]
 # Third-party CLI packages with Node shebangs must run on Bun too.
 bun = true
+
+[test]
+# Coverage is off by default; omit coverage = false because Bun 1.4.5 lets it
+# override --coverage and silently suppress reports.
+coverageReporter = ["text", "lcov"]
+coverageSkipTestFiles = true
+coveragePathIgnorePatterns = [
+  "**/*.d.ts",
+  "**/*.test.*",
+  "**/*.spec.*",
+  "**/src/test/**",
+  # Bun 1.4.5 reports these preload files with backslash paths on Windows.
+  "*setupSmallCatalog.ts",
+  "*environment.ts",
+  "**/fixtures/**",
+  "**/dist/**",
+  "**/.next/**",
+  "**/coverage/**"
+]

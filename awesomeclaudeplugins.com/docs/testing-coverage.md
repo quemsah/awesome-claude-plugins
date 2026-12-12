@@ -1,0 +1,30 @@
+# Bun test coverage
+
+Coverage uses Bun 1.4.5's built-in test runner and is opt-in. From the workspace root, run:
+
+```sh
+bun run test:coverage
+```
+
+Run coverage for one package from its directory with `bun run test:coverage`. The UI also exposes individual test groups:
+
+```sh
+cd ui
+bun run test:coverage:unit
+bun run test:coverage:catalog-data
+bun run test:coverage:scripts
+```
+
+The existing UI test groups remain separate: parallel unit tests keep `setupSmallCatalog.ts`, catalog-data tests stay serial, and script tests run independently. Reports go to `ui/coverage/unit`, `ui/coverage/catalog-data`, and `ui/coverage/scripts`.
+
+Crawler coverage builds first, then reports its unit, integration, and `NODE_ENV=development` suites to `crawler/coverage/unit`, `crawler/coverage/integration`, and `crawler/coverage/development`. `catalog-snapshot` writes to `shared/catalog-snapshot/coverage/test`. The root command runs packages sequentially. There are no coverage thresholds.
+
+`catalog-contract` has no standalone suite; its source appears in the UI and crawler LCOV reports when their in-process tests import it. Crawler CLI tests also launch the built `dist/cli.js` in a separate Bun process. That child process does not contribute to its parent's coverage profile, and `dist/**` stays excluded. The in-process `runCli` tests do contribute coverage for source modules they execute.
+
+The workspace `bunfig.toml` is passed explicitly because Bun resolves configuration from the current working directory. UI additionally has a test-only `bunfig.toml` so Bun 1.4.5 `--parallel` workers running from the UI directory receive the same coverage exclusions. Keep its coverage options aligned with the workspace file. `coverage = false` is intentionally omitted: coverage is disabled by default, and Bun 1.4.5 otherwise silently ignores `--coverage`.
+
+Coverage artifacts are ignored by Git. The UI catalog-data and scripts suites that use the production SQLite snapshot require `bun run prepare:catalog` before running locally; CI prepares the snapshot before tests.
+
+## Runtime and memory impact
+
+On a warm Windows run with Bun 1.4.5, the three UI test groups took 63.3 seconds without coverage and 64.7 seconds with coverage (about 2% longer). For the crawler unit suite, one warm run reported 23.35 seconds without coverage and 20.00 seconds with coverage; this variation means the single-run timings do not show a reliable time increase. Sampling the aggregate working set of the Bun test process and its workers every 250 ms showed a peak of 290 MiB without coverage and 447 MiB with coverage (+157 MiB, about 54%). These are local observations from one run per mode, not CI performance guarantees; the memory figures are Windows process working-set samples.

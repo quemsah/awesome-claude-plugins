@@ -101,12 +101,12 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Run unit tests
-        run: bun run test:unit
+      - name: Run UI coverage suites
+        run: bun run test:coverage
         working-directory: awesomeclaudeplugins.com/ui
 
-      - name: Run catalog snapshot tests
-        run: bun run test:snapshot
+      - name: Run catalog snapshot coverage
+        run: bun run --filter @awesome-claude-plugins/catalog-snapshot test:coverage
         working-directory: awesomeclaudeplugins.com
 
       - name: Upload catalog snapshot manifest artifact
@@ -207,18 +207,10 @@ jobs:
         run: bun run lint
         working-directory: awesomeclaudeplugins.com/crawler
 
-      - name: Run crawler unit tests
-        run: bun run test
-        working-directory: awesomeclaudeplugins.com/crawler
-
-      - name: Check publication tests with a non-test NODE_ENV
-        run: NODE_ENV=development bun test src/publish/publishRun.test.ts
+      - name: Run crawler coverage suites
+        run: bun run test:coverage
         working-directory: awesomeclaudeplugins.com/crawler
 
       - name: Typecheck crawler shared contract integration
         run: bun run typecheck:integration
-        working-directory: awesomeclaudeplugins.com/crawler
-
-      - name: Test crawler output with the shared catalog contract
-        run: bun run test:integration
         working-directory: awesomeclaudeplugins.com/crawler
