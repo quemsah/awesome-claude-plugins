@@ -27,10 +27,11 @@ import {
   saveRepositorySearchPartition,
   splitExpiredGap,
 } from '../storage/repositorySearch.js'
-import { runWhileActive } from '../storage/runs.js'
+import { getSetting, runWhileActive, setSetting } from '../storage/runs.js'
 
 export const MAX_REPOSITORY_SEARCH_REQUESTS = 20
 export const HISTORICAL_REQUEST_RESERVE = 5
+const historicalCursor = `repo_search_historical_first_v${repositorySearchQueryVersion}`
 
 export type RepositoryDiscoverySummary = {
   /** Completion of this invocation's configured due work, never GitHub-wide coverage. */
@@ -170,6 +171,9 @@ type SearchContext = {
   writeDiscovery: ReturnType<typeof createDiscoveryWriter>
   maxRequests: number
   rollingBudget: number
+  historicalPages: Map<string, number>
+  historicalFirst: Work | undefined
+  verificationPages: number
 }
 
 function prepareRepositoryWork(db: Database, runId: string, at: string, reconcileExpiredGaps: boolean): Work[] {
@@ -439,23 +443,40 @@ function repositoryPageStopReason(
   return null
 }
 
-function repositoryPartitionLimits(work: readonly Work[], index: number, maxRequests: number, rollingBudget: number) {
+function repositoryPartitionLimits(context: SearchContext, index: number) {
+  const { work, maxRequests, rollingBudget, historicalPages, historicalFirst, verificationPages, summary } = context
   const { window, partition } = requireWork(work, index)
-  const requestLimit =
-    window.field === 'pushed' &&
-    work.some((entry, pendingIndex) => pendingIndex > index && entry.window.field === 'created' && entry.partition.status !== 'split')
-      ? rollingBudget
-      : maxRequests
   const firstPage = partition.status === 'complete' || partition.next_page < 1 || partition.next_page > 10 ? 1 : partition.next_page
-  return { requestLimit, firstPage }
+  if (window.field === 'pushed') {
+    const pendingHistory = work.some((entry, i) => i > index && entry.window.field === 'created' && entry.partition.status !== 'split')
+    return { requestLimit: pendingHistory ? rollingBudget : maxRequests, firstPage }
+  }
+  if (partition.status === 'complete') return { requestLimit: maxRequests, firstPage }
+
+  // Leave one request per untouched query, while letting the rotating first
+  // query verify a known multi-page result in one uninterrupted pass.
+  const untouched = new Set<string>()
+  for (const entry of work.slice(index + 1)) {
+    if (entry.window.field !== 'created' || entry.partition.status === 'complete' || entry.partition.status === 'split') continue
+    const id = entry.query.queryId
+    if (id !== partition.query_id && !historicalPages.has(id)) untouched.add(id)
+  }
+  const verify = partition === historicalFirst?.partition ? verificationPages : 0
+  const remaining = maxRequests - summary.pagesFetched
+  const reserved = Math.min(untouched.size, remaining - Math.max(1, verify))
+  return {
+    requestLimit: maxRequests - reserved,
+    firstPage: verify ? 1 : firstPage,
+  }
 }
 
 async function scanRepositoryPartition(context: SearchContext, index: number, reporter: SearchReporter): Promise<void> {
-  const { db, reader, runId, onProgress, now, log, summary, work, completed, attempted, maxRequests, rollingBudget } = context
+  const { db, reader, runId, onProgress, now, log, summary, work, completed, attempted, maxRequests } = context
   const { warnings, emitPartition } = reporter
   const entry = requireWork(work, index)
   const { query, window, partition } = entry
   if (summary.pagesFetched >= maxRequests) return
+  const { requestLimit, firstPage } = repositoryPartitionLimits(context, index)
   log?.({
     level: 'info',
     event: 'crawl.repository_search.started',
@@ -466,11 +487,10 @@ async function scanRepositoryPartition(context: SearchContext, index: number, re
     queryId: query.queryId,
     queryVersion: repositorySearchQueryVersion,
     partitionKey: partition.partition_key,
-    nextPage: partition.next_page,
+    nextPage: firstPage,
   })
   attempted.add(partition)
   let reason = 'request-budget'
-  const { requestLimit, firstPage } = repositoryPartitionLimits(work, index, maxRequests, rollingBudget)
   Object.assign(partition, {
     status: 'incomplete',
     last_attempt_at: now(),
@@ -480,7 +500,10 @@ async function scanRepositoryPartition(context: SearchContext, index: number, re
     incomplete_results: 0,
     saturated: 0,
   })
-  runWhileActive(db, runId, () => saveRepositorySearchPartition(db, partition))
+  runWhileActive(db, runId, () => {
+    saveRepositorySearchPartition(db, partition)
+    if (entry === context.historicalFirst) setSetting(db, historicalCursor, query.queryId)
+  })
   const candidates = new Set<number>()
   for (let page = firstPage; page <= 10 && summary.pagesFetched < requestLimit; page++) {
     onProgress?.()
@@ -531,6 +554,40 @@ async function scanRepositoryPartition(context: SearchContext, index: number, re
   onProgress?.()
 }
 
+// Rotate the first uninterrupted turn across runs, even if a failed page
+// resets a checkpoint and every query was attempted on the same date.
+function firstHistoricalWork(db: Database, work: readonly Work[]): Work | undefined {
+  const unfinished = work.filter(({ window, partition }) => window.field === 'created' && partition.status !== 'complete')
+  const previous = getSetting(db, historicalCursor)
+  if (!previous || !unfinished.some(({ partition }) => partition.status === 'incomplete')) return unfinished[0]
+  const start = repositorySearchQueries.findIndex(({ queryId }) => queryId === previous) + 1
+  for (const query of [...repositorySearchQueries.slice(start), ...repositorySearchQueries.slice(0, start)]) {
+    const next = unfinished.find((entry) => entry.query.queryId === query.queryId)
+    if (next) return next
+  }
+  return unfinished[0]
+}
+
+// Keep the existing date/retry order for ties. A large README backlog must not
+// monopolize the historical budget while topic searches are still untouched.
+function nextHistoricalIndex(work: readonly Work[], start: number, pagesByQuery: ReadonlyMap<string, number>): number {
+  let selected = -1
+  let fewestPages = Infinity
+  for (let index = start; index < work.length; index++) {
+    const { window, partition, query } = requireWork(work, index)
+    if (window.field !== 'created' || partition.status === 'split') continue
+    // Overdue refreshes follow all unfinished work, even for less expensive queries.
+    if (partition.status === 'complete') return selected < 0 ? index : selected
+    const pages = pagesByQuery.get(query.queryId) ?? 0
+    if (pages === 0) return index
+    if (pages < fewestPages) {
+      selected = index
+      fewestPages = pages
+    }
+  }
+  return selected
+}
+
 export async function discoverRepositories(
   db: Database,
   reader: GitHubReader,
@@ -564,7 +621,14 @@ export async function discoverRepositories(
   const work = prepareRepositoryWork(db, runId, at, reconcileExpiredGaps)
   const activePushedStart = rollingPushedWindow(at).start
   const historicalReserve = Math.min(Math.max(Math.floor(maxRequests * 0.25), HISTORICAL_REQUEST_RESERVE), 30)
-  const rollingBudget = Math.max(maxRequests - historicalReserve, 1)
+  const historicalFirst = firstHistoricalWork(db, work)
+  // A resumed scan cannot prove completeness. Make room for a fresh pass
+  // on the first query's turn, retaining at least one rolling request.
+  const knownCount = historicalFirst?.partition.total_count ?? 0
+  const knownPages = Math.ceil(knownCount / 100)
+  const verificationPages = knownCount > 100 && knownCount < 1000 && knownPages < maxRequests ? knownPages : 0
+  const rollingBudget = Math.max(maxRequests - Math.max(historicalReserve, verificationPages), 1)
+  const historicalPages = new Map<string, number>()
   const context: SearchContext = {
     db,
     reader,
@@ -581,21 +645,29 @@ export async function discoverRepositories(
     writeDiscovery,
     maxRequests,
     rollingBudget,
+    historicalPages,
+    historicalFirst,
+    verificationPages,
   }
   const reporter = createSearchReporter(context)
   try {
     for (let index = 0; index < work.length; index++) {
       if (summary.pagesFetched >= maxRequests) break
-      if (summary.pagesFetched >= rollingBudget) {
-        const createdIndex = work.findIndex(
-          ({ window, partition }, pendingIndex) => pendingIndex >= index && window.field === 'created' && partition.status !== 'split',
-        )
+      if (summary.pagesFetched >= rollingBudget || requireWork(work, index).window.field === 'created') {
+        const createdIndex =
+          historicalFirst && historicalPages.size === 0
+            ? work.indexOf(historicalFirst, index)
+            : nextHistoricalIndex(work, index, historicalPages)
         if (createdIndex >= 0 && createdIndex !== index) {
           const [createdWork] = work.splice(createdIndex, 1)
           if (createdWork) work.splice(index, 0, createdWork)
         }
       }
       await scanRepositoryPartition(context, index, reporter)
+      const { window, query, partition } = requireWork(work, index)
+      if (window.field === 'created') {
+        historicalPages.set(query.queryId, (historicalPages.get(query.queryId) ?? 0) + partition.pages_fetched)
+      }
     }
   } catch (error) {
     reporter.finish(true)
