@@ -145,15 +145,19 @@ test("coverage gate merges unique lines across suites and enforces the exact min
 	mergeLines(merged, parseLcov("unit", `SF:src/a.ts\n${lines}\nend_of_record\n`), workspace, "crawler");
 	const tracked = ["crawler/src/a.ts", "crawler/src/missing.ts"];
 	expect(evaluateGate("crawler", merged, tracked)[0]).toMatchObject({
-		counts: { covered: 16, total: 20 }, passed: false, minimum: 85, missing: ["crawler/src/missing.ts"],
+		counts: { covered: 16, total: 20 }, passed: false, minimum: 95, missing: ["crawler/src/missing.ts"],
 	});
 	mergeLines(merged, parseLcov("integration", "SF:crawler/src/a.ts\nDA:1,0\nDA:17,1\nend_of_record\n"), workspace, "crawler");
 	expect(evaluateGate("crawler", merged, tracked)[0]).toMatchObject({
-		counts: { covered: 17, total: 20 }, passed: true,
+		counts: { covered: 17, total: 20 }, passed: false,
 	});
 	mergeLines(merged, parseLcov("development", "SF:src/a.ts\nDA:18,1\nend_of_record\n"), workspace, "crawler");
 	expect(evaluateGate("crawler", merged, tracked)[0]).toMatchObject({
-		counts: { covered: 18, total: 20 }, passed: true,
+		counts: { covered: 18, total: 20 }, passed: false,
+	});
+	mergeLines(merged, parseLcov("boundary", "SF:src/a.ts\nDA:19,1\nend_of_record\n"), workspace, "crawler");
+	expect(evaluateGate("crawler", merged, tracked)[0]).toMatchObject({
+		counts: { covered: 19, total: 20 }, passed: true,
 	});
 });
 
@@ -166,21 +170,37 @@ test("app gates isolate business logic, frontend and shared sources; empty scope
 		["crawler/src/foreign.ts", new Map([[1, true]])],
 	]);
 	expect(evaluateGate("app", merged, tracked)).toMatchObject([
-		{ name: "Frontend overall", minimum: 75, target: 75, passed: false, counts: { covered: 1, total: 2 } },
-		{ name: "Frontend business logic", minimum: 85, passed: true },
-		{ name: "Shared packages", minimum: 90, passed: false, hasAllShared: false },
+		{ name: "Frontend overall", minimum: 95, passed: false, counts: { covered: 1, total: 2 } },
+		{ name: "Frontend business logic", minimum: 95, passed: true },
+		{ name: "Shared packages", minimum: 95, passed: false, hasAllShared: false },
 	]);
 	merged.set("shared/catalog-snapshot/src/index.js", new Map([[1, true]]));
 	expect(evaluateGate("app", merged, tracked)[2]).toMatchObject({ passed: true, counts: { covered: 2, total: 2 } });
 	expect(evaluateGate("crawler", new Map(), tracked)[0]).toMatchObject({ passed: false, counts: { total: 0 } });
 });
 
-test("frontend overall rejects coverage below 75% and accepts the exact threshold", () => {
-	const source = "ui/src/lib/a.ts";
-	const lines = new Map(Array.from({ length: 1000 }, (_, i) => [i + 1, i < 749] as const));
-	const merged = new Map([[source, lines]]);
-	const overall = () => evaluateGate("app", merged, [source])[0];
-	expect(overall()).toMatchObject({ minimum: 75, target: 75, passed: false, targetMet: false });
-	lines.set(750, true);
-	expect(overall()).toMatchObject({ passed: true, targetMet: true });
+test("all four gates enforce 95% without rounding up", () => {
+	const cases = [
+		{ job: "crawler" as const, scope: "Crawler", sources: ["crawler/src/a.ts"] },
+		{ job: "app" as const, scope: "Frontend overall", sources: ["ui/src/lib/a.ts"] },
+		{ job: "app" as const, scope: "Frontend business logic", sources: ["ui/src/lib/a.ts"] },
+		{ job: "app" as const, scope: "Shared packages", sources: ["shared/catalog-contract/src/index.js", "shared/catalog-snapshot/src/index.js"] },
+	];
+	for (const { job, scope, sources } of cases) {
+		const linesPerFile = 1000 / sources.length;
+		const merged = new Map(sources.map((source, index) => [
+			source,
+			new Map(Array.from({ length: linesPerFile }, (_, i) => [i + 1, index * linesPerFile + i < 949] as const)),
+		]));
+		const gate = () => evaluateGate(job, merged, sources).find((result) => result.name === scope);
+		expect(gate()).toMatchObject({ minimum: 95, passed: false, counts: { covered: 949, total: 1000 } });
+		const lastSource = sources.at(-1);
+		if (!lastSource) throw new Error("Missing test source");
+		const lastLines = merged.get(lastSource);
+		if (!lastLines) throw new Error("Missing test coverage");
+		lastLines.set(linesPerFile - 50, true);
+		expect(gate()).toMatchObject({ passed: true, counts: { covered: 950, total: 1000 } });
+		lastLines.set(linesPerFile - 49, true);
+		expect(gate()).toMatchObject({ passed: true, counts: { covered: 951, total: 1000 } });
+	}
 });
