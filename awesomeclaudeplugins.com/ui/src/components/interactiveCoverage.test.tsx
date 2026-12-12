@@ -87,7 +87,9 @@ async function click(label: string) {
 }
 
 function searchPage(total = 2) {
-  return <SearchPage initialPluginCount={2} initialRepos={[first]} initialSearchTerm="" initialSortOption="stars-desc" initialTotal={total} />
+  return (
+    <SearchPage initialPluginCount={2} initialRepos={[first]} initialSearchTerm="" initialSortOption="stars-desc" initialTotal={total} />
+  )
 }
 
 function repoPage(overrides: Partial<Parameters<typeof RepoPageClient>[0]> = {}) {
