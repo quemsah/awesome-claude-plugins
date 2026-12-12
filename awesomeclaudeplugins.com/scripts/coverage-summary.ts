@@ -39,13 +39,16 @@ function addLine(path: string, line: string, current: SourceRecord | undefined) 
 	if (!current)
 		throw new Error(`${path}: DA: record appears before an SF: record`);
 	const match = dataRecordPattern.exec(line);
-	if (!match) throw new Error(`${path}: malformed DA: record: ${line}`);
-	const lineNumber = Number(match[1]);
+	const lineText = match?.[1];
+	const hitText = match?.[2];
+	if (lineText === undefined || hitText === undefined)
+		throw new Error(`${path}: malformed DA: record: ${line}`);
+	const lineNumber = Number(lineText);
 	if (current.lines.has(lineNumber))
 		throw new Error(
 			`${path}: duplicate DA: line ${lineNumber} in ${current.source}`,
 		);
-	const hit = Number(match[2]) > 0;
+	const hit = Number(hitText) > 0;
 	current.lines.set(lineNumber, hit);
 	current.executableLines++;
 	if (hit) current.coveredLines++;
@@ -67,10 +70,13 @@ const functionRecordPattern = /^(FNF|FNH):(\d+)$/;
 
 function addFunctionCount(path: string, line: string, current?: SourceRecord) {
 	const match = functionRecordPattern.exec(line);
-	if (!current || !match) throw new Error(`${path}: malformed function total: ${line}`);
-	const key = match[1] === "FNF" ? "functionsFound" : "functionsHit";
-	if (current[key] !== undefined) throw new Error(`${path}: duplicate ${match[1]} record`);
-	current[key] = Number(match[2]);
+	const kind = match?.[1];
+	const count = match?.[2];
+	if (!current || (kind !== "FNF" && kind !== "FNH") || count === undefined)
+		throw new Error(`${path}: malformed function total: ${line}`);
+	const key = kind === "FNF" ? "functionsFound" : "functionsHit";
+	if (current[key] !== undefined) throw new Error(`${path}: duplicate ${kind} record`);
+	current[key] = Number(count);
 }
 
 function readRecords(path: string, contents: string): SourceRecord[] {
@@ -269,11 +275,13 @@ export function parseJunit(xml: string): TestReport {
 	return { ...counts, duration };
 }
 
+type CoverageJob = "app" | "crawler";
 type Suite = { packagePath: string; group: string; outcome: string };
+type SuiteSummary = { row: string; issues: string[]; incomplete: boolean; required: boolean };
 
 const sharedRoots = ["shared/catalog-contract/src", "shared/catalog-snapshot/src"];
 
-function suitesFor(job: string): { suites: Suite[]; roots: string[] } {
+function suitesFor(job: CoverageJob): { suites: Suite[]; roots: string[] } {
 	const ui = process.env.UI_COVERAGE_OUTCOME ?? "success";
 	const snapshot = process.env.SNAPSHOT_COVERAGE_OUTCOME ?? "success";
 	const crawler = process.env.CRAWLER_COVERAGE_OUTCOME ?? "success";
@@ -284,11 +292,10 @@ function suitesFor(job: string): { suites: Suite[]; roots: string[] } {
 		],
 		roots: ["ui/src", "ui/scripts", ...sharedRoots],
 	};
-	if (job === "crawler") return {
+	return {
 		suites: ["unit", "integration", "development"].map((group) => ({ packagePath: "crawler", group, outcome: crawler })),
 		roots: ["crawler/src", "crawler/scripts", ...sharedRoots],
 	};
-	throw new Error("Expected app or crawler coverage job");
 }
 
 export function normalizeSource(workspace: string, packagePath: string, source: string): string {
@@ -347,7 +354,7 @@ function inRoots(source: string, roots: string[]): boolean {
 	return roots.some((root) => source.startsWith(`${root}/`));
 }
 
-export function evaluateGate(job: string, merged: MergedLines, tracked: string[]) {
+export function evaluateGate(job: CoverageJob, merged: MergedLines, tracked: string[]) {
 	const scopes = job === "app"
 		? [
 			{ name: "Frontend overall", minimum: thresholds.frontendOverall, target: thresholds.frontendOverallTarget, roots: ["ui/src"] },
@@ -379,7 +386,7 @@ export function evaluateGate(job: string, merged: MergedLines, tracked: string[]
 	});
 }
 
-async function summarizeSuite(suite: Suite, measured: Set<string>, merged: MergedLines) {
+async function summarizeSuite(suite: Suite, measured: Set<string>, merged: MergedLines): Promise<SuiteSummary> {
 	const dir = `${suite.packagePath}/coverage/${suite.group}`;
 	const name = `${suite.packagePath}/${suite.group}`;
 	if (suite.outcome === "skipped") return { row: `| ${name} | skipped | — | — | — |`, issues: [], incomplete: true, required: false };
@@ -402,11 +409,13 @@ async function summarizeSuite(suite: Suite, measured: Set<string>, merged: Merge
 }
 
 async function main() {
-	const job = process.argv[2] ?? "";
+	const job = process.argv[2];
+	if (job !== "app" && job !== "crawler")
+		throw new Error("Expected app or crawler coverage job");
 	const { suites, roots } = suitesFor(job);
 	const measured = new Set<string>();
 	const merged: MergedLines = new Map();
-	const results = [];
+	const results: SuiteSummary[] = [];
 	for (const suite of suites) results.push(await summarizeSuite(suite, measured, merged));
 	const tracked = trackedSources(roots);
 	const missing = missingSources(tracked, measured);

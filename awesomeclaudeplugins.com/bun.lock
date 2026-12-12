@@ -7,6 +7,7 @@
       "devDependencies": {
         "@biomejs/biome": "2.6.6",
         "@types/bun": "1.4.5",
+        "typescript": "^6.0.3",
       },
     },
     "crawler": {
@@ -33,6 +34,9 @@
     "shared/catalog-snapshot": {
       "name": "@awesome-claude-plugins/catalog-snapshot",
       "version": "0.1.0",
+      "dependencies": {
+        "@awesome-claude-plugins/catalog-contract": "workspace:*",
+      },
     },
     "ui": {
       "name": "awesome-claude-plugins",
