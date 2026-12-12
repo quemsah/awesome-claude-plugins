@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'bun:test'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import type { StatsItem } from '../../schemas/stats.schema.ts'
-import { calculateTrend } from './StatsPage.tsx'
+import { calculateTrend, fillMissingDates, StatsPage } from './StatsPage.tsx'
 
 const DAY = 1000 * 60 * 60 * 24
 const LATEST = Date.UTC(2026, 8, 19)
@@ -45,5 +47,46 @@ describe('calculateTrend', () => {
   it('reports zero for a range too short to measure', () => {
     expect(calculateTrend(lastWeek.slice(1)).averageDailyIncrease).toBe(0)
     expect(calculateTrend([]).averageDailyIncrease).toBe(0)
+  })
+})
+
+describe('fillMissingDates', () => {
+  it('returns short histories unchanged and interpolates calendar gaps in chronological order', () => {
+    expect(fillMissingDates([])).toEqual([])
+    expect(fillMissingDates(lastWeek.slice(1))).toEqual(lastWeek.slice(1))
+
+    const filled = fillMissingDates([
+      { id: 2, date: '2026-09-03T00:00:00.000Z', size: 30 },
+      { id: 1, date: '2026-09-01T00:00:00.000Z', size: 10 },
+    ])
+
+    expect(filled).toEqual([
+      { id: 1, date: '2026-09-01T00:00:00.000Z', interpolated: false, size: 10 },
+      { id: 1788307200, date: '2026-09-02T00:00:00.000Z', interpolated: true, size: 20 },
+      { id: 2, date: '2026-09-03T00:00:00.000Z', interpolated: false, size: 30 },
+    ])
+  })
+})
+
+describe('StatsPage', () => {
+  it('renders the latest count, range label, interpolated history, and accessible data table', () => {
+    const html = renderToStaticMarkup(createElement(StatsPage, { stats: history }))
+
+    expect(html).toContain('Total repositories')
+    expect(html).toContain('300')
+    expect(html).toContain('All time')
+    expect(html).toContain('View chart data as a table')
+    expect(html).toContain('Observed')
+    expect(html).toContain('Interpolated')
+    expect(html).toContain('Repository count over time')
+  })
+
+  it('renders zero values and an empty accessible data table when history is absent', () => {
+    const html = renderToStaticMarkup(createElement(StatsPage, { stats: [] }))
+
+    expect(html).toContain('Total repositories')
+    expect(html).toContain('>0</div>')
+    expect(html).toContain('View chart data as a table')
+    expect(html).not.toContain('Interpolated')
   })
 })

@@ -34,7 +34,7 @@ export interface GitHubGit {
   createCommit(treeSha: string, parentSha: string, message: string): Promise<string>
   updateBranch(sha: string): Promise<void>
   isCommitReachable(pendingSha: string): Promise<boolean>
-  uploadReleaseAsset?(tagName: string, assetName: string, filePath: string): Promise<UploadedReleaseAsset>
+  uploadReleaseAsset?: ((tagName: string, assetName: string, filePath: string) => Promise<UploadedReleaseAsset>) | undefined
 }
 
 export class GitHubGitError extends Error {
@@ -129,7 +129,7 @@ export class GitHubGitClient implements GitHubGit {
   private readonly releasesUrl: string
   private readonly token: string
   private readonly transport: FetchTransport
-  private readonly signal?: AbortSignal
+  private readonly signal: AbortSignal | undefined
 
   constructor(options: GitHubGitOptions) {
     for (const field of ['token', 'owner', 'repo', 'branch'] as const) {

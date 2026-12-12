@@ -801,8 +801,8 @@ async function uploadPublicationAsset(
       throw new ArtifactPublicationError('Uploaded asset SHA-256 mismatch', 'ASSET_SHA_MISMATCH')
     }
     const extraMetadata = {
-      releaseId: uploaded.releaseId,
-      assetId: uploaded.assetId,
+      ...(uploaded.releaseId === undefined ? {} : { releaseId: uploaded.releaseId }),
+      ...(uploaded.assetId === undefined ? {} : { assetId: uploaded.assetId }),
       byteSize: uploaded.size ?? publication.byte_size,
       sourceProvenance: `github-release:${tagName}/${assetName}`,
     }

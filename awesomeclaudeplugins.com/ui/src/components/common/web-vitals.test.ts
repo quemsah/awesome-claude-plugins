@@ -24,9 +24,11 @@ afterEach(() => {
 describe('WebVitals', () => {
   it('sends only the LCP element type and resource origin', () => {
     restoreEnvironment = setEnvironment([['NODE_ENV', 'production']])
+    const navigatorDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
+    const windowDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'window')
     previousGlobals = {
-      navigator: Object.getOwnPropertyDescriptor(globalThis, 'navigator'),
-      window: Object.getOwnPropertyDescriptor(globalThis, 'window'),
+      ...(navigatorDescriptor === undefined ? {} : { navigator: navigatorDescriptor }),
+      ...(windowDescriptor === undefined ? {} : { window: windowDescriptor }),
     }
     const sendBeacon = mock<(url: string, data: string) => boolean>()
     Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { sendBeacon } })

@@ -96,7 +96,9 @@ export function buildRepoDetailsShards(repos: readonly CatalogRecordInput[], num
 
   for (const r of repos) {
     const shardId = Math.abs(Number(r.id) % numShards)
-    const previous = shards[shardId][r.id]
+    const shard = shards[shardId]
+    if (!shard) throw new RangeError(`Catalog shard ${shardId} is out of range`)
+    const previous = shard[r.id]
     if (previous) {
       // Case-only aliases of one GitHub repository must preserve the first canonical record.
       // The same id for a different path is invalid and must not silently overwrite details.
@@ -107,12 +109,10 @@ export function buildRepoDetailsShards(repos: readonly CatalogRecordInput[], num
       }
       continue
     }
-    shards[shardId][r.id] = { ...r }
+    shard[r.id] = { ...r }
   }
 
   const result: Record<string, string> = {}
-  for (let i = 0; i < numShards; i++) {
-    result[`${i}.json`] = JSON.stringify(shards[i])
-  }
+  for (const [shardId, shard] of Object.entries(shards)) result[`${shardId}.json`] = JSON.stringify(shard)
   return result
 }

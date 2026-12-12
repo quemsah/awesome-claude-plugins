@@ -1,4 +1,5 @@
 import { expect, it } from 'bun:test'
+import { requiredTestValue } from '../../test/helpers/assertions.js'
 import type { PublishableRepository } from '../storage/repositories.js'
 import { renderReadme } from './readme.js'
 import { validateReadme } from './validateReadme.js'
@@ -40,7 +41,7 @@ it('accepts escaped descriptions while checking the top ranked links', () => {
 it('rejects README links with invalid GitHub identity segments', () => {
   const invalidRepos: PublishableRepository[] = [
     {
-      ...repos[0],
+      ...requiredTestValue(repos[0]),
       html_url: 'https://github.com/../first',
       owner: '..',
       owner_url: 'https://github.com/..',

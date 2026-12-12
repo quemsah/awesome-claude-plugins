@@ -1,8 +1,13 @@
-import { afterEach, expect, it, mock } from 'bun:test'
+import { afterEach, beforeEach, expect, it, mock } from 'bun:test'
 import { copyText } from './clipboard.ts'
 
-const navigatorDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
-const documentDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'document')
+let navigatorDescriptor: PropertyDescriptor | undefined
+let documentDescriptor: PropertyDescriptor | undefined
+
+beforeEach(() => {
+  navigatorDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
+  documentDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'document')
+})
 
 function restoreGlobal(name: 'navigator' | 'document', descriptor: PropertyDescriptor | undefined) {
   if (descriptor) Object.defineProperty(globalThis, name, descriptor)

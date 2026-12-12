@@ -1,4 +1,5 @@
 import { expect, it } from 'bun:test'
+import { requiredTestValue } from '../../test/helpers/assertions.js'
 import {
   buildRepositorySearchQuery,
   historicalWindows,
@@ -20,9 +21,9 @@ it('emits the versioned generic public query catalog without a star floor', () =
     { queryId: 'readme_plugin', queryText: 'claude plugin in:readme is:public', lane: 'readme' },
     { queryId: 'readme_marketplace', queryText: 'claude marketplace in:readme is:public', lane: 'readme' },
   ])
-  expect(buildRepositorySearchQuery(repositorySearchQueries[4], { field: 'created', start: '2008-01-01', end: '2008-12-31' })).toBe(
-    'claude plugin in:name,description,topics is:public created:2008-01-01..2008-12-31',
-  )
+  expect(
+    buildRepositorySearchQuery(requiredTestValue(repositorySearchQueries[4]), { field: 'created', start: '2008-01-01', end: '2008-12-31' }),
+  ).toBe('claude plugin in:name,description,topics is:public created:2008-01-01..2008-12-31')
 })
 
 it('uses inclusive last 30 UTC days and stable calendar-year history including the current year', () => {

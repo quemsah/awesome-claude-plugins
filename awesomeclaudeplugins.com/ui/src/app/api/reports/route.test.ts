@@ -1,5 +1,12 @@
-import { afterEach, describe, expect, it, vi } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'bun:test'
 import { POST } from './route.ts'
+
+// Advance beyond the rate-limit window before every test, including repeated runs.
+let now = Date.now()
+beforeEach(() => {
+  now += 60_001
+  vi.spyOn(Date, 'now').mockReturnValue(now)
+})
 
 afterEach(() => {
   vi.restoreAllMocks()

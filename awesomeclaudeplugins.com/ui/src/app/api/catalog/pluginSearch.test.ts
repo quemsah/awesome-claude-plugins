@@ -130,7 +130,9 @@ describe('/api/catalog plugin metadata search', () => {
   it('does not load plugin details for card-only API responses', async () => {
     const cards = await apiSearch('zerogravityplugin', 'cards')
     expect(cards.total).toBe(1)
-    expect(cards.repos[0].plugins).toBeUndefined()
+    const firstRepo = cards.repos.at(0)
+    if (!firstRepo) throw new Error('Expected the matching repository in the card response')
+    expect(firstRepo.plugins).toBeUndefined()
   })
 
   it.each([

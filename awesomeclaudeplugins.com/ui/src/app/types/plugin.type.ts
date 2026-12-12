@@ -87,53 +87,19 @@ const McpServersSchema = z.union([
   z.record(z.string(), z.unknown()),
 ])
 
-export type PluginAuthor = {
-  name?: string
-  email?: string
-  url?: string
-}
-
-export type PluginSource = {
-  source: string
-  repo?: string
-  url?: string
-  path?: string
-  branch?: string
-  ref?: string
-  commit?: string
-  sha?: string
-}
-
-export type Plugin = {
-  name?: string
-  description?: string
-  version?: string
-  id?: string
-  source?: string | PluginSource
-  category?: string
-  author?: PluginAuthor
-  license?: string
-  keywords?: string[]
-  strict?: boolean
-  commands?: string | string[] | Record<string, unknown>
-  agents?: string | string[] | Record<string, unknown>
-  mcpServers?: string | Array<string | Record<string, unknown>> | Record<string, unknown>
-  homepage?: string
-  tags?: string[]
-}
-
 export type MarketplacePluginsResult = {
   plugins: Plugin[]
   invalidPluginCount: number
   issues: z.core.$ZodIssue[]
 }
 
-function hasComponentEntries(value: Plugin['commands'] | Plugin['mcpServers']): boolean {
+function hasComponentEntries(value: unknown): boolean {
   if (typeof value === 'string') return value.trim().length > 0
-  return Array.isArray(value) ? value.length > 0 : value !== undefined && Object.keys(value).length > 0
+  if (Array.isArray(value)) return value.length > 0
+  return value !== null && typeof value === 'object' && Object.keys(value).length > 0
 }
 
-export const PluginSchema: z.ZodMiniType<Plugin> = z
+export const PluginSchema = z
   .object({
     name: z.optional(z.string().check(z.minLength(1), z.maxLength(160))),
     description: z.optional(z.string().check(z.maxLength(4_000))),
@@ -210,6 +176,10 @@ export const PluginSchema: z.ZodMiniType<Plugin> = z
       })
     }
   })
+
+export type Plugin = z.output<typeof PluginSchema>
+export type PluginAuthor = Exclude<NonNullable<Plugin['author']>, string>
+export type PluginSource = Exclude<NonNullable<Plugin['source']>, string>
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)

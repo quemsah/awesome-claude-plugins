@@ -16,7 +16,9 @@ it('loads an isolated catalog file without replacing the checked-in snapshot', a
     const repos = PublishedReposArraySchema.parse(getCatalog())
     expect(repos).toHaveLength(2)
     expect(repos.map((repo) => repo.repo_name)).toEqual(['capsule', 'market-hub'])
-    expect(repos[0].manifest_kind).toBe('standalone-plugin')
+    const firstRepo = repos.at(0)
+    if (!firstRepo) throw new Error('Expected the standalone fixture repository')
+    expect(firstRepo.manifest_kind).toBe('standalone-plugin')
     expect(getCatalog()).toBe(getCatalog())
   } finally {
     if (previous === undefined) delete holder[key]

@@ -190,7 +190,7 @@ function count(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 }
 
-export function parseBlockedRepositoryResponse(body: string): { reason?: string; createdAt?: string } | null {
+export function parseBlockedRepositoryResponse(body: string): { reason: string; createdAt?: string } | null {
   try {
     const data: unknown = JSON.parse(body)
     if (record(data)) {
@@ -201,7 +201,7 @@ export function parseBlockedRepositoryResponse(body: string): { reason?: string;
         const block = hasBlock ? (data.block as Record<string, unknown>) : undefined
         const reason = block && typeof block.reason === 'string' ? block.reason : message || 'Repository access blocked'
         const createdAt = block && typeof block.created_at === 'string' ? block.created_at : undefined
-        return { reason, createdAt }
+        return { reason, ...(createdAt === undefined ? {} : { createdAt }) }
       }
     }
   } catch {
@@ -434,7 +434,7 @@ export class GitHubClient implements GitHubReader {
   private readonly transport: FetchTransport
   private readonly random: () => number
   private readonly token: string
-  private readonly signal?: AbortSignal
+  private readonly signal: AbortSignal | undefined
   private consecutiveCodeSearchLimitedPages = 0
   private codeSearchCircuitOpen = false
 
@@ -627,7 +627,7 @@ export class GitHubClient implements GitHubReader {
         status: confirmation.status,
         reason: 'Repository access blocked',
         blockReason: blocked?.reason ?? 'Unavailable for legal reasons',
-        blockedAt: blocked?.createdAt,
+        ...(blocked?.createdAt === undefined ? {} : { blockedAt: blocked.createdAt }),
         retryCount: 0,
       }
     }
@@ -641,7 +641,7 @@ export class GitHubClient implements GitHubReader {
           status: confirmation.status,
           reason: 'Repository access blocked',
           blockReason: blocked.reason,
-          blockedAt: blocked.createdAt,
+          ...(blocked.createdAt === undefined ? {} : { blockedAt: blocked.createdAt }),
           retryCount: 0,
         }
       }
@@ -1171,7 +1171,7 @@ export class GitHubClient implements GitHubReader {
         status: 451,
         reason: 'Repository access blocked',
         blockReason: blocked?.reason ?? 'Unavailable for legal reasons',
-        blockedAt: blocked?.createdAt,
+        ...(blocked?.createdAt === undefined ? {} : { blockedAt: blocked.createdAt }),
         retryCount: attempt,
       },
     }
@@ -1233,7 +1233,7 @@ export class GitHubClient implements GitHubReader {
           status: 403,
           reason: 'Repository access blocked',
           blockReason: blocked.reason,
-          blockedAt: blocked.createdAt,
+          ...(blocked.createdAt === undefined ? {} : { blockedAt: blocked.createdAt }),
           retryCount: attempt,
         },
       }

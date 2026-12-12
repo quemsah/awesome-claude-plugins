@@ -27,11 +27,16 @@ export function toRouteTemplate(pathname: string): string {
     return UNMATCHED_ROUTE
   }
 
-  if (segments[0] === 'browse') {
+  const [rootSegment] = segments
+  if (!rootSegment) {
+    return UNMATCHED_ROUTE
+  }
+
+  if (rootSegment === 'browse') {
     return BROWSE_ROUTE
   }
 
-  if (RESERVED_REPOSITORY_ROOTS.has(segments[0].toLowerCase())) {
+  if (RESERVED_REPOSITORY_ROOTS.has(rootSegment.toLowerCase())) {
     return UNMATCHED_ROUTE
   }
 

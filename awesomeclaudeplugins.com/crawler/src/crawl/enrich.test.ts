@@ -1,6 +1,7 @@
 import { Database } from 'bun:sqlite'
 import { afterEach, expect, it, vi } from 'bun:test'
 import { sqlitePragma } from '@awesome-claude-plugins/catalog-snapshot/sqlitePragma'
+import { requiredTestValue } from '../../test/helpers/assertions.js'
 import {
   GitHubFatalError,
   type GitHubGraphQLMarketplaceBlob,
@@ -1665,8 +1666,8 @@ it('falls back to REST only for an unusable blob inside a successful content bat
     getMarketplaceBlobsByNodeId: async () => ({
       kind: 'found' as const,
       data: [
-        graphQLMarketplaceBlob(rows[0].nodeId, rows[0].newOid),
-        graphQLMarketplaceBlob(rows[1].nodeId, rows[1].newOid, { is_truncated: true }),
+        graphQLMarketplaceBlob(requiredTestValue(rows[0]).nodeId, requiredTestValue(rows[0]).newOid),
+        graphQLMarketplaceBlob(requiredTestValue(rows[1]).nodeId, requiredTestValue(rows[1]).newOid, { is_truncated: true }),
       ],
       rateLimit: { cost: 2, remaining: 4_996, resetAt: '2026-09-23T23:00:00Z', limit: 5_000, used: 4 },
     }),
@@ -2319,8 +2320,8 @@ it('preserves complete rows on 429 and invalid marketplace content, records erro
   expect(
     listRunErrors(db, 'crawl-1').map(({ repository_id, error_type, retry_count }) => ({ repository_id, error_type, retry_count })),
   ).toEqual([
-    { repository_id: ids[0], error_type: 'marketplace_rate_limited', retry_count: 3 },
-    { repository_id: ids[1], error_type: 'marketplace_invalid_response', retry_count: 0 },
+    { repository_id: requiredTestValue(ids[0]), error_type: 'marketplace_rate_limited', retry_count: 3 },
+    { repository_id: requiredTestValue(ids[1]), error_type: 'marketplace_invalid_response', retry_count: 0 },
   ])
   expect(db.prepare('SELECT plugins_count FROM repositories WHERE id = ?').get(third)).toEqual({ plugins_count: 2 })
 })
@@ -3298,7 +3299,7 @@ it.each(['rest', 'graphql'])('merges renamed invalid plugins before the next pen
   for (const [id, date] of [
     ['crawl-2', '2026-11-02T12:00:00.000Z'],
     ['crawl-3', '2026-11-08T12:00:00.000Z'],
-  ]) {
+  ] as const) {
     beginRun(db, id, date)
     const result = await enrichRepositories(db, api, id, undefined, () => date)
     expect(result.pendingQueueSelected).toBe(id === 'crawl-2' ? 0 : 1)

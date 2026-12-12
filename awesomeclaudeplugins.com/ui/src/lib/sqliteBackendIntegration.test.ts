@@ -114,8 +114,10 @@ describe('CATALOG_BACKEND=sqlite full UI integration tests', () => {
 
     const firstShard = getSitemapShard(0)
     expect(firstShard.length).toBeGreaterThan(0)
-    expect(firstShard[0].url).toMatch(SITEMAP_URL_REGEX)
-    expect(firstShard[0].lastModified).toBeInstanceOf(Date)
+    const firstEntry = firstShard.at(0)
+    if (!firstEntry) throw new Error('Expected the first sitemap shard to contain an entry')
+    expect(firstEntry.url).toMatch(SITEMAP_URL_REGEX)
+    expect(firstEntry.lastModified).toBeInstanceOf(Date)
   })
 
   it('evaluates markdown repo paths using direct SQLite connection', () => {
@@ -127,7 +129,8 @@ describe('CATALOG_BACKEND=sqlite full UI integration tests', () => {
   it('retrieves single repo details via findCatalogRepo in SQLite mode', () => {
     const searchRes = searchCatalogRepos('', 'stars-desc', 0, 1)
     expect(searchRes.repos.length).toBe(1)
-    const topRepo = searchRes.repos[0]
+    const topRepo = searchRes.repos.at(0)
+    if (!topRepo) throw new Error('Expected the top repository in the search result')
 
     const path = `${topRepo.owner}/${topRepo.repo_name}`
     const found = findCatalogRepo(path)

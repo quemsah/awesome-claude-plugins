@@ -1,7 +1,14 @@
-import { afterEach, describe, expect, it, vi } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'bun:test'
 import { POST } from './route.ts'
 
 const BASE_METRIC = { name: 'LCP', rating: 'good', value: 2_400 }
+
+// Advance beyond the rate-limit window before every test, including repeated runs.
+let now = Date.now()
+beforeEach(() => {
+  now += 60_001
+  vi.spyOn(Date, 'now').mockReturnValue(now)
+})
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -159,7 +166,10 @@ describe('web vital input boundaries', () => {
 
   it('omits LCP-only fields for other metrics and normalizes unknown ratings', async () => {
     const info = mockInfo()
-    const response = await post({ ...BASE_METRIC, name: 'CLS', rating: 'unexpected', lcpResourceOrigin: 'not a URL' }, '198.51.100.32')
+    const response = await post(
+      { ...BASE_METRIC, name: 'CLS', rating: 'unexpected', lcpElementType: 'img', lcpResourceOrigin: 'https://avatars.githubusercontent.com' },
+      '198.51.100.32'
+    )
     expect(response.status).toBe(204)
     const event = parseEvent(info)
     expect(event).toMatchObject({ metric: 'CLS', rating: 'unknown', level: 'warn' })
