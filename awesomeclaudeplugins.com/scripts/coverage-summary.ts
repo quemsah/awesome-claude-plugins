@@ -13,9 +13,39 @@ type Report = {
 	coveredLines: number;
 };
 
-function parseLcov(path: string, contents: string): Report {
-	if (!contents.trim()) throw new Error(`${path}: LCOV report is empty`);
+function startSource(path: string, line: string, current?: SourceRecord): SourceRecord {
+	if (current)
+		throw new Error(`${path}: source record is missing end_of_record`);
+	const source = line.slice(3).trim();
+	if (!source)
+		throw new Error(`${path}: SF: record has an empty source path`);
+	return { source, executableLines: 0, coveredLines: 0 };
+}
 
+function addLine(path: string, line: string, current: SourceRecord | undefined, seenLines: Set<number>) {
+	if (!current)
+		throw new Error(`${path}: DA: record appears before an SF: record`);
+	const match = /^DA:(\d+),(\d+)(?:,.*)?$/.exec(line);
+	if (!match) throw new Error(`${path}: malformed DA: record: ${line}`);
+	const lineNumber = Number(match[1]);
+	if (seenLines.has(lineNumber))
+		throw new Error(
+			`${path}: duplicate DA: line ${lineNumber} in ${current.source}`,
+		);
+	seenLines.add(lineNumber);
+	current.executableLines++;
+	if (Number(match[2]) > 0) current.coveredLines++;
+}
+
+function finishSource(path: string, current?: SourceRecord): SourceRecord {
+	if (!current)
+		throw new Error(`${path}: end_of_record appears without an SF: record`);
+	if (current.executableLines === 0)
+		throw new Error(`${path}: ${current.source} has no DA: records`);
+	return current;
+}
+
+function readRecords(path: string, contents: string): SourceRecord[] {
 	const records: SourceRecord[] = [];
 	let current: SourceRecord | undefined;
 	const seenLines = new Set<number>();
@@ -25,50 +55,28 @@ function parseLcov(path: string, contents: string): Report {
 		if (!line || line.startsWith("TN:")) continue;
 
 		if (line.startsWith("SF:")) {
-			if (current)
-				throw new Error(`${path}: source record is missing end_of_record`);
-			const source = line.slice(3).trim();
-			if (!source)
-				throw new Error(`${path}: SF: record has an empty source path`);
-			current = { source, executableLines: 0, coveredLines: 0 };
+			current = startSource(path, line, current);
 			seenLines.clear();
-			continue;
-		}
-
-		if (line.startsWith("DA:")) {
-			if (!current)
-				throw new Error(`${path}: DA: record appears before an SF: record`);
-			const match = /^DA:(\d+),(\d+)(?:,.*)?$/.exec(line);
-			if (!match) throw new Error(`${path}: malformed DA: record: ${line}`);
-			const lineNumber = Number(match[1]);
-			if (seenLines.has(lineNumber))
-				throw new Error(
-					`${path}: duplicate DA: line ${lineNumber} in ${current.source}`,
-				);
-			seenLines.add(lineNumber);
-			current.executableLines++;
-			if (Number(match[2]) > 0) current.coveredLines++;
-			continue;
-		}
-
-		if (line === "end_of_record") {
-			if (!current)
-				throw new Error(`${path}: end_of_record appears without an SF: record`);
-			if (current.executableLines === 0)
-				throw new Error(`${path}: ${current.source} has no DA: records`);
-			records.push(current);
+		} else if (line.startsWith("DA:")) {
+			addLine(path, line, current, seenLines);
+		} else if (line === "end_of_record") {
+			records.push(finishSource(path, current));
 			current = undefined;
-			continue;
-		}
-
-		if (!current)
+		} else if (!current) {
 			throw new Error(
 				`${path}: unexpected LCOV data outside a source record: ${line}`,
 			);
+		}
 	}
 
 	if (current)
 		throw new Error(`${path}: final source record is missing end_of_record`);
+	return records;
+}
+
+function parseLcov(path: string, contents: string): Report {
+	if (!contents.trim()) throw new Error(`${path}: LCOV report is empty`);
+	const records = readRecords(path, contents);
 	if (records.length === 0)
 		throw new Error(`${path}: no SF: source records found`);
 
