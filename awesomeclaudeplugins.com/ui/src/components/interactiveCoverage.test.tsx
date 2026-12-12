@@ -50,6 +50,7 @@ beforeAll(async () => {
 beforeEach(() => {
   window.history.replaceState(null, '', '/')
   window.sessionStorage.clear()
+  window.scrollTo(0, 0)
   push.mockClear()
   replace.mockClear()
   host = document.createElement('div')
@@ -304,7 +305,7 @@ it('rearms intersection pagination only after scrolling beyond a settled load', 
     spyOn(target, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 100, 100))
     clock.mockReturnValue(11_000)
     await act(async () => {
-      window.scrollTo(0, 100)
+      window.scrollTo(0, window.scrollY + 100)
       window.dispatchEvent(new Event('scroll'))
     })
     expect(loadMore).toHaveBeenCalledTimes(2)
@@ -368,7 +369,7 @@ it('copies verified install commands and refuses unverified names', async () => 
   expect(write).not.toHaveBeenCalled()
   await render(<Install verified />)
   await click('Copy')
-  expect(write).toHaveBeenCalledWith('/plugin install reviewer --marketplace team/first')
+  expect(write).toHaveBeenCalledWith('/plugin install reviewer@catalog --marketplace team/first')
   expect(host.textContent).toContain('Copied')
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 2100))
