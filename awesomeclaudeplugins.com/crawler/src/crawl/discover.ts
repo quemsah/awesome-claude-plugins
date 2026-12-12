@@ -197,43 +197,36 @@ function recordPageWarnings(db: Database, result: Awaited<ReturnType<GitHubReade
   if (page === 10 && result.items.length === 100) warn(db, state, 'page-limit')
 }
 
-async function splitRange(
-  db: Database,
-  reader: GitHubReader,
-  runId: string,
-  queryFamily: DiscoveryQueryFamily,
-  writeDiscovery: DiscoveryWriter,
-  [min, max]: SizeRange,
-  summary: DiscoverySummary,
-  now: () => string,
-  onProgress: (() => void) | undefined,
-  countedUrls: Set<string>,
-  countedAsSuccessful: boolean,
-  coverage: CoverageState,
-): Promise<void> {
+type RangeSearchContext = {
+  db: Database
+  reader: GitHubReader
+  runId: string
+  queryFamily: DiscoveryQueryFamily
+  writeDiscovery: DiscoveryWriter
+  summary: DiscoverySummary
+  now: () => string
+  coverage: CoverageState
+  onProgress: (() => void) | undefined
+  countedUrls: Set<string>
+}
+
+async function splitRange(context: RangeSearchContext, [min, max]: SizeRange, countedAsSuccessful: boolean): Promise<void> {
+  const { summary, queryFamily, onProgress } = context
   if (countedAsSuccessful) adjustSuccessfulRanges(summary, queryFamily, -1)
   onProgress?.()
   const middle = Math.floor((min + max) / 2)
-  await searchRange(db, reader, runId, queryFamily, writeDiscovery, [min, middle], summary, now, coverage, onProgress, countedUrls)
-  await searchRange(db, reader, runId, queryFamily, writeDiscovery, [middle + 1, max], summary, now, coverage, onProgress, countedUrls)
+  await searchRange(context, [min, middle])
+  await searchRange(context, [middle + 1, max])
 }
 
 async function splitSaturatedRange(
-  db: Database,
-  reader: GitHubReader,
-  runId: string,
-  queryFamily: DiscoveryQueryFamily,
-  writeDiscovery: DiscoveryWriter,
+  context: RangeSearchContext,
   range: SizeRange,
-  summary: DiscoverySummary,
-  now: () => string,
-  onProgress: (() => void) | undefined,
   page: number,
   result: Awaited<ReturnType<GitHubReader['searchCode']>>,
   state: RangeState,
-  countedUrls: Set<string>,
-  coverage: CoverageState,
 ): Promise<boolean> {
+  const { db, writeDiscovery } = context
   const [min, max] = range
   if (min >= max) return false
   const saturatedRange = result.total_count >= 1000
@@ -241,7 +234,7 @@ async function splitSaturatedRange(
   if (!saturatedRange && !fullLastPage) return false
   if (result.incomplete_results) warn(db, state, 'incomplete-results')
   if (fullLastPage) processItems(db, writeDiscovery, result, state)
-  await splitRange(db, reader, runId, queryFamily, writeDiscovery, range, summary, now, onProgress, countedUrls, page > 1, coverage)
+  await splitRange(context, range, page > 1)
   return true
 }
 
@@ -262,15 +255,13 @@ async function searchCompletePage(
 }
 
 async function retryUnexpectedShortPage(
-  reader: GitHubReader,
-  query: string,
+  context: RangeSearchContext,
   page: number,
-  db: Database,
   state: RangeState,
-  onProgress: (() => void) | undefined,
   result: Awaited<ReturnType<GitHubReader['searchCode']>>,
   found: number,
 ): Promise<Awaited<ReturnType<GitHubReader['searchCode']>>> {
+  const { reader, db, onProgress } = context
   const completeEnough =
     result.incomplete_results ||
     result.total_count >= 1000 ||
@@ -279,27 +270,19 @@ async function retryUnexpectedShortPage(
   if (completeEnough) return result
 
   onProgress?.()
-  const retry = await searchCompletePage(reader, query, page, db, state, onProgress)
+  const retry = await searchCompletePage(reader, state.query, page, db, state, onProgress)
   return retry && retry.items.length > result.items.length ? retry : result
 }
 
 async function recoverIncompleteRange(
-  db: Database,
-  reader: GitHubReader,
-  runId: string,
-  queryFamily: DiscoveryQueryFamily,
-  writeDiscovery: DiscoveryWriter,
+  context: RangeSearchContext,
   range: SizeRange,
-  summary: DiscoverySummary,
-  now: () => string,
-  onProgress: (() => void) | undefined,
   page: number,
   result: Awaited<ReturnType<GitHubReader['searchCode']>>,
   state: RangeState,
-  countedUrls: Set<string>,
-  coverage: CoverageState,
 ): Promise<boolean> {
   if (!result.incomplete_results) return false
+  const { db, summary, queryFamily, coverage } = context
   warn(db, state, 'incomplete-results')
   const [min, max] = range
   if (min >= max) {
@@ -311,7 +294,7 @@ async function recoverIncompleteRange(
     }
     return true
   }
-  await splitRange(db, reader, runId, queryFamily, writeDiscovery, range, summary, now, onProgress, countedUrls, page > 1, coverage)
+  await splitRange(context, range, page > 1)
   return true
 }
 
@@ -321,27 +304,19 @@ type SearchRangePageResult =
   | { kind: 'result'; result: Awaited<ReturnType<GitHubReader['searchCode']>> }
 
 async function loadSearchRangePage(
-  db: Database,
-  reader: GitHubReader,
-  runId: string,
-  queryFamily: DiscoveryQueryFamily,
-  writeDiscovery: DiscoveryWriter,
+  context: RangeSearchContext,
   range: SizeRange,
-  summary: DiscoverySummary,
-  now: () => string,
-  coverage: CoverageState,
-  onProgress: (() => void) | undefined,
   page: number,
   found: number,
   state: RangeState,
-  countedUrls: Set<string>,
 ): Promise<SearchRangePageResult> {
+  const { db, reader, queryFamily, coverage, onProgress } = context
   state.page = page
   onProgress?.()
   let result = await searchCompletePage(reader, state.query, page, db, state, onProgress)
   if (!result) return { kind: 'temporary-failure' }
 
-  result = await retryUnexpectedShortPage(reader, state.query, page, db, state, onProgress, result, found)
+  result = await retryUnexpectedShortPage(context, page, state, result, found)
   if (
     queryFamily === 'plugin_filename_path' &&
     coverage.metrics &&
@@ -349,61 +324,17 @@ async function loadSearchRangePage(
   ) {
     coverage.metrics.pluginSaturatedPages = (coverage.metrics.pluginSaturatedPages ?? 0) + 1
   }
-  if (
-    await recoverIncompleteRange(
-      db,
-      reader,
-      runId,
-      queryFamily,
-      writeDiscovery,
-      range,
-      summary,
-      now,
-      onProgress,
-      page,
-      result,
-      state,
-      countedUrls,
-      coverage,
-    )
-  ) {
+  if (await recoverIncompleteRange(context, range, page, result, state)) {
     return { kind: 'handled' }
   }
-  if (
-    await splitSaturatedRange(
-      db,
-      reader,
-      runId,
-      queryFamily,
-      writeDiscovery,
-      range,
-      summary,
-      now,
-      onProgress,
-      page,
-      result,
-      state,
-      countedUrls,
-      coverage,
-    )
-  ) {
+  if (await splitSaturatedRange(context, range, page, result, state)) {
     return { kind: 'handled' }
   }
   return { kind: 'result', result }
 }
 
 type RangeFinish = {
-  db: Database
-  reader: GitHubReader
-  runId: string
-  queryFamily: DiscoveryQueryFamily
-  writeDiscovery: DiscoveryWriter
   range: SizeRange
-  summary: DiscoverySummary
-  now: () => string
-  coverage: CoverageState
-  onProgress?: () => void
-  countedUrls: Set<string>
   state: RangeState
   found: number
   lastTotalCount: number
@@ -411,29 +342,16 @@ type RangeFinish = {
   rangeComplete: boolean
 }
 
-async function finishSearchRange({
-  db,
-  reader,
-  runId,
-  queryFamily,
-  writeDiscovery,
-  range,
-  summary,
-  now,
-  coverage,
-  onProgress,
-  countedUrls,
-  state,
-  found,
-  lastTotalCount,
-  sawShortPage,
-  rangeComplete,
-}: RangeFinish): Promise<void> {
+async function finishSearchRange(
+  context: RangeSearchContext,
+  { range, state, found, lastTotalCount, sawShortPage, rangeComplete }: RangeFinish,
+): Promise<void> {
+  const { db, coverage, onProgress } = context
   const [min, max] = range
   if (sawShortPage && found < lastTotalCount) {
     warn(db, state, 'short-page')
     if (min < max) {
-      await splitRange(db, reader, runId, queryFamily, writeDiscovery, range, summary, now, onProgress, countedUrls, true, coverage)
+      await splitRange(context, range, true)
       onProgress?.()
       return
     }
@@ -449,19 +367,8 @@ async function finishSearchRange({
   onProgress?.()
 }
 
-async function searchRange(
-  db: Database,
-  reader: GitHubReader,
-  runId: string,
-  queryFamily: DiscoveryQueryFamily,
-  writeDiscovery: DiscoveryWriter,
-  range: SizeRange,
-  summary: DiscoverySummary,
-  now: () => string,
-  coverage: CoverageState,
-  onProgress?: () => void,
-  countedUrls: Set<string> = new Set(),
-): Promise<void> {
+async function searchRange(context: RangeSearchContext, range: SizeRange): Promise<void> {
+  const { db, runId, queryFamily, writeDiscovery, summary, now, coverage, countedUrls } = context
   const query = discoverySearchFamilies.find((family) => family.queryFamily === queryFamily)?.buildQuery(range)
   if (!query) throw new Error(`Unknown discovery query family: ${queryFamily}`)
   const state: RangeState = {
@@ -484,22 +391,7 @@ async function searchRange(
   let sawShortPage = false
   let rangeComplete = true
   for (let page = 1; page <= 10; page++) {
-    const pageResult = await loadSearchRangePage(
-      db,
-      reader,
-      runId,
-      queryFamily,
-      writeDiscovery,
-      range,
-      summary,
-      now,
-      coverage,
-      onProgress,
-      page,
-      found,
-      state,
-      countedUrls,
-    )
+    const pageResult = await loadSearchRangePage(context, range, page, found, state)
     if (pageResult.kind === 'temporary-failure') {
       rangeComplete = false
       break
@@ -517,24 +409,7 @@ async function searchRange(
     found += result.items.length
     if (result.items.length === 0 || found >= result.total_count) break
   }
-  await finishSearchRange({
-    db,
-    reader,
-    runId,
-    queryFamily,
-    writeDiscovery,
-    range,
-    summary,
-    now,
-    coverage,
-    ...(onProgress === undefined ? {} : { onProgress }),
-    countedUrls,
-    state,
-    found,
-    lastTotalCount,
-    sawShortPage,
-    rangeComplete,
-  })
+  await finishSearchRange(context, { range, state, found, lastTotalCount, sawShortPage, rangeComplete })
 }
 
 export async function discover(
@@ -575,8 +450,20 @@ export async function discover(
           ...(log === undefined ? {} : { log }),
           ...(metrics === undefined ? {} : { metrics }),
         }
+        const context: RangeSearchContext = {
+          db,
+          reader,
+          runId,
+          queryFamily: family.queryFamily,
+          writeDiscovery,
+          summary,
+          now,
+          coverage,
+          onProgress,
+          countedUrls,
+        }
         for (const range of cachedRanges) {
-          await searchRange(db, reader, runId, family.queryFamily, writeDiscovery, range, summary, now, coverage, onProgress, countedUrls)
+          await searchRange(context, range)}
           if (reader.isCodeSearchCircuitOpen?.()) {
             // Preserve cached coverage and defer every unvisited range to a later run.
             coverage.complete = false
