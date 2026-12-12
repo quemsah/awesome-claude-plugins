@@ -3307,6 +3307,43 @@ it.each(['rest', 'graphql'])('merges renamed invalid plugins before the next pen
   expect(tags).toEqual([undefined, '"bad"'])
 })
 
+it('retains the ready plugin and attaches both errors to the surviving row when batched aliases converge', async () => {
+  const db = database()
+  const at = '2026-11-01T12:00:00.000Z'
+  const first = upsertDiscovery(db, 'https://github.com/team/first', null, at, 'node-first')
+  const canonical = upsertDiscovery(db, 'https://github.com/team/new', null, at)
+  upsertDiscovery(db, 'https://github.com/team/last', null, at, 'node-last')
+  ready(db, canonical, 'team', 'new')
+  db.prepare(`UPDATE repositories SET plugins_count = 1, plugins_json = '[{"name":"accepted"}]', manifest_kind = 'standalone-plugin',
+    plugin_manifest_parser_version = ?, plugin_manifest_etag = '"good"' WHERE id = ?`).run(STANDALONE_PLUGIN_PARSER_VERSION, canonical)
+  db.prepare('UPDATE repositories SET marketplace_oid = ? WHERE plugins_count IS NULL').run('a'.repeat(40))
+  const api = reader(undefined, async () => ({ kind: 'not-found' }))
+  api.getRepositoriesByNodeId = async (ids) => ({
+    kind: 'found',
+    data: ids.map((node_id) => ({ ...githubRepo('team', 'new'), node_id, marketplace_oid: null })),
+    rateLimit: { cost: 1, remaining: 4999, resetAt: '2026-12-01T00:00:00Z', limit: 5000, used: 1 },
+  })
+  api.getPluginManifest = async () => ({
+    kind: 'invalid-content',
+    failure: 'invalid-json',
+    status: 200,
+    reason: 'invalid',
+    retryCount: 0,
+    etag: '"bad"',
+  })
+  await enrichRepositories(db, api, 'crawl-1', undefined, () => at, undefined, 2, 0)
+  expect(listRunErrors(db, 'crawl-1').map((error) => error.repository_id)).toEqual([first, first])
+  expect(db.prepare('SELECT id, plugins_count, manifest_kind, plugin_manifest_etag, plugins_json FROM repositories').all()).toEqual([
+    {
+      id: first,
+      plugins_count: 1,
+      manifest_kind: 'standalone-plugin',
+      plugin_manifest_etag: '"good"',
+      plugins_json: '[{"name":"accepted"}]',
+    },
+  ])
+})
+
 it('reports pending duration rather than discovery age with recent errors', async () => {
   const db = database()
   const id = upsertDiscovery(db, 'https://github.com/team/old', null, '2026-04-30T00:00:00.000Z')

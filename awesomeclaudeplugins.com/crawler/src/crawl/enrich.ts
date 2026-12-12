@@ -754,9 +754,10 @@ type InvalidMarketplaceIdentity = {
 
 function marketplaceStateScore(row: RepositoryRow): number {
   let score = 0
-  if (row.marketplace_oid !== null) score += 4
-  if (row.marketplace_etag !== null) score += 2
-  if (row.plugins_count !== null) score += 1
+  // Accepted snapshots take precedence over any combination of legacy validators.
+  if (row.plugins_count !== null) score += 4
+  if (row.marketplace_oid !== null) score += 2
+  if (row.marketplace_etag !== null) score += 1
   return score
 }
 
@@ -1159,7 +1160,16 @@ function recordStandaloneFailure(
     const at = now()
     const target = loaded.moved ? persistRepositoryMetadataOnManifestError(db, runId, row, loaded, removedIds, at, writes) : row
     persistInvalidStandalone(db, runId, target, result.etag ?? null, at, writes)
-    if (loaded.moved) problemRow = { ...row, id: target.id, html_url: loaded.canonical.htmlUrl }
+    if (loaded.moved) {
+      // A prior rebind in the same GraphQL batch can change the target before the error insert runs.
+      problemRow = {
+        ...row,
+        html_url: loaded.canonical.htmlUrl,
+        get id() {
+          return target.id
+        },
+      }
+    }
   }
   recordPluginManifestProblem(db, runId, problemRow, loaded, result, counts, now, log, writes)
 }
