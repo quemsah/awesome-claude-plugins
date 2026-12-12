@@ -49,9 +49,11 @@ it('renders canonical repository snapshots from the catalog', async () => {
 it('rejects missing repository routes and redirects noncanonical casing', async () => {
   const params = Promise.resolve({ repo: ['unknown-owner', 'unknown-repo'] })
   expect(await generateMetadata({ params })).toEqual({})
-  await expect(RepoPage({ params })).rejects.toThrow()
+  await expect(RepoPage({ params })).rejects.toMatchObject({ digest: 'NEXT_HTTP_ERROR_FALLBACK;404' })
   const invalid = Promise.resolve({ repo: ['only-owner'] })
   expect(await generateMetadata({ params: invalid })).toEqual({})
-  await expect(RepoPage({ params: invalid })).rejects.toThrow()
-  await expect(RepoPage({ params: Promise.resolve({ repo: ['YKDOJO', 'CLAUDE-CODE-TIPS'] }) })).rejects.toThrow('NEXT_REDIRECT')
+  await expect(RepoPage({ params: invalid })).rejects.toMatchObject({ digest: 'NEXT_HTTP_ERROR_FALLBACK;404' })
+  await expect(RepoPage({ params: Promise.resolve({ repo: ['YKDOJO', 'CLAUDE-CODE-TIPS'] }) })).rejects.toMatchObject({
+    digest: 'NEXT_REDIRECT;replace;/ykdojo/claude-code-tips;308;',
+  })
 })
