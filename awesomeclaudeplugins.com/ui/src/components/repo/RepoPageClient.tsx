@@ -205,8 +205,8 @@ export function RepoPageClient({
                 {plugins.map((plugin, index) => (
                   <article key={`${plugin.id || ''}-${plugin.name || ''}-${index}`}>
                     <PluginCard
-                      manifestKind={loadedKind}
-                      marketplaceName={marketplaceName}
+                      {...(loadedKind === undefined ? {} : { manifestKind: loadedKind })}
+                      {...(marketplaceName === undefined ? {} : { marketplaceName })}
                       plugin={plugin}
                       repo={displayedRepo}
                       repoPath={repoPath}

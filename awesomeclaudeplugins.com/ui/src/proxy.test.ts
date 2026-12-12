@@ -15,11 +15,9 @@ function firstRepoPageEndingInMd(): string {
 afterAll(closeMarkdownPathDatabase)
 
 function responseFor(pathname: string, accept?: string) {
-  return proxy(
-    new NextRequest(`${ORIGIN}${pathname}`, {
-      headers: accept ? { accept } : undefined,
-    })
-  )
+  const init = accept ? { headers: { accept } } : undefined
+
+  return proxy(new NextRequest(`${ORIGIN}${pathname}`, init))
 }
 
 function rewrittenTo(pathname: string, accept?: string) {

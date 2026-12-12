@@ -126,7 +126,10 @@ export function getDirectPluginInstallCommand({
 }: PluginInstallCommandInput & { owner?: string | null; repoName?: string | null }): string | null {
   if (marketplaceName !== undefined && !isInstallableMarketplaceName(marketplaceName)) return null
   const sourceCommand = getMarketplaceAddCommand(owner, repoName)
-  const pluginCommand = getPluginInstallCommand({ pluginName, pluginId })
+  const pluginCommand = getPluginInstallCommand({
+    ...(pluginName === undefined ? {} : { pluginName }),
+    ...(pluginId === undefined ? {} : { pluginId }),
+  })
   if (!(sourceCommand && pluginCommand)) return null
 
   return `${pluginCommand} --marketplace ${sourceCommand.slice('/plugin marketplace add '.length)}`

@@ -54,7 +54,7 @@ function gitFor(config: RuntimeConfig, dependencies: CliDependencies): GitHubGit
       owner: config.owner ?? '',
       repo: config.repo ?? '',
       branch: config.branch ?? '',
-      signal: dependencies.signal,
+      ...(dependencies.signal === undefined ? {} : { signal: dependencies.signal }),
     })
   )
 }
@@ -63,7 +63,11 @@ function notifierFor(config: RuntimeConfig, dependencies: CliDependencies): Noti
   return (
     dependencies.notifier?.(config) ??
     (config.botToken && config.chatId
-      ? new TelegramNotifier({ botToken: config.botToken, chatId: config.chatId, signal: dependencies.signal })
+      ? new TelegramNotifier({
+          botToken: config.botToken,
+          chatId: config.chatId,
+          ...(dependencies.signal === undefined ? {} : { signal: dependencies.signal }),
+        })
       : undefined)
   )
 }
@@ -93,10 +97,16 @@ function parseCrawlOptions(args: string[]): Pick<ParsedOptions, 'dryRun' | 'reco
 
 function parsePublishOptions(args: string[]): Pick<ParsedOptions, 'publishId' | 'recoverPublication'> {
   const recoverPublication = args.length === 4 && args[2] === '--recover' && args[3] === '--confirm-stopped'
-  if ((args.length !== 2 && !recoverPublication) || args[0] !== '--run-id' || !/^[A-Za-z0-9_-]{1,100}$/.test(args[1] ?? '')) {
+  const publishId = args[1]
+  if (
+    (args.length !== 2 && !recoverPublication) ||
+    args[0] !== '--run-id' ||
+    publishId === undefined ||
+    !/^[A-Za-z0-9_-]{1,100}$/.test(publishId)
+  ) {
     throw new Error('publish requires --run-id <id> [--recover --confirm-stopped]')
   }
-  return { publishId: args[1], recoverPublication }
+  return { publishId, recoverPublication }
 }
 
 function parseRunId(args: string[], command: 'recover-crawl' | 'export'): string {
@@ -115,7 +125,9 @@ function parseOptions(command: CliCommand, args: string[]): ParsedOptions {
   if (command === 'recover-crawl') return { ...defaults, recoverId: parseRunId(args, command) }
   if (command === 'export') {
     const exportId = parseRunId(args, command)
-    return { ...defaults, exportId, exportDirectory: args[3] }
+    const exportDirectory = args[3]
+    if (!exportDirectory) throw new Error('export requires --run-id <id> --output-dir <absolute-path>')
+    return { ...defaults, exportId, exportDirectory }
   }
   if ((command === 'inspect' || command === 'inspect-progress' || command === 'maintenance') && args.length)
     throw new Error(`Unknown ${command} option`)
@@ -276,7 +288,11 @@ async function runCrawl(
 ): Promise<void> {
   const reader =
     dependencies.reader?.(config, rates.log, dependencies.signal) ??
-    new GitHubClient({ token: config.readToken ?? '', log: rates.log, signal: dependencies.signal })
+    new GitHubClient({
+      token: config.readToken ?? '',
+      log: rates.log,
+      ...(dependencies.signal === undefined ? {} : { signal: dependencies.signal }),
+    })
   const git = !options.dryRun && config.publishEnabled ? gitFor(config, dependencies) : undefined
   const notifier = notifierFor(config, dependencies)
   const log = (event: LogEvent) =>
@@ -291,12 +307,12 @@ async function runCrawl(
   try {
     const result = await executeCrawl(db, reader, runId, {
       now,
-      ranges: dependencies.ranges,
+      ...(dependencies.ranges === undefined ? {} : { ranges: dependencies.ranges }),
       dryRun: options.dryRun || !config.publishEnabled,
-      git,
-      notifier,
+      ...(git === undefined ? {} : { git }),
+      ...(notifier === undefined ? {} : { notifier }),
       rateBuckets: () => rates.buckets,
-      signal: dependencies.signal,
+      ...(dependencies.signal === undefined ? {} : { signal: dependencies.signal }),
       started: true,
       repositorySearchEnabled: config.repositorySearchEnabled,
       repositorySearchMaxRequests: config.repositorySearchMaxRequests,
@@ -398,10 +414,10 @@ async function runPublishCommand(
     JSON.stringify(
       await executePublish(db, git, options.publishId, {
         now,
-        notifier,
+        ...(notifier === undefined ? {} : { notifier }),
         writeEnabled: true,
-        recover: options.recoverPublication,
-        signal: dependencies.signal,
+        ...(options.recoverPublication === undefined ? {} : { recover: options.recoverPublication }),
+        ...(dependencies.signal === undefined ? {} : { signal: dependencies.signal }),
       }),
     ),
   )

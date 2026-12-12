@@ -186,7 +186,7 @@ function collectCoverageLeaves(rows: readonly RepositorySearchPartition[], at: s
       for (const child of children) collect(queryId, child)
       return
     }
-    leaves.push({ queryId, partitionKey: key, row })
+    leaves.push({ queryId, partitionKey: key, ...(row === undefined ? {} : { row }) })
   }
   for (const window of [rollingPushedWindow(at), ...historicalWindows(at)])
     for (const query of repositorySearchQueries) collect(query.queryId, window)

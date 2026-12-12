@@ -15,7 +15,7 @@ export default function StatsPageRoute() {
 
   return (
     <main className="bg-background min-h-dvh" id="main-content" tabIndex={-1}>
-      <StatsStructuredData endDate={endDate} startDate={startDate} />
+      <StatsStructuredData {...(endDate === undefined ? {} : { endDate })} {...(startDate === undefined ? {} : { startDate })} />
       <div className="container mx-auto px-4 py-8">
         <Breadcrumbs items={getStatsBreadcrumbs()} />
         <div className="mb-8">
