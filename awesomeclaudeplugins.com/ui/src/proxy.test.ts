@@ -9,11 +9,9 @@ const ORIGIN = 'https://awesomeclaudeplugins.com'
 afterAll(closeMarkdownPathDatabase)
 
 function responseFor(pathname: string, accept?: string) {
-  return proxy(
-    new NextRequest(`${ORIGIN}${pathname}`, {
-      ...(accept ? { headers: { accept } } : {}),
-    })
-  )
+  const init = accept ? { headers: { accept } } : undefined
+
+  return proxy(new NextRequest(`${ORIGIN}${pathname}`, init))
 }
 
 function rewrittenTo(pathname: string, accept?: string) {
