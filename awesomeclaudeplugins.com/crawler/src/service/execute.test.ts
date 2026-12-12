@@ -749,7 +749,9 @@ it('reports periodic progress in each crawl phase and clears the interval after 
     )
     expect(log).toHaveBeenCalledWith(expect.objectContaining({ event: 'crawl.progress_unavailable', category: 'progress_snapshot_failed' }))
     expect(log).toHaveBeenCalledWith(expect.objectContaining({ event: 'crawl.progress', phase: 'enrichment', rateBuckets }))
-    expect(listRunErrors(db, 'periodic-progress')).toContainEqual(expect.objectContaining({ phase: 'notify', error_type: 'delivery_failed' }))
+    expect(listRunErrors(db, 'periodic-progress')).toContainEqual(
+      expect.objectContaining({ phase: 'notify', error_type: 'delivery_failed' }),
+    )
     expect(log).toHaveBeenCalledWith(expect.objectContaining({ event: 'crawl.progress', phase: 'enrichment' }))
     expect(log).toHaveBeenCalledWith(expect.objectContaining({ event: 'crawl.progress', phase: 'finalize' }))
     const calls = log.mock.calls.length
