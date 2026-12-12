@@ -531,6 +531,26 @@ async function scanRepositoryPartition(context: SearchContext, index: number, re
   onProgress?.()
 }
 
+// Keep the existing date/retry order for ties. A large README backlog must not
+// monopolize the historical budget while topic searches are still untouched.
+function nextHistoricalIndex(work: readonly Work[], start: number, pagesByQuery: ReadonlyMap<string, number>): number {
+  let selected = -1
+  let fewestPages = Infinity
+  for (let index = start; index < work.length; index++) {
+    const { window, partition, query } = requireWork(work, index)
+    if (window.field !== 'created' || partition.status === 'split') continue
+    // Overdue refreshes follow all unfinished work, even for less expensive queries.
+    if (partition.status === 'complete') return selected < 0 ? index : selected
+    const pages = pagesByQuery.get(query.queryId) ?? 0
+    if (pages === 0) return index
+    if (pages < fewestPages) {
+      selected = index
+      fewestPages = pages
+    }
+  }
+  return selected
+}
+
 export async function discoverRepositories(
   db: Database,
   reader: GitHubReader,
@@ -583,19 +603,22 @@ export async function discoverRepositories(
     rollingBudget,
   }
   const reporter = createSearchReporter(context)
+  const historicalPages = new Map<string, number>()
   try {
     for (let index = 0; index < work.length; index++) {
       if (summary.pagesFetched >= maxRequests) break
-      if (summary.pagesFetched >= rollingBudget) {
-        const createdIndex = work.findIndex(
-          ({ window, partition }, pendingIndex) => pendingIndex >= index && window.field === 'created' && partition.status !== 'split',
-        )
+      if (summary.pagesFetched >= rollingBudget || requireWork(work, index).window.field === 'created') {
+        const createdIndex = nextHistoricalIndex(work, index, historicalPages)
         if (createdIndex >= 0 && createdIndex !== index) {
           const [createdWork] = work.splice(createdIndex, 1)
           if (createdWork) work.splice(index, 0, createdWork)
         }
       }
       await scanRepositoryPartition(context, index, reporter)
+      const { window, query, partition } = requireWork(work, index)
+      if (window.field === 'created') {
+        historicalPages.set(query.queryId, (historicalPages.get(query.queryId) ?? 0) + partition.pages_fetched)
+      }
     }
   } catch (error) {
     reporter.finish(true)

@@ -146,6 +146,44 @@ it('advances historical created work even when rolling pushed partitions saturat
   expect(calls.filter((query) => query.includes(' pushed:'))).toHaveLength(15)
 })
 
+it('reaches later topic pages even when older README searches could consume the entire historical reserve', async () => {
+  const db = database()
+  for (const window of historicalWindows(at)) {
+    for (const query of repositorySearchQueries) {
+      if (query.lane === 'readme' && window.start >= '2024-01-01') continue
+      if (window.start === '2026-01-01') continue
+      const partition = ensureRepositorySearchPartition(db, query.queryId, window)
+      Object.assign(partition, { status: 'complete', last_completed_at: at })
+      saveRepositorySearchPartition(db, partition)
+    }
+  }
+  const targetQuery = 'topic:claude-code-marketplace is:public created:2026-01-01..2026-12-31'
+  const fullPage = Array.from({ length: 100 }, () => item('existing'))
+  const history: string[] = []
+  const result = await discoverRepositories(
+    db,
+    reader(async (query, number) => {
+      if (query.includes(' pushed:')) return page([], 1000)
+      history.push(query)
+      if (query.includes('in:readme')) return page(fullPage, 900)
+      if (query === targetQuery) return number === 1 ? page(fullPage, 101) : page([item('new-marketplace')], 101)
+      return page([], 1000)
+    }),
+    'run',
+    undefined,
+    () => at,
+    undefined,
+    false,
+    undefined,
+    120,
+  )
+
+  expect(result.pagesFetched).toBe(120)
+  expect(history).toHaveLength(30)
+  expect(history).toContain('claude plugin in:readme is:public created:2024-01-01..2024-12-31')
+  expect(db.query('SELECT id FROM repositories WHERE html_url = ?').get(item('new-marketplace').html_url)).toBeTruthy()
+})
+
 it('returns unused historical request reserve to rolling work', async () => {
   const db = database()
   const now = '2008-06-01T12:00:00Z'
