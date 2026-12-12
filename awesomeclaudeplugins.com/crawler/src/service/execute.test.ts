@@ -1,7 +1,7 @@
 import { Database } from 'bun:sqlite'
 import { describe, expect, it, vi } from 'bun:test'
 import { completeRepositoryHistory } from '../../test/repositorySearchFixture.js'
-import { type GitHubReader, GitHubTemporaryError } from '../github/client.js'
+import { GitHubFatalError, type GitHubReader, GitHubTemporaryError } from '../github/client.js'
 import type { GitHubGit } from '../publish/githubGit.js'
 import { ShutdownError } from '../shutdown.js'
 import { populateFixture } from '../storage/fixtureDb.js'
