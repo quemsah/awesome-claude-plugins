@@ -1,10 +1,6 @@
 {
   "$schema": "https://biomejs.dev/schemas/2.6.6/schema.json",
-  "vcs": {
-    "enabled": true,
-    "clientKind": "git",
-    "useIgnoreFile": true
-  },
+  "extends": ["../biome.base.json"],
   "files": {
     "ignoreUnknown": false,
     "includes": ["**", "!.next", "!build", "!next-env.d.ts", "!out", "!src/data"]
@@ -12,10 +8,7 @@
   "formatter": {
     "enabled": true,
     "formatWithErrors": true,
-    "indentStyle": "space",
-    "indentWidth": 2,
     "lineEnding": "lf",
-    "lineWidth": 140,
     "attributePosition": "auto",
     "bracketSameLine": false,
     "bracketSpacing": true,
@@ -24,16 +17,12 @@
     "includes": ["**", "!.next", "!build", "!next-env.d.ts", "!out", "!src/data/**"]
   },
   "linter": {
-    "enabled": true,
     "domains": {
-      "project": "recommended",
       "next": "recommended",
       "react": "recommended",
-      "test": "recommended",
-      "types": "recommended"
+      "test": "recommended"
     },
     "rules": {
-      "preset": "recommended",
       "a11y": {
         "noAriaUnsupportedElements": "warn",
         "noAmbiguousAnchorText": "warn",
@@ -58,8 +47,6 @@
         "noReactPropAssignments": "error",
         "noRenderReturnValue": "error",
         "noUnusedInstantiation": "error",
-        "noUndeclaredDependencies": "error",
-        "noUnusedVariables": "error",
         "useExhaustiveDependencies": "error",
         "useHookAtTopLevel": "error",
         "useJsxKeyInIterable": "error"
@@ -67,9 +54,7 @@
       "nursery": {
         "useTailwindSortedClasses": "error",
         "noUndeclaredClasses": "off",
-        "noUnusedClasses": "off",
-        "noFloatingPromises": "error",
-        "noMisusedPromises": "error"
+        "noUnusedClasses": "off"
       },
       "performance": {
         "noImgElement": "error",
@@ -102,13 +87,9 @@
         "noCommentText": "error",
         "noDocumentImportInPage": "error",
         "noDuplicateJsxProps": "error",
-        "noExplicitAny": "error",
-        "noExtraNonNullAssertion": "error",
         "noHeadImportInDocument": "error",
         "noMisleadingInstantiator": "error",
-        "noMisplacedAssertion": "error",
         "noNestedPromises": "error",
-        "noNonNullAssertedOptionalChain": "error",
         "noProto": "warn",
         "noUnassignedVariables": "error",
         "noUnsafeDeclarationMerging": "error",
@@ -127,10 +108,8 @@
       "jsxQuoteStyle": "double",
       "quoteProperties": "asNeeded",
       "trailingCommas": "es5",
-      "semicolons": "asNeeded",
       "arrowParentheses": "always",
       "bracketSameLine": false,
-      "quoteStyle": "single",
       "attributePosition": "auto",
       "bracketSpacing": true
     },
