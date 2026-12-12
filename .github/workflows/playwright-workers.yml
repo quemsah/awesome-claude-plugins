@@ -1,0 +1,117 @@
+name: Playwright worker benchmark
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/playwright-workers.yml'
+      - 'awesomeclaudeplugins.com/ui/playwright.config.ts'
+
+concurrency:
+  group: playwright-workers-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  benchmark:
+    name: Playwright (${{ matrix.workers }} workers)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        workers: [2, 3, 4]
+    steps:
+      - name: Clone repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version-file: awesomeclaudeplugins.com/.bun-version
+
+      - name: Install Bun workspace dependencies
+        run: bun install --frozen-lockfile
+        working-directory: awesomeclaudeplugins.com
+
+      - name: Cache Next.js build cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: awesomeclaudeplugins.com/ui/.next/cache
+          key: ${{ runner.os }}-next-${{ hashFiles('awesomeclaudeplugins.com/bun.lock') }}-${{ hashFiles('awesomeclaudeplugins.com/ui/src/**', 'awesomeclaudeplugins.com/ui/next.config.ts', 'awesomeclaudeplugins.com/ui/postcss.config.mjs', 'awesomeclaudeplugins.com/ui/tailwind.config.ts') }}
+          restore-keys: |
+            ${{ runner.os }}-next-${{ hashFiles('awesomeclaudeplugins.com/bun.lock') }}-
+
+      - name: Build Next.js app using Railway command
+        run: bun run build:ui
+        working-directory: awesomeclaudeplugins.com
+        env:
+          GITHUB_API_URL: http://127.0.0.1:3100
+          GITHUB_RAW_URL: http://127.0.0.1:3100
+
+      - name: Cache Playwright browsers
+        id: playwright-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ hashFiles('awesomeclaudeplugins.com/bun.lock') }}
+
+      - name: Install Playwright browsers
+        run: bunx --bun --no-install playwright install --with-deps chromium
+        working-directory: awesomeclaudeplugins.com/ui
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+
+      - name: Ensure Playwright system dependencies
+        run: bunx --bun --no-install playwright install-deps chromium
+        working-directory: awesomeclaudeplugins.com/ui
+        if: steps.playwright-cache.outputs.cache-hit == 'true'
+
+      - name: Benchmark complete browser suite
+        id: benchmark
+        working-directory: awesomeclaudeplugins.com/ui
+        env:
+          PLAYWRIGHT_PREBUILT: '1'
+          PLAYWRIGHT_JSON_OUTPUT_FILE: worker-benchmark.json
+          WORKERS: ${{ matrix.workers }}
+        run: |
+          /usr/bin/time -v -o worker-resources.txt bun run test:e2e --workers="$WORKERS" --reporter=list,json
+
+      - name: Summarize benchmark
+        if: ${{ !cancelled() && (steps.benchmark.outcome == 'success' || steps.benchmark.outcome == 'failure') }}
+        working-directory: awesomeclaudeplugins.com/ui
+        env:
+          WORKERS: ${{ matrix.workers }}
+        run: |
+          bun -e '
+            const report = await Bun.file("worker-benchmark.json").json();
+            const { duration, expected, unexpected, flaky, skipped } = report.stats;
+            const summary = [
+              "## Playwright: " + process.env.WORKERS + " workers",
+              "",
+              "| Wall time (s) | Passed | Failed | Flaky | Skipped |",
+              "| ---: | ---: | ---: | ---: | ---: |",
+              "| " + [(duration / 1000).toFixed(1), expected, unexpected, flaky, skipped].join(" | ") + " |",
+              "",
+              "Process resource report (peak RSS is not aggregate runner memory):",
+              "~~~",
+              await Bun.file("worker-resources.txt").text(),
+              "~~~",
+            ].join("\n");
+            await Bun.write(process.env.GITHUB_STEP_SUMMARY, summary);
+          '
+
+      - name: Upload benchmark diagnostics
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-workers-${{ github.run_id }}-${{ matrix.workers }}
+          path: |
+            awesomeclaudeplugins.com/ui/worker-benchmark.json
+            awesomeclaudeplugins.com/ui/worker-resources.txt
+            awesomeclaudeplugins.com/ui/test-results/
+          if-no-files-found: ignore
+          retention-days: 7
