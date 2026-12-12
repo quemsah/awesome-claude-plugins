@@ -324,7 +324,7 @@ function resolveDefaultPaths(runId?: string): { outputPath: string; pointerPath:
 }
 
 export function resolveArtifactPaths(
-  options?: { artifactOutputPath?: string; releasePointerPath?: string },
+  options?: { artifactOutputPath?: string | null; releasePointerPath?: string },
   runId?: string,
 ): {
   outputPath: string
@@ -336,6 +336,9 @@ export function resolveArtifactPaths(
       pointerPath: formatTemplate(options.releasePointerPath, runId),
     }
   }
+
+  // Explicit legacy fixtures must never fall back to the real catalog paths.
+  if (options?.artifactOutputPath === null) return null
 
   const defaultPaths = resolveDefaultPaths(runId)
   if (process.env.CATALOG_SQLITE_OUTPUT_PATH || process.env.CATALOG_RELEASE_PATH) {
@@ -379,7 +382,7 @@ export function prepareDraft(
   db: Database,
   runId: string,
   now: Date,
-  options?: { artifactOutputPath?: string; releasePointerPath?: string; allowLegacyJsonPublication?: boolean },
+  options?: { artifactOutputPath?: string | null; releasePointerPath?: string; allowLegacyJsonPublication?: boolean },
 ): RunDraft {
   return databaseResult(() =>
     db.transaction(() => {
@@ -422,7 +425,7 @@ function attachArtifactToDraft(
   now: Date,
   draft: RunDraft,
   snapshot: RenderedSnapshot,
-  options?: { artifactOutputPath?: string; releasePointerPath?: string },
+  options?: { artifactOutputPath?: string | null; releasePointerPath?: string },
 ): void {
   const paths = resolveArtifactPaths(options, runId)
   if (!paths) return
@@ -502,7 +505,7 @@ function validatePointerMatchesPublication(pointerRaw: string, publication: Arti
 function resolveCheckedReleasePointer(
   db: Database,
   runId: string,
-  options?: { artifactOutputPath?: string; releasePointerPath?: string },
+  options?: { artifactOutputPath?: string | null; releasePointerPath?: string },
   currentFingerprint?: string,
 ): string | null {
   if (!hasArtifactTable(db)) return null
@@ -528,7 +531,7 @@ function precheckPublicationDraft(
   db: Database,
   runId: string,
   draft: RunDraft,
-  options?: { artifactOutputPath?: string; releasePointerPath?: string; allowLegacyJsonPublication?: boolean },
+  options?: { artifactOutputPath?: string | null; releasePointerPath?: string; allowLegacyJsonPublication?: boolean },
 ): void {
   databaseResult(() =>
     db.transaction(() => {
@@ -558,7 +561,7 @@ function precheckPublicationDraft(
 function checkedSnapshot(
   db: Database,
   runId: string,
-  options?: { artifactOutputPath?: string; releasePointerPath?: string; allowLegacyJsonPublication?: boolean },
+  options?: { artifactOutputPath?: string | null; releasePointerPath?: string; allowLegacyJsonPublication?: boolean },
 ): { draft: RunDraft; files: GitSnapshotFiles; pending: string | null } {
   return databaseResult(() =>
     db.transaction(() => {
@@ -585,8 +588,12 @@ function checkedSnapshot(
   )
 }
 
-export function readDraftSnapshot(db: Database, runId: string): GitSnapshotFiles {
-  return checkedSnapshot(db, runId).files
+export function readDraftSnapshot(
+  db: Database,
+  runId: string,
+  options?: { artifactOutputPath?: string | null; releasePointerPath?: string; allowLegacyJsonPublication?: boolean },
+): GitSnapshotFiles {
+  return checkedSnapshot(db, runId, options).files
 }
 
 function recordPublication(db: Database, runId: string, draft: RunDraft, sha: string, owner: string, publishedAt: string): void {
@@ -677,7 +684,7 @@ async function resumePendingCommit(
   draft: RunDraft,
   owner: string,
   now: () => Date,
-  options?: { artifactOutputPath?: string; releasePointerPath?: string },
+  options?: { artifactOutputPath?: string | null; releasePointerPath?: string },
 ): Promise<string | { snapshot: ReturnType<typeof checkedSnapshot> }> {
   if (run.pending_commit_sha && (await reachable(git, run.pending_commit_sha))) {
     recordPublication(db, runId, draft, run.pending_commit_sha, owner, now().toISOString())
@@ -879,7 +886,7 @@ async function publishArtifactRelease(
   runId: string,
   prepared: RunDraft,
   options: {
-    artifactOutputPath?: string
+    artifactOutputPath?: string | null
     releasePointerPath?: string
     allowLegacyJsonPublication?: boolean
     requireArtifactPublication?: boolean
@@ -912,7 +919,7 @@ export async function publishRun(
     writeEnabled?: boolean
     recover?: boolean
     now?: () => Date
-    artifactOutputPath?: string
+    artifactOutputPath?: string | null
     releasePointerPath?: string
     allowLegacyJsonPublication?: boolean
     requireArtifactPublication?: boolean

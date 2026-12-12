@@ -4,6 +4,9 @@ import { afterEach, describe, expect, it, mock, vi } from 'bun:test'
 import * as originalCatalog from '../../lib/catalog.ts'
 import { generateMetadata } from './page.tsx'
 
+const originalFindCatalogRepo = originalCatalog.findCatalogRepo
+const originalGetCatalogQualityForRepo = originalCatalog.getCatalogQualityForRepo
+
 // Keep metadata tests independent of churn in the checked-in daily catalog snapshot.
 mock.module('../../lib/catalog.ts', () => {
   const original = originalCatalog
@@ -59,7 +62,7 @@ mock.module('../../lib/catalog.ts', () => {
                 manifest_kind: 'marketplace',
                 plugins: [{ name: 'claude-code-tips', description: 'Tips and practical advice for using Claude Code.' }],
               }
-            : original.findCatalogRepo(path),
+            : originalFindCatalogRepo(path),
     getCatalogQualityForRepo: (repo: Parameters<typeof original.getCatalogQualityForRepo>[0]) =>
       repo.owner === 'chrisliu298'
         ? { descriptionQuality: 'strong' as const, publicationState: 'indexable' as const, qualityReason: 'Validated plugins.' }
@@ -71,7 +74,7 @@ mock.module('../../lib/catalog.ts', () => {
             }
           : repo.owner === 'ykdojo'
             ? { descriptionQuality: 'strong' as const, publicationState: 'indexable' as const, qualityReason: 'Validated marketplace.' }
-            : original.getCatalogQualityForRepo(repo),
+            : originalGetCatalogQualityForRepo(repo),
   }
 })
 const detailImagePattern = /\/og\/ykdojo\/claude-code-tips$/

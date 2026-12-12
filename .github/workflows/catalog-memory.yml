@@ -48,7 +48,8 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           path: candidate
           persist-credentials: false
-      - name: Setup Node for the main baseline
+      - name: Setup Node for a legacy baseline
+        if: hashFiles('baseline/awesomeclaudeplugins.com/.nvmrc') != ''
         uses: actions/setup-node@395ad3262231945c25e8478fd5baf05154b1d79f # v6.1.0
         with:
           node-version-file: baseline/awesomeclaudeplugins.com/.nvmrc
@@ -116,7 +117,9 @@ jobs:
           for iteration in 1 2 3; do
             (
               cd baseline/awesomeclaudeplugins.com/ui
-              node --expose-gc "$GITHUB_WORKSPACE/candidate/awesomeclaudeplugins.com/ui/scripts/benchmark-catalog-memory.mjs" \
+              runtime=(bun)
+              if [[ -f ../.nvmrc ]]; then runtime=(node --expose-gc); fi
+              "${runtime[@]}" "$GITHUB_WORKSPACE/candidate/awesomeclaudeplugins.com/ui/scripts/benchmark-catalog-memory.mjs" \
                 --label main --out "$GITHUB_WORKSPACE/memory-results/main-$iteration.json"
             )
             (
@@ -163,7 +166,8 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           path: candidate
           persist-credentials: false
-      - name: Setup Node for the main baseline
+      - name: Setup Node for a legacy baseline
+        if: hashFiles('baseline/awesomeclaudeplugins.com/.nvmrc') != ''
         uses: actions/setup-node@395ad3262231945c25e8478fd5baf05154b1d79f # v6.1.0
         with:
           node-version-file: baseline/awesomeclaudeplugins.com/.nvmrc
@@ -181,7 +185,13 @@ jobs:
         uses: ./candidate/.github/actions/prepare-catalog-snapshots
       - name: Build baseline production Next.js
         working-directory: baseline/awesomeclaudeplugins.com
-        run: npm --prefix ui run build
+        shell: bash
+        run: |
+          if [[ -f .nvmrc ]]; then
+            npm --prefix ui run build
+          else
+            bun run build:ui
+          fi
         env:
           NEXT_TELEMETRY_DISABLED: '1'
           GITHUB_API_URL: http://127.0.0.1:3100
@@ -198,9 +208,11 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p coldstart-results
+          baseline_runtime=bun
+          if [[ -f baseline/awesomeclaudeplugins.com/.nvmrc ]]; then baseline_runtime=node; fi
           for first in api home search; do
             for iteration in 1 2 3; do
-              node candidate/awesomeclaudeplugins.com/ui/scripts/benchmark-catalog-coldstart.mjs \
+              "$baseline_runtime" candidate/awesomeclaudeplugins.com/ui/scripts/benchmark-catalog-coldstart.mjs \
                 --cwd baseline/awesomeclaudeplugins.com/ui --label baseline \
                 --first "$first" --out "coldstart-results/baseline-$first-$iteration.json"
               bun candidate/awesomeclaudeplugins.com/ui/scripts/benchmark-catalog-coldstart.mjs \

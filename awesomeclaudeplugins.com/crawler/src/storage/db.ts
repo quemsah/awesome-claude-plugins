@@ -59,10 +59,10 @@ export function openDatabase(
 
   const db = openSqliteDatabase(dbPath)
   try {
+    sqlitePragma(db, 'busy_timeout = 5000')
     sqlitePragma(db, 'journal_mode = WAL')
     sqlitePragma(db, 'synchronous = NORMAL')
     sqlitePragma(db, 'foreign_keys = ON')
-    sqlitePragma(db, 'busy_timeout = 5000')
     initializeSchema(db)
     return db
   } catch (error) {

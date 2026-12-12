@@ -13,10 +13,34 @@ import { listPublishable } from '../storage/repositories.js'
 import { beginRun, completeRun, failRun, getRun } from '../storage/runs.js'
 import { type CatalogReleasePointer, getArtifactPublication } from './artifactPublisher.js'
 import { type GitHubGit, GitHubGitConflictError, GitHubGitHttpError, GitHubGitTimeoutError, type GitSnapshotFiles } from './githubGit.js'
-import { PublicationError, prepareDraft, publishRun, readDraftSnapshot, resolveArtifactPaths } from './publishRun.js'
+import {
+  PublicationError,
+  prepareDraft as preparePublicationDraft,
+  publishRun as publishPublication,
+  readDraftSnapshot as readPublicationDraft,
+  resolveArtifactPaths,
+} from './publishRun.js'
+
+// Artifact tests supply their own temporary paths; legacy tests explicitly opt out.
+// This must work even when NODE_ENV is inherited as development or production.
+const legacyPaths = { artifactOutputPath: null, allowLegacyJsonPublication: true } as const
+
+function prepareDraft(db: Database, runId: string, now: Date, options?: Parameters<typeof preparePublicationDraft>[3]) {
+  return preparePublicationDraft(db, runId, now, options?.artifactOutputPath ? options : { ...legacyPaths, ...options })
+}
+
+function publishRun(db: Database, git: GitHubGit, runId: string, options?: Parameters<typeof publishPublication>[3]) {
+  return publishPublication(db, git, runId, options?.artifactOutputPath ? options : { ...legacyPaths, ...options })
+}
+
+function readDraftSnapshot(db: Database, runId: string) {
+  return readPublicationDraft(db, runId, legacyPaths)
+}
 
 const databases: Database[] = []
 const directories: string[] = []
+const realPointerPath = join(import.meta.dirname, '../../../ui/catalog-release.json')
+const initialPointer = existsSync(realPointerPath) ? readFileSync(realPointerPath, 'utf8') : null
 const timestamp = new Date('2025-07-02T12:30:00.000Z')
 const sha = (id: number) => id.toString(16).padStart(40, '0')
 
@@ -50,6 +74,7 @@ function requiredPendingCommit(db: Database, runId: string): string {
 afterEach(() => {
   for (const db of databases.splice(0)) db.close(true)
   for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true })
+  expect(existsSync(realPointerPath) ? readFileSync(realPointerPath, 'utf8') : null).toBe(initialPointer)
 })
 
 class Branch implements GitHubGit {
