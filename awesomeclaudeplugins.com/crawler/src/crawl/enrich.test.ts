@@ -3505,3 +3505,83 @@ it('retries a transient GraphQL fallback marketplace after the initial pass', as
   expect(db.prepare('SELECT plugins_count FROM repositories WHERE id = ?').get(id)).toEqual({ plugins_count: 1 })
   expect(log).toHaveBeenCalledWith(expect.objectContaining({ event: 'crawl.retry_queue_completed', queued: 1 }))
 })
+
+it.each([
+  [null, 'connection lost', 'network'],
+  [503, 'unavailable', 'server_5xx'],
+  [429, 'rate limited', 'secondary_rate_limit'],
+  [200, 'GitHub response body read failed', 'body_read'],
+  [200, 'Marketplace parser failure', 'parser_internal'],
+  [200, 'unexpected response', 'invalid_response'],
+] as const)('retries a legacy marketplace response with status %s and reason %s', async (status, reason, retryReason) => {
+  const db = database()
+  const id = upsertDiscovery(db, 'https://github.com/team/repo', null)
+  const getMarketplace = vi.fn<GitHubReader['getMarketplace']>()
+  getMarketplace.mockResolvedValueOnce({ kind: 'temporary-error', status, reason, retryCount: 0, retryable: true })
+  getMarketplace.mockResolvedValueOnce({ kind: 'found', data: { plugins: [1, 2] } })
+  const noteRetry = vi.fn()
+  const client = { ...reader(undefined, getMarketplace), noteRetry }
+  const counts = await enrichRepositories(db, client, 'crawl-1')
+  expect(counts).toMatchObject({ conclusive: 1, newReady: 1 })
+  expect(getMarketplace).toHaveBeenCalledTimes(2)
+  expect(noteRetry).toHaveBeenCalledWith('core', retryReason, 0)
+  expect(db.prepare('SELECT plugins_count FROM repositories WHERE id = ?').get(id)).toEqual({ plugins_count: 2 })
+})
+
+it('logs a fatal legacy marketplace request without publishing partial metadata', async () => {
+  const db = database()
+  const id = upsertDiscovery(db, 'https://github.com/team/repo', null)
+  const client = reader(undefined, async () => {
+    throw new GitHubFatalError('bad credentials', 401)
+  })
+  const log = vi.fn()
+  await expect(enrichRepositories(db, client, 'crawl-1', undefined, undefined, log)).rejects.toBeInstanceOf(GitHubFatalError)
+  expect(log).toHaveBeenCalledWith(
+    expect.objectContaining({ event: 'crawl.request_failed', request: 'GET /repos/team/repo/contents/.claude-plugin/marketplace.json', status: 401 }),
+  )
+  expect(db.prepare('SELECT owner FROM repositories WHERE id = ?').get(id)).toEqual({ owner: null })
+})
+
+it.each(['rest', 'graphql'] as const)('does not trust an unexpected 304 with a corrupt cached summary via %s', async (transport) => {
+  const db = database()
+  const nodeId = 'node-corrupt-summary'
+  const id = upsertDiscovery(db, 'https://github.com/team/repo', null, undefined, nodeId)
+  ready(db, id)
+  db.prepare('UPDATE repositories SET plugins_json = ?, marketplace_parser_version = ? WHERE id = ?').run(
+    'invalid-json',
+    MARKETPLACE_PARSER_VERSION,
+    id,
+  )
+  const getMarketplace = vi.fn(async () => ({ kind: 'not-modified' as const }))
+  const client = transport === 'graphql' ? graphQLFallbackReader(nodeId, getMarketplace) : reader(undefined, getMarketplace)
+  await enrichRepositories(db, client, 'crawl-1')
+  expect(getMarketplace).toHaveBeenCalledTimes(1)
+  expect(listRunErrors(db, 'crawl-1')).toContainEqual(
+    expect.objectContaining({ category: 'marketplace_not_modified_without_valid_summary' }),
+  )
+  expect(db.prepare('SELECT plugins_count FROM repositories WHERE id = ?').get(id)).toEqual({ plugins_count: 3 })
+})
+
+it('reports invalid marketplace content returned by REST after GraphQL metadata', async () => {
+  const db = database()
+  const nodeId = 'node-invalid-rest'
+  const id = upsertDiscovery(db, 'https://github.com/team/repo', null, undefined, nodeId)
+  ready(db, id)
+  const client = graphQLFallbackReader(nodeId, async () => ({
+    kind: 'invalid-content',
+    failure: 'invalid-json',
+    status: 200,
+    reason: 'invalid JSON',
+    retryCount: 0,
+  }))
+  const counts = await enrichRepositories(db, client, 'crawl-1')
+  expect(counts).toMatchObject({ unchangedOnError: 1, warnings: 1 })
+  expect(db.prepare('SELECT plugins_count FROM repositories WHERE id = ?').get(id)).toEqual({ plugins_count: 3 })
+})
+
+it('rejects invalid candidate limits before starting enrichment', async () => {
+  const db = database()
+  const client = reader()
+  await expect(enrichRepositories(db, client, 'crawl-1', undefined, undefined, undefined, -1)).rejects.toThrow('maxPendingCandidates')
+  await expect(enrichRepositories(db, client, 'crawl-1', undefined, undefined, undefined, 0, 1.5)).rejects.toThrow('maxReadyRefreshCandidates')
+})
