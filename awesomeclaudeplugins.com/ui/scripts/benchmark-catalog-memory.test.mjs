@@ -18,7 +18,6 @@ function compare({
   candidateWarm = 100,
   baselinePeak = 100,
   candidatePeak = 100,
-  extraArgs = [],
 } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'catalog-memory-gate-'))
   const report = (beforeImport, afterImport, afterQueries, peakRssMiB) => ({
@@ -36,7 +35,7 @@ function compare({
   writeFileSync(candidatePath, JSON.stringify(report(candidateBefore, candidateImport, candidateWarm, candidatePeak)))
   const childEnv = { ...process.env }
   delete childEnv.GITHUB_STEP_SUMMARY
-  const result = spawnSync(process.execPath, [script, '--baseline', basePath, '--candidate', candidatePath, ...extraArgs], {
+  const result = spawnSync(process.execPath, [script, '--baseline', basePath, '--candidate', candidatePath], {
     encoding: 'utf8',
     env: childEnv,
   })
@@ -100,14 +99,4 @@ test('regular comparisons also cap initialization and peak RSS growth at 10%', (
   const peakResult = compare({ baselineImport: 100, candidateImport: 100, baselinePeak: 100, candidatePeak: 111 })
   assert.notEqual(peakResult.status, 0)
   assert.ok(peakResult.stderr.includes('Peak RSS regression exceeds 10%'))
-})
-
-test('migration comparisons still require at least 10% lower import RSS', () => {
-  const result = compare({
-    baselineImport: 100,
-    candidateImport: 96,
-    extraArgs: ['--require-import-improvement'],
-  })
-  assert.notEqual(result.status, 0)
-  assert.ok(result.stderr.includes('Migration must reduce catalog initialization RSS at least 10%'))
 })

@@ -4,18 +4,15 @@ import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 
-// Run the main baseline with node --expose-gc and the candidate with Bun.
 const { values } = parseArgs({
   options: {
     label: { type: 'string' },
     out: { type: 'string' },
     baseline: { type: 'string' },
     candidate: { type: 'string' },
-    'require-import-improvement': { type: 'boolean', default: false },
   },
 })
 const mib = 1024 * 1024
-const runtime = typeof Bun === 'undefined' ? { name: 'node', version: process.version } : { name: 'bun', version: Bun.version }
 const round = (n) => Math.round(n * 100) / 100
 const median = (a) => {
   const b = [...a].sort((x, y) => x - y)
@@ -68,8 +65,7 @@ if (values.baseline || values.candidate) {
   )
   const output = md.join('\n')
   process.stdout.write(`${output}\n`)
-  // Regular changes may not regress any measured RSS by more than 10%. The
-  // dedicated migration A/B can additionally require the original import win.
+  // Changes may not regress any measured RSS by more than 10%.
   // Compare the incremental catalog footprint, not process RSS accumulated before import.
   const baselineImport = median(base.map(stageDelta('afterImport', 'beforeImport')))
   const candidateImport = median(pr.map(stageDelta('afterImport', 'beforeImport')))
@@ -80,21 +76,12 @@ if (values.baseline || values.candidate) {
   assert(candidateImport <= baselineImport * 1.1, 'Catalog initialization RSS regression exceeds 10%')
   assert(candidateWarm <= baselineWarm * 1.1, 'Warm search RSS regression exceeds 10%')
   assert(candidatePeak <= baselinePeak * 1.1, 'Peak RSS regression exceeds 10%')
-  if (values['require-import-improvement']) {
-    assert(candidateImport <= baselineImport * 0.9, 'Migration must reduce catalog initialization RSS at least 10%')
-  }
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${output}\n`)
 } else {
   assert(values.label && values.out, 'Provide --label and --out')
   const collect = () => {
-    if (runtime.name === 'bun') {
-      Bun.gc(true)
-      Bun.gc(true)
-    } else {
-      assert(typeof global.gc === 'function', 'Run the main baseline with node --expose-gc')
-      global.gc()
-      global.gc()
-    }
+    Bun.gc(true)
+    Bun.gc(true)
     const m = process.memoryUsage()
     const peak = process.resourceUsage().maxRSS
     return {
@@ -129,8 +116,8 @@ if (values.baseline || values.candidate) {
   const report = {
     label: values.label,
     date: new Date().toISOString(),
-    runtime: runtime.name,
-    runtimeVersion: runtime.version,
+    runtime: 'bun',
+    runtimeVersion: Bun.version,
     platform: process.platform,
     catalogSize,
     firstResultTotal,
