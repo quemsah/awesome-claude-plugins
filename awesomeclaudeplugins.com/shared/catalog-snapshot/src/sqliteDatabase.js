@@ -43,7 +43,7 @@ function wrapStatement(statement, hasInitialBindings = false) {
       if (typeof value !== 'function') return value
       if (typeof property !== 'string' || !bindingMethods.has(property)) return value.bind(target)
 
-      /** @param {...unknown} bindings */
+      /** @param {unknown[]} bindings */
       return (...bindings) => {
         if (bindings.length > 0 || !statementsWithBindings.has(target)) {
           assertPositionalBindingCount(target, bindings)
