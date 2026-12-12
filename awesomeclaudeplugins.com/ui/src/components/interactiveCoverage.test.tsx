@@ -382,9 +382,7 @@ it('copies verified install commands and refuses unverified names', async () => 
 
 it('focuses search from a fragment and applies typed text to the catalog and address bar', async () => {
   window.history.replaceState(null, '', '/#search')
-  const fetchMock = spyOn(globalThis, 'fetch').mockResolvedValue(
-    Response.json({ repos: [], total: 0, pluginsCount: 0, hasMore: false })
-  )
+  const fetchMock = spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ repos: [], total: 0, pluginsCount: 0, hasMore: false }))
   await render(searchPage(1))
   const input = host.querySelector<HTMLInputElement>('#search')
   if (!input) throw new Error('Missing search field')
