@@ -10,6 +10,7 @@ import type { Repo } from '../schemas/repo.schema.ts'
 
 let createRoot: typeof import('react-dom/client').createRoot
 let SearchPage: typeof import('./search/SearchPage.tsx').SearchPage
+let InfiniteRepoGrid: typeof import('./search/InfiniteRepoGrid.tsx').InfiniteRepoGrid
 let RepoPageClient: typeof import('./repo/RepoPageClient.tsx').RepoPageClient
 let host: HTMLDivElement
 let root: Root
@@ -40,6 +41,7 @@ beforeAll(async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
   ;({ createRoot } = await import('react-dom/client'))
   ;({ SearchPage } = await import('./search/SearchPage.tsx'))
+  ;({ InfiniteRepoGrid } = await import('./search/InfiniteRepoGrid.tsx'))
   ;({ RepoPageClient } = await import('./repo/RepoPageClient.tsx'))
 })
 
@@ -216,4 +218,113 @@ it('aborts pending live and manifest requests on unmount', async () => {
   expect(signals).toHaveLength(2)
   await act(async () => root.render(null))
   expect(signals.every((signal) => signal.aborted)).toBe(true)
+})
+
+it('restores a saved catalog scroll position after filling the next page', async () => {
+  window.sessionStorage.setItem('catalog-scroll-positions', JSON.stringify({ '/': 1200 }))
+  const scroll = spyOn(window, 'scrollTo')
+  const fetchMock = spyOn(globalThis, 'fetch').mockResolvedValue(
+    Response.json({ repos: [second], total: 2, pluginsCount: 2, hasMore: false })
+  )
+  await render(searchPage())
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+  expect(String(fetchMock.mock.calls[0]?.[0])).toContain('page=1')
+  expect(host.textContent).toContain('Second plugin')
+  expect(scroll).toHaveBeenCalledWith(0, 1200)
+  expect(JSON.parse(window.sessionStorage.getItem('catalog-scroll-positions') ?? '{}')).not.toHaveProperty('/')
+})
+
+it('cancels a superseded append and ignores the stale response', async () => {
+  let finishAppend: (response: Response) => void = () => {}
+  let appendSignal: AbortSignal | undefined
+  const fetchMock = mockFetch(async (input, init) => {
+    if (String(input).includes('page=1')) {
+      appendSignal = init?.signal ?? undefined
+      return new Promise<Response>((resolve) => {
+        finishAppend = resolve
+      })
+    }
+    return Response.json({ repos: [], total: 0, pluginsCount: 0, hasMore: false })
+  })
+  await render(searchPage())
+  await click('Load more')
+  await render(searchPage(), 'q=new-search')
+  expect(appendSignal?.aborted).toBe(true)
+  await act(async () => finishAppend(Response.json({ repos: [second], total: 2, pluginsCount: 2, hasMore: false })))
+  expect(host.textContent).toContain('No repositories match your search')
+  expect(host.textContent).not.toContain('Second plugin')
+  expect(fetchMock).toHaveBeenCalledTimes(2)
+})
+
+it('persists scroll on link navigation without letting a local search debounce override it', async () => {
+  await render(searchPage())
+  const anchor = document.createElement('a')
+  anchor.href = '/team/first'
+  anchor.addEventListener('click', (event) => event.preventDefault())
+  host.append(anchor)
+  window.scrollTo(0, 270)
+  await act(async () => anchor.click())
+  expect(JSON.parse(window.sessionStorage.getItem('catalog-scroll-positions') ?? '{}')).toHaveProperty('/', 270)
+  anchor.remove()
+})
+
+it('rearms intersection pagination only after scrolling beyond a settled load', async () => {
+  const NativeObserver = globalThis.IntersectionObserver
+  let intersect = () => {}
+  class TestObserver extends NativeObserver {
+    constructor(callback: IntersectionObserverCallback, options?: IntersectionObserverInit) {
+      super(callback, options)
+      intersect = () => callback([{ isIntersecting: true } as IntersectionObserverEntry], this)
+    }
+  }
+  globalThis.IntersectionObserver = TestObserver
+  const loadMore = mock(() => {})
+  const clock = spyOn(Date, 'now').mockReturnValue(10_000)
+  const grid = (pendingLoad: 'append' | 'replace' | null, items: Repo[] = [first], replaceCompletion = 0) => (
+    <InfiniteRepoGrid hasMore items={items} onLoadMore={loadMore} pendingLoad={pendingLoad} replaceCompletion={replaceCompletion} />
+  )
+  try {
+    await render(grid(null))
+    await act(async () => {
+      intersect()
+      intersect()
+    })
+    expect(loadMore).toHaveBeenCalledTimes(1)
+    await render(grid('append'))
+    await render(grid(null, [first, second]))
+    await act(async () => intersect())
+    expect(loadMore).toHaveBeenCalledTimes(1)
+    expect(host.textContent).toContain('Loaded 1 more repositories.')
+    const footer = host.querySelector('button')?.parentElement
+    const loadButton = [...host.querySelectorAll('button')].find((button) => button.textContent === 'Load more')
+    const target = loadButton?.parentElement ?? footer
+    if (!target) throw new Error('Missing pagination target')
+    spyOn(target, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 100, 100))
+    clock.mockReturnValue(11_000)
+    await act(async () => {
+      window.scrollTo(0, 100)
+      window.dispatchEvent(new Event('scroll'))
+    })
+    expect(loadMore).toHaveBeenCalledTimes(2)
+    await render(grid('replace', [first, second]))
+    await render(grid(null, [second], 1))
+    expect(host.textContent).toContain('Repository results updated.')
+  } finally {
+    globalThis.IntersectionObserver = NativeObserver
+  }
+})
+
+it('shows invalid manifest entries while keeping valid plugins available', async () => {
+  mockFetch(async (input) =>
+    String(input).includes('api.github.com')
+      ? Response.json(snapshot)
+      : Response.json({
+          name: 'catalog',
+          owner: { name: 'team' },
+          plugins: [{ name: 'reviewer', source: './reviewer' }, { name: '', source: './invalid' }],
+        })
+  )
+  await render(repoPage())
+  expect(host.textContent).toContain('reviewer')
+  expect(host.textContent).toContain('1 invalid plugin entry was skipped.')
 })
