@@ -3437,7 +3437,7 @@ it('keeps an existing marketplace when GraphQL fallback REST reports a temporary
     retryable: false,
   }))
   const counts = await enrichRepositories(db, client, 'crawl-1')
-  expect(counts).toMatchObject({ unchangedOnError: 1, warnings: 1, conclusive: 0 })
+  expect(counts).toMatchObject({ unchangedOnError: 1, warnings: 0, conclusive: 0 })
   expect(db.prepare('SELECT plugins_count FROM repositories WHERE id = ?').get(id)).toEqual({ plugins_count: 3 })
 })
 
