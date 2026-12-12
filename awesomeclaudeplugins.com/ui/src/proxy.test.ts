@@ -1,10 +1,12 @@
-import { describe, expect, it } from 'bun:test'
+import { afterAll, describe, expect, it } from 'bun:test'
 import { NextRequest } from 'next/server'
 
-import { REPO_PAGES_ENDING_IN_MD } from './lib/markdownPaths.ts'
+import { closeMarkdownPathDatabase, REPO_PAGES_ENDING_IN_MD } from './lib/markdownPaths.ts'
 import { proxy } from './proxy.ts'
 
 const ORIGIN = 'https://awesomeclaudeplugins.com'
+
+afterAll(closeMarkdownPathDatabase)
 
 function responseFor(pathname: string, accept?: string) {
   return proxy(

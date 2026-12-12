@@ -1,8 +1,11 @@
-import { describe, expect, it, setDefaultTimeout } from 'bun:test'
+import { afterAll, describe, expect, it, setDefaultTimeout } from 'bun:test'
 import { searchCatalogRepos } from '../../../lib/catalog.ts'
 import { CATALOG_PAGE_SIZE } from '../../../lib/catalogPagination.ts'
 import { MAX_QUERY_LENGTH } from '../../../lib/searchQuery.ts'
+import { sqliteCloseCatalog } from '../../../lib/sqliteCatalogStore.ts'
 import { GET } from './route.ts'
+
+afterAll(sqliteCloseCatalog)
 
 type CatalogPayload = {
   hasMore: boolean

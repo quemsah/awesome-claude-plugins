@@ -3,7 +3,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
 import type { Repo } from '../schemas/repo.schema.ts'
 import { type CatalogRepo, compareCatalogRepos, findCatalogRepo, searchCatalogRepos } from './catalog.ts'
-import { isRepoPageEndingInMd } from './markdownPaths.ts'
+import { closeMarkdownPathDatabase, isRepoPageEndingInMd } from './markdownPaths.ts'
 import { getSqliteReader, sqliteCloseCatalog, sqliteGetCatalogMetadata } from './sqliteCatalogStore.ts'
 
 const WHITESPACE_REGEX = /\s+/
@@ -58,7 +58,11 @@ describe('SQLite catalog migration regression and equivalence gate', () => {
   })
 
   afterAll(() => {
-    sqliteCloseCatalog()
+    try {
+      sqliteCloseCatalog()
+    } finally {
+      closeMarkdownPathDatabase()
+    }
   })
 
   it('loads published records into reader', () => {

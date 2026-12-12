@@ -1,8 +1,17 @@
-import { describe, expect, it } from 'bun:test'
+import { afterAll, describe, expect, it } from 'bun:test'
 import { getCatalogRepos } from './catalog.ts'
-import { isRepoPageEndingInMd, REPO_PAGES_ENDING_IN_MD } from './markdownPaths.ts'
+import { closeMarkdownPathDatabase, isRepoPageEndingInMd, REPO_PAGES_ENDING_IN_MD } from './markdownPaths.ts'
+import { sqliteCloseCatalog } from './sqliteCatalogStore.ts'
 
 const MARKDOWN_EXTENSION = /\.md$/i
+
+afterAll(() => {
+  try {
+    sqliteCloseCatalog()
+  } finally {
+    closeMarkdownPathDatabase()
+  }
+})
 
 function catalogPaths(): string[] {
   return getCatalogRepos().map((repo) => `${repo.owner}/${repo.repo_name}`)

@@ -1,6 +1,6 @@
 /** biome-ignore-all lint/style/useNamingConvention: Fixture mirrors catalog field names. */
 
-import { describe, expect, it } from 'bun:test'
+import { afterAll, describe, expect, it } from 'bun:test'
 
 const fixtureRepos = [
   {
@@ -52,16 +52,19 @@ const fixtureRepos = [
   })),
 ]
 
-import { existsSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { SnapshotInput } from '@awesome-claude-plugins/catalog-snapshot'
 import { buildPublicCatalog } from '@awesome-claude-plugins/catalog-snapshot/build'
 
-const fixtureDbPath = join(tmpdir(), 'bun-test-plugin-search-fixture.sqlite')
-const fixtureManifestPath = join(tmpdir(), 'bun-test-plugin-search-fixture.manifest.json')
+const fixtureDirectory = mkdtempSync(join(tmpdir(), 'bun-test-plugin-search-fixture-'))
+const fixtureDbPath = join(fixtureDirectory, 'catalog.sqlite')
+const fixtureManifestPath = join(fixtureDirectory, 'catalog.manifest.json')
+const previousSqlitePath = process.env.CATALOG_SQLITE_PATH
+const previousManifestPath = process.env.CATALOG_MANIFEST_PATH
 
-if (!(existsSync(fixtureDbPath) && existsSync(fixtureManifestPath))) {
+try {
   const manifest = buildPublicCatalog(
     {
       records: fixtureRepos as unknown as SnapshotInput['records'],
@@ -71,10 +74,27 @@ if (!(existsSync(fixtureDbPath) && existsSync(fixtureManifestPath))) {
     fixtureDbPath
   )
   writeFileSync(fixtureManifestPath, JSON.stringify(manifest, null, 2), 'utf8')
+} catch (error) {
+  rmSync(fixtureDirectory, { recursive: true, force: true })
+  throw error
 }
 
 process.env.CATALOG_SQLITE_PATH = fixtureDbPath
 process.env.CATALOG_MANIFEST_PATH = fixtureManifestPath
+
+import { sqliteCloseCatalog } from '../../../lib/sqliteCatalogStore.ts'
+
+afterAll(() => {
+  try {
+    sqliteCloseCatalog()
+  } finally {
+    if (previousSqlitePath === undefined) delete process.env.CATALOG_SQLITE_PATH
+    else process.env.CATALOG_SQLITE_PATH = previousSqlitePath
+    if (previousManifestPath === undefined) delete process.env.CATALOG_MANIFEST_PATH
+    else process.env.CATALOG_MANIFEST_PATH = previousManifestPath
+    rmSync(fixtureDirectory, { recursive: true, force: true })
+  }
+})
 
 import { searchCatalogRepos } from '../../../lib/catalog.ts'
 import { GET } from './route.ts'
