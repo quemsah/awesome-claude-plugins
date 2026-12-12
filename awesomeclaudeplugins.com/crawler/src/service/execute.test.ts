@@ -787,3 +787,26 @@ it('records a publication failure after the crawl draft is complete', async () =
     db.close(true)
   }
 })
+
+it('persists a post-crawl reporting failure without discarding the prepared draft', async () => {
+  const db = await dbFixture()
+  const notify = notifier()
+  const rateBuckets = vi.fn(() => ({
+    code_search: { requests: 2, waitMs: 0, lastRemaining: 8 },
+    core: { requests: 9, waitMs: 0, lastRemaining: 4900 },
+  }))
+  rateBuckets.mockImplementationOnce(() => {
+    throw new Error('report unavailable')
+  })
+  try {
+    await expect(
+      executeCrawl(db, reader, 'report-failure', { now, ranges: range, dryRun: true, notifier: notify, rateBuckets }),
+    ).rejects.toThrow('report unavailable')
+    expect(getRun(db, 'report-failure')).toMatchObject({ status: 'completed' })
+    expect(listRunErrors(db, 'report-failure')).toContainEqual(expect.objectContaining({ phase: 'publish' }))
+    expect(notify.notifyFailure).toHaveBeenCalledTimes(1)
+    expect(notify.notifyDryRun).not.toHaveBeenCalled()
+  } finally {
+    db.close(true)
+  }
+})
