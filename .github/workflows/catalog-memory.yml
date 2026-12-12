@@ -50,7 +50,7 @@ jobs:
           persist-credentials: false
       - name: Setup Node for a legacy baseline
         if: hashFiles('baseline/awesomeclaudeplugins.com/.nvmrc') != ''
-        uses: actions/setup-node@395ad3262231945c25e8478fd5baf05154b1d79f # v6.1.0
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version-file: baseline/awesomeclaudeplugins.com/.nvmrc
       - name: Setup Bun
@@ -168,7 +168,7 @@ jobs:
           persist-credentials: false
       - name: Setup Node for a legacy baseline
         if: hashFiles('baseline/awesomeclaudeplugins.com/.nvmrc') != ''
-        uses: actions/setup-node@395ad3262231945c25e8478fd5baf05154b1d79f # v6.1.0
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version-file: baseline/awesomeclaudeplugins.com/.nvmrc
       - name: Setup Bun
