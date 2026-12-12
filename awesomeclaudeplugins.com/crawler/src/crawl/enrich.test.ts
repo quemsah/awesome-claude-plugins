@@ -319,6 +319,7 @@ it('pages by id after deleting blank and 404 rows, visiting newly discovered ids
     pendingQueueSelected: 54,
     pendingQueueAfter: 0,
     oldestPendingCreatedAt: null,
+    pendingQueueHealth: { blockedCooldown: 0, knownInvalidMarketplace: 0, oldestActiveCandidates: [] },
     knownInvalidSkipped: 0,
   })
   expect(seen).toHaveLength(52)
@@ -3008,7 +3009,42 @@ it('skips enrichment of a blocked repository within the 7-day TTL without queryi
 
   expect(getRepository).not.toHaveBeenCalled()
   expect(getMarketplace).not.toHaveBeenCalled()
-  expect(counts).toMatchObject({ unchangedOnError: 1, updated: 0, warnings: 0 })
+  expect(counts).toMatchObject({
+    unchangedOnError: 1,
+    updated: 0,
+    warnings: 0,
+    pendingQueueBefore: 0,
+    pendingQueueSelected: 0,
+    pendingQueueAfter: 0,
+    oldestPendingCreatedAt: null,
+    pendingQueueHealth: { blockedCooldown: 1, oldestActiveCandidates: [] },
+  })
+})
+
+it('does not spend a pending slot on blocked identities or their aliases', async () => {
+  const db = database()
+  const at = '2026-11-05T12:00:00.000Z'
+  const blockedId = upsertDiscovery(db, 'https://github.com/team/blocked', null)
+  const aliasId = upsertDiscovery(db, 'https://github.com/team/alias', null)
+  const healthyId = upsertDiscovery(db, 'https://github.com/team/healthy', null)
+  db.prepare('UPDATE repositories SET github_node_id = ? WHERE id IN (?, ?)').run('blocked-node', blockedId, aliasId)
+  db.prepare('UPDATE repositories SET blocked_at = ? WHERE id = ?').run('2026-11-04T12:00:00.000Z', blockedId)
+  const getRepository = vi.fn(async (owner: string, name: string) => ({
+    kind: 'found' as const,
+    data: githubRepo(owner, name),
+  }))
+  const api = reader(getRepository, async () => ({ kind: 'found', data: { plugins: [] } }))
+  const counts = await enrichRepositories(db, api, 'crawl-1', undefined, () => at, undefined, 1)
+
+  expect(getRepository).toHaveBeenCalledTimes(1)
+  expect(getRepository).toHaveBeenCalledWith('team', 'healthy', undefined, { maxAttempts: 1 })
+  expect(db.prepare('SELECT plugins_count FROM repositories WHERE id = ?').get(healthyId)).toEqual({ plugins_count: 0 })
+  expect(counts).toMatchObject({
+    pendingQueueBefore: 1,
+    pendingQueueSelected: 1,
+    pendingQueueAfter: 0,
+    pendingQueueHealth: { blockedCooldown: 2, oldestActiveCandidates: [] },
+  })
 })
 
 it('re-enriches a blocked repository after the 7-day TTL and clears blocked state on success', async () => {
