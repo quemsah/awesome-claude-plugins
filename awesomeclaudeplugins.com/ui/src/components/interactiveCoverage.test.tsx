@@ -370,7 +370,7 @@ it('copies verified install commands and refuses unverified names', async () => 
   expect(write).not.toHaveBeenCalled()
   await render(<Install verified />)
   await click('Copy')
-  expect(write).toHaveBeenCalledWith('/plugin install reviewer@catalog --marketplace team/first')
+  expect(write).toHaveBeenCalledWith('/plugin install reviewer --marketplace team/first')
   expect(host.textContent).toContain('Copied')
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 2100))
