@@ -32,7 +32,7 @@ const groups = {
 
 const selectedGroups = requestedGroups.length ? requestedGroups : Object.keys(groups)
 for (const group of selectedGroups) {
-  if (!(group in groups)) {
+  if (!Object.hasOwn(groups, group)) {
     console.error(`Unknown test group: ${group}. Use unit, catalog-data, or scripts.`)
     process.exit(2)
   }
