@@ -24,7 +24,7 @@ describe('resolveStatsDisplay', () => {
     expect(view.isEmptyRange).toBe(true)
     // The counter must never collapse to 0 while historical data exists.
     expect(view.displayStats).toHaveLength(2)
-    expect(view.displayStats[view.displayStats.length - 1].size).toBe(38120)
+    expect(view.displayStats.at(-1)?.size).toBe(38120)
   })
 
   it('keeps a window that contains at least one snapshot', () => {
@@ -37,7 +37,7 @@ describe('resolveStatsDisplay', () => {
 
     expect(view.isEmptyRange).toBe(false)
     expect(view.displayStats).toHaveLength(1)
-    expect(view.displayStats[0].size).toBe(40210)
+    expect(view.displayStats.at(0)?.size).toBe(40210)
   })
 
   it('returns the full series untouched for the all-time range', () => {

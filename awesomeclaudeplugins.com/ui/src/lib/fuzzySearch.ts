@@ -126,7 +126,16 @@ export function createCatalogSearchIndex(repos: readonly Repo[]): CatalogSearchI
         counts.total > offset
           ? (pages.get(sort)?.all(expression, Math.min(offset + pageSize, counts.total) - 1, expression, pageSize, offset) ?? [])
           : []
-      return { ...counts, matches: rows.map((row) => ({ item: repos[row.id], score: row.score })) }
+      return {
+        ...counts,
+        matches: rows.map((row) => {
+          const item = repos[row.id]
+          if (!item) {
+            throw new Error(`Catalog search index row ${row.id} has no corresponding repository`)
+          }
+          return { item, score: row.score }
+        }),
+      }
     },
   }
   indexes.set(repos, index)

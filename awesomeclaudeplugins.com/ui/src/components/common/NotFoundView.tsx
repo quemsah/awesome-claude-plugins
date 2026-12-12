@@ -18,10 +18,11 @@ interface MissingRepository {
 
 function getMissingRepository(pathname: string): MissingRepository | null {
   const segments = pathname.split('/').filter(Boolean)
-  if (segments.length !== 2 || ['stats', 'about', 'privacy'].includes(segments[0])) return null
-  if (!segments.every(isGitHubSegment)) return null
+  const [owner, repoName] = segments
+  if (segments.length !== 2 || !owner || !repoName || ['stats', 'about', 'privacy'].includes(owner)) return null
+  if (!(isGitHubSegment(owner) && isGitHubSegment(repoName))) return null
 
-  return { owner: segments[0], repoName: segments[1] }
+  return { owner, repoName }
 }
 
 function NotFoundHeading({ isRepository }: { isRepository: boolean }) {
