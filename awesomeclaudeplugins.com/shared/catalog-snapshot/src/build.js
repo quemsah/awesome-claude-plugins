@@ -348,6 +348,15 @@ function extractRepoRowParams(parsed, sourceOrder, isCanonical, canonicalKey, re
   ]
 }
 
+function ensureUniqueMarkdownPath(seenCanonicalKeys, canonicalKey) {
+  const conflictingKey = canonicalKey.endsWith('.md') ? canonicalKey.slice(0, -3) : `${canonicalKey}.md`
+  if (seenCanonicalKeys.has(conflictingKey)) {
+    throw new MarkdownPathCollisionError(
+      `Markdown path collision detected: "${canonicalKey}" conflicts with canonical repository "${conflictingKey}"`
+    )
+  }
+}
+
 function populateRepositories(db, records, hasher) {
   const insertRepo = db.prepare(`
     INSERT INTO repositories (
@@ -381,21 +390,7 @@ function populateRepositories(db, records, hasher) {
 
       let isCanonical = 0
       if (!seenCanonicalKeys.has(canonicalKey)) {
-        if (canonicalKey.endsWith('.md')) {
-          const baseKey = canonicalKey.slice(0, -3)
-          if (seenCanonicalKeys.has(baseKey)) {
-            throw new MarkdownPathCollisionError(
-              `Markdown path collision detected: "${canonicalKey}" conflicts with canonical repository "${baseKey}"`
-            )
-          }
-        } else {
-          const mdKey = `${canonicalKey}.md`
-          if (seenCanonicalKeys.has(mdKey)) {
-            throw new MarkdownPathCollisionError(
-              `Markdown path collision detected: "${canonicalKey}" conflicts with canonical repository "${mdKey}"`
-            )
-          }
-        }
+        ensureUniqueMarkdownPath(seenCanonicalKeys, canonicalKey)
         seenCanonicalKeys.add(canonicalKey)
         isCanonical = 1
         canonicalCount++

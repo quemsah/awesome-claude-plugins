@@ -22,17 +22,16 @@ test('a stale pagination callback cannot preempt a replacement before pending lo
       const requestUrl = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
       const url = new URL(requestUrl, window.location.href)
 
-      if (url.pathname === '/api/catalog') {
-        probe.calls.push(url.search)
+      if (url.pathname !== '/api/catalog') return nativeFetch(input, init)
+      probe.calls.push(url.search)
 
-        if (!probe.staleCallbackInvoked && url.searchParams.get('q') === 'hello' && url.searchParams.get('page') === '0') {
-          const loadMoreButton = document.querySelector<HTMLButtonElement>('#repo-results > div > button')
-          if (loadMoreButton === null || loadMoreButton.disabled) {
-            throw new Error('Expected enabled pagination button to be available')
-          }
-          loadMoreButton.click()
-          probe.staleCallbackInvoked = true
+      if (!probe.staleCallbackInvoked && url.searchParams.get('q') === 'hello' && url.searchParams.get('page') === '0') {
+        const loadMoreButton = document.querySelector<HTMLButtonElement>('#repo-results > div > button')
+        if (loadMoreButton === null || loadMoreButton.disabled) {
+          throw new Error('Expected enabled pagination button to be available')
         }
+        loadMoreButton.click()
+        probe.staleCallbackInvoked = true
       }
 
       return nativeFetch(input, init)

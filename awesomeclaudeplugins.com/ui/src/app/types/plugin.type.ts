@@ -242,7 +242,9 @@ export const MarketplacePluginsSchema: z.ZodMiniType<MarketplacePluginsResult> =
     })
     return result
   }
-  value.plugins.forEach((entry, index) => collectMarketplacePlugin(result, entry, index))
+  value.plugins.forEach((entry, index) => {
+    collectMarketplacePlugin(result, entry, index)
+  })
   return result
 })
 
