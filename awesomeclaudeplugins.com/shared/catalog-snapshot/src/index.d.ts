@@ -53,7 +53,7 @@ export type CatalogMetadata = {
   generator_version: string
   snapshot_id: string
   catalog_fingerprint: string
-  artifact_sha256?: string
+  artifact_sha256?: string | undefined
   created_at: string
   record_count: number
   canonical_count: number
@@ -63,7 +63,7 @@ export type CatalogMetadata = {
     commit?: string
     runId?: string
     source?: string
-  }
+  } | undefined
 }
 
 export type SnapshotInput = {
@@ -75,7 +75,7 @@ export type SnapshotInput = {
     commit?: string
     runId?: string
     source?: string
-  }
+  } | undefined
 }
 
 export type SnapshotManifest = {
@@ -94,7 +94,7 @@ export type SnapshotManifest = {
     commit?: string
     runId?: string
     source?: string
-  }
+  } | undefined
 }
 
 export type ExpectedSnapshot = {

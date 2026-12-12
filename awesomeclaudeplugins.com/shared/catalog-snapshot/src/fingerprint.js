@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 /**
  * Streaming SHA-256 calculator matching legacy JSON.stringify(records) byte-for-byte.
  * Compatible with array-of-objects streaming and pre-serialized JSON strings.
+ * @returns {import('./fingerprint.d.ts').CatalogFingerprintHasher}
  */
 export function createCatalogFingerprintHasher() {
   const hash = createHash('sha256')
