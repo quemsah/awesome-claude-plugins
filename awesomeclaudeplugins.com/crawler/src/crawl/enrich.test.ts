@@ -3389,9 +3389,7 @@ it.each(['metadata', 'blob', 'rest'] as const)('reports fatal GraphQL enrichment
   if (boundary === 'blob') client.getMarketplaceBlobsByNodeId = fatal
   const log = vi.fn()
   await expect(enrichRepositories(db, client, 'crawl-1', undefined, undefined, log)).rejects.toBeInstanceOf(GitHubFatalError)
-  expect(log).toHaveBeenCalledWith(
-    expect.objectContaining({ event: 'crawl.request_failed', category: 'github_fatal_error', status: 401 }),
-  )
+  expect(log).toHaveBeenCalledWith(expect.objectContaining({ event: 'crawl.request_failed', category: 'github_fatal_error', status: 401 }))
   expect(db.prepare('SELECT owner FROM repositories WHERE id = ?').get(id)).toEqual({ owner: null })
 })
 
@@ -3458,9 +3456,7 @@ it('excludes administratively blocked GraphQL fallback repositories', async () =
   }))
   await enrichRepositories(db, client, 'crawl-1')
   expect(listPublishable(db)).toHaveLength(0)
-  expect(listRunErrors(db, 'crawl-1')).toContainEqual(
-    expect.objectContaining({ repository_id: id, error_type: 'repository_blocked' }),
-  )
+  expect(listRunErrors(db, 'crawl-1')).toContainEqual(expect.objectContaining({ repository_id: id, error_type: 'repository_blocked' }))
 })
 
 it('retries a transient GraphQL fallback marketplace after the initial pass', async () => {
