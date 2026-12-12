@@ -48,9 +48,7 @@ it('does not advertise a standalone plugin as a marketplace install', () => {
 })
 
 it('renders an unverified command but prevents copying it as a verified installation', () => {
-  const html = renderToStaticMarkup(
-    createElement(PluginCard, { repoPath: 'owner/catalog', plugin: { name: 'Review' } })
-  )
+  const html = renderToStaticMarkup(createElement(PluginCard, { repoPath: 'owner/catalog', plugin: { name: 'Review' } }))
   expect(html).toContain('/plugin install review')
   expect(html).toContain('unverified')
   expect(html).toContain('aria-label="Copy install command unavailable"')
