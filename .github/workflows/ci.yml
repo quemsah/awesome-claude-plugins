@@ -156,12 +156,17 @@ jobs:
           GITHUB_API_URL: http://127.0.0.1:3100
           GITHUB_RAW_URL: http://127.0.0.1:3100
 
+      - name: Resolve installed Playwright version
+        id: playwright-version
+        working-directory: awesomeclaudeplugins.com/ui
+        run: echo "version=$(bun -p 'require("@playwright/test/package.json").version')" >> "$GITHUB_OUTPUT"
+
       - name: Cache Playwright browsers
         id: playwright-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
-          key: ${{ runner.os }}-playwright-${{ hashFiles('awesomeclaudeplugins.com/bun.lock') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-playwright-${{ steps.playwright-version.outputs.version }}
 
       - name: Install Playwright browsers
         run: bunx --bun --no-install playwright install --with-deps chromium
@@ -178,6 +183,14 @@ jobs:
         working-directory: awesomeclaudeplugins.com/ui
         env:
           PLAYWRIGHT_PREBUILT: '1'
+
+      - name: Cache standalone Next.js build cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: awesomeclaudeplugins.com/ui/.next-standalone-e2e/cache
+          key: ${{ runner.os }}-next-standalone-${{ hashFiles('awesomeclaudeplugins.com/bun.lock') }}-${{ hashFiles('awesomeclaudeplugins.com/ui/src/**', 'awesomeclaudeplugins.com/ui/next.config.ts', 'awesomeclaudeplugins.com/ui/tsconfig.standalone.json', 'awesomeclaudeplugins.com/ui/tests/e2e/fixtures/**', 'awesomeclaudeplugins.com/ui/postcss.config.mjs', 'awesomeclaudeplugins.com/ui/scripts/prepare-catalog.mjs', 'awesomeclaudeplugins.com/shared/**') }}
+          restore-keys: |
+            ${{ runner.os }}-next-standalone-${{ hashFiles('awesomeclaudeplugins.com/bun.lock') }}-
 
       - name: Run standalone catalog journey with an isolated snapshot
         run: bun run test:e2e:standalone
