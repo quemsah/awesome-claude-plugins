@@ -1,0 +1,7 @@
+{
+  "extends": "./tsconfig.integration.json",
+  "compilerOptions": {
+    "exactOptionalPropertyTypes": true,
+    "noEmit": true
+  }
+}
