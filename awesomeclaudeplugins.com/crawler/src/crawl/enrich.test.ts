@@ -3571,9 +3571,7 @@ it.each(['rest', 'graphql'] as const)('does not trust an unexpected 304 with a c
   const client = transport === 'graphql' ? graphQLFallbackReader(nodeId, getMarketplace) : reader(undefined, getMarketplace)
   await enrichRepositories(db, client, 'crawl-1')
   expect(getMarketplace).toHaveBeenCalledTimes(1)
-  expect(listRunErrors(db, 'crawl-1')).toContainEqual(
-    expect.objectContaining({ category: 'marketplace_not_modified_without_valid_summary' }),
-  )
+  expect(listRunErrors(db, 'crawl-1').map(({ error_type }) => error_type)).toContain('marketplace_not_modified_without_valid_summary')
   expect(db.prepare('SELECT plugins_count FROM repositories WHERE id = ?').get(id)).toEqual({ plugins_count: 3 })
 })
 
