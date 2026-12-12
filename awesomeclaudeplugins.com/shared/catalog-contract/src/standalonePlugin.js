@@ -10,7 +10,6 @@ export function parseStandalonePlugin(value) {
   if (
     value === null || typeof value !== 'object' || Array.isArray(value) ||
     typeof value.name !== 'string' || !value.name.trim() || value.name.length > 160 ||
-    // biome-ignore lint/suspicious/noControlCharactersInRegex: This validator intentionally rejects control characters in plugin names.
     /[\u0000-\u001f\u007f-\u009f]/u.test(value.name) || !value.name.isWellFormed()
   ) throw new StandalonePluginFormatError()
   return { ...value }
