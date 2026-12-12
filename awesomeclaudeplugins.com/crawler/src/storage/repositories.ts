@@ -30,6 +30,9 @@ export interface RepositoryRow {
   manifest_kind?: 'marketplace' | 'standalone-plugin' | null
   plugin_manifest_etag?: string | null
   plugin_manifest_parser_version?: number | null
+  plugin_manifest_failed_etag?: string | null
+  plugin_manifest_failed_parser_version?: number | null
+  plugin_manifest_failed_checked_at?: string | null
   blocked_at?: string | null
   blocked_reason?: string | null
 }
