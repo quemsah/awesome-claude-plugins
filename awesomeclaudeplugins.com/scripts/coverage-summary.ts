@@ -131,10 +131,10 @@ function percentage(covered: number, total: number): string {
 	return total ? `${((covered / total) * 100).toFixed(1)}%` : "n/a";
 }
 
-const rootTagPattern = /<testsuites\b([^>]*)>/;
-const suiteTagPattern = /<testsuite\b([^>]*)>/g;
-const attributePattern = /\b([\w-]+)="([^"]*)"/g;
-const nonMarkupPattern = /<!\[CDATA\[[\s\S]*?\]\]>|<!--[\s\S]*?-->/g;
+// Consume XML tokens without deleting comments or CDATA and joining adjacent text.
+const xmlTokenPattern = /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>|<\/?[A-Za-z_](?:[^<>"']|"[^"]*"|'[^']*')*>|[^<]+/g;
+const tagPattern = /^<(\/?)([A-Za-z_][\w:.-]*)([\s\S]*?)(\/?)>$/;
+const attributePattern = /\s+([A-Za-z_][\w:.-]*)\s*=\s*(?:"([^"<]*)"|'([^'<]*)')/g;
 const sourceExtensionPattern = /\.(?:[cm]?[jt]s|[jt]sx)$/;
 const excludedSourcePattern = /(?:\.d\.[cm]?ts$|\.(?:test|spec)\.[^.]+$|(?:^|\/)(?:test|tests|fixtures|dist|coverage|node_modules|\.next)(?:\/|$))/;
 
@@ -142,14 +142,72 @@ type TestCounts = { tests: number; failures: number; skipped: number; errors: nu
 type TestReport = TestCounts & { duration: string };
 
 function attributes(tag: string): Map<string, string> {
-	return new Map(Array.from(tag.matchAll(attributePattern), (match) => [match[1] ?? "", match[2] ?? ""]));
+	const attrs = new Map<string, string>();
+	let end = 0;
+	for (const match of tag.matchAll(attributePattern)) {
+		const name = match[1];
+		if (!name || match.index !== end || attrs.has(name))
+			throw new Error("Invalid JUnit attributes");
+		attrs.set(name, match[2] ?? match[3] ?? "");
+		end = match.index + match[0].length;
+	}
+	if (tag.slice(end).trim()) throw new Error("Invalid JUnit attributes");
+	return attrs;
+}
+
+function readJunitTags(xml: string) {
+	const stack: string[] = [];
+	const suites: Map<string, string>[] = [];
+	let root: Map<string, string> | undefined;
+	let end = 0;
+	for (const match of xml.matchAll(xmlTokenPattern)) {
+		if (match.index !== end) throw new Error("Invalid JUnit XML");
+		const token = match[0];
+		end = match.index + token.length;
+		if (token.startsWith("<!--") || token.startsWith("<?")) continue;
+		if (token.startsWith("<![CDATA[")) {
+			if (!stack.length) throw new Error("Invalid JUnit CDATA");
+			continue;
+		}
+		if (!token.startsWith("<")) {
+			if (!stack.length && token.trim()) throw new Error("Invalid JUnit XML text");
+			continue;
+		}
+		const tag = tagPattern.exec(token);
+		const name = tag?.[2];
+		if (!tag || !name) throw new Error("Invalid JUnit tag");
+		const closing = tag[1] === "/";
+		const selfClosing = tag[4] === "/";
+		const attrText = tag[3] ?? "";
+		if (closing) {
+			if (selfClosing || attrText.trim() || stack.pop() !== name)
+				throw new Error("Mismatched JUnit closing tag");
+			continue;
+		}
+		const attrs = attributes(attrText);
+		if (!stack.length) {
+			if (root || name !== "testsuites") throw new Error("Invalid JUnit root");
+			root = attrs;
+		} else if (name === "testsuites") {
+			throw new Error("Nested JUnit root");
+		} else if (name === "testsuite") {
+			if (stack.length !== 1) throw new Error("Expected flat JUnit suites");
+			suites.push(attrs);
+		}
+		if (!selfClosing) stack.push(name);
+	}
+	if (end !== xml.length || stack.length || !root)
+		throw new Error("Incomplete JUnit report");
+	if (!root.has("tests") && !suites.length)
+		throw new Error("JUnit test count is missing");
+	return { attrs: root, suites };
 }
 
 function numeric(attrs: Map<string, string>, name: string): number | undefined {
 	const value = attrs.get(name);
 	if (value === undefined || value.trim() === "") return undefined;
 	const number = Number(value);
-	if (!Number.isFinite(number) || number < 0) throw new Error("Invalid JUnit attribute: " + name);
+	if (!Number.isFinite(number) || number < 0) throw new Error(`Invalid JUnit attribute: ${name}`);
 	return number;
 }
 
@@ -168,11 +226,7 @@ function testCounts(attrs: Map<string, string>): TestCounts {
 }
 
 export function parseJunit(xml: string): TestReport {
-	const content = xml.replace(nonMarkupPattern, "");
-	const root = rootTagPattern.exec(content);
-	if (!root || !content.includes("</testsuites>")) throw new Error("Incomplete JUnit report");
-	const attrs = attributes(root[1] ?? "");
-	const suites = Array.from(content.matchAll(suiteTagPattern), (match) => attributes(match[1] ?? ""));
+	const { attrs, suites } = readJunitTags(xml);
 	// The runner explicitly requests flat suites; never sum nested suite counts.
 	const counts = attrs.has("tests")
 		? testCounts(attrs)
@@ -188,9 +242,9 @@ export function parseJunit(xml: string): TestReport {
 	const time = numeric(attrs, "time");
 	const suiteTimes = suites.map((suite) => numeric(suite, "time"));
 	const duration = time !== undefined
-		? time.toFixed(2) + " s"
+		? `${time.toFixed(2)} s`
 		: suiteTimes.length > 0 && suiteTimes.every((value) => value !== undefined)
-			? suiteTimes.reduce<number>((sum, value) => sum + (value ?? 0), 0).toFixed(2) + " s (file sum)"
+			? `${suiteTimes.reduce<number>((sum, value) => sum + (value ?? 0), 0).toFixed(2)} s (file sum)`
 			: "n/a";
 	return { ...counts, duration };
 }
@@ -235,12 +289,12 @@ export function missingSources(tracked: string[], measured: Set<string>): string
 
 function trackedSources(roots: string[]): string[] {
 	const result = Bun.spawnSync(["git", "ls-files", "-z", "--", ...roots]);
-	if (result.exitCode !== 0) throw new Error("git ls-files failed: " + result.stderr.toString());
+	if (result.exitCode !== 0) throw new Error(`git ls-files failed: ${result.stderr.toString()}`);
 	return result.stdout.toString().split("\0").filter(Boolean);
 }
 
 function formatCounts(counts: Counts): string {
-	return counts.covered + "/" + counts.total + " (" + percentage(counts.covered, counts.total) + ")";
+	return `${counts.covered}/${counts.total} (${percentage(counts.covered, counts.total)})`;
 }
 
 function errorMessage(error: unknown): string {
@@ -251,26 +305,26 @@ async function readReport<T>(path: string, parse: (content: string) => T, issues
 	try {
 		return parse(await readFile(path, "utf8"));
 	} catch (error) {
-		issues.push(path + ": " + errorMessage(error));
+		issues.push(`${path}: ${errorMessage(error)}`);
 		return undefined;
 	}
 }
 
 async function summarizeSuite(suite: Suite, measured: Set<string>) {
-	const dir = suite.packagePath + "/coverage/" + suite.group;
-	const name = suite.packagePath + "/" + suite.group;
-	if (suite.outcome === "skipped") return { row: "| " + name + " | skipped | — | — | — |", issues: [], incomplete: true, required: false };
+	const dir = `${suite.packagePath}/coverage/${suite.group}`;
+	const name = `${suite.packagePath}/${suite.group}`;
+	if (suite.outcome === "skipped") return { row: `| ${name} | skipped | — | — | — |`, issues: [], incomplete: true, required: false };
 	const issues: string[] = [];
-	const report = await readReport(dir + "/lcov.info", (content) => parseLcov(dir, content), issues);
-	const tests = await readReport(dir + "/junit.xml", parseJunit, issues);
+	const report = await readReport(`${dir}/lcov.info`, (content) => parseLcov(dir, content), issues);
+	const tests = await readReport(`${dir}/junit.xml`, parseJunit, issues);
 	for (const source of report?.sources ?? []) measured.add(normalizeSource(process.cwd(), suite.packagePath, source));
 	const lines = report ? formatCounts({ covered: report.coveredLines, total: report.executableLines }) : "unavailable";
 	const functions = report?.functions ? formatCounts(report.functions) : "n/a";
 	const results = tests
-		? tests.tests + " total; " + tests.failures + " failed; " + tests.errors + " errors; " + tests.skipped + " skipped"
+		? `${tests.tests} total; ${tests.failures} failed; ${tests.errors} errors; ${tests.skipped} skipped`
 		: "unavailable / not run";
 	return {
-		row: "| " + [name, results, tests?.duration ?? "n/a", lines, functions].join(" | ") + " |",
+		row: `| ${[name, results, tests?.duration ?? "n/a", lines, functions].join(" | ")} |`,
 		issues,
 		incomplete: issues.length > 0 || suite.outcome !== "success",
 		required: suite.outcome === "success" && issues.length > 0,
@@ -288,7 +342,7 @@ async function main() {
 	const incomplete = results.some((result) => result.incomplete);
 	const issues = results.flatMap((result) => result.issues);
 	const markdown = [
-		"## Bun coverage" + (incomplete ? " (partial run)" : ""),
+		`## Bun coverage${incomplete ? " (partial run)" : ""}`,
 		"",
 		"Line and function percentages describe measured LCOV records only, not the whole source inventory.",
 		"",
@@ -296,14 +350,14 @@ async function main() {
 		"| --- | --- | ---: | ---: | ---: |",
 		...results.map((result) => result.row),
 		"",
-		"### Tracked source files absent from this job's available LCOV reports: " + missing.length + "/" + expected,
+		`### Tracked source files absent from this job's available LCOV reports: ${missing.length}/${expected}`,
 		"",
 		...(incomplete ? ["Partial results: missing files may belong to suites that failed or did not run.", ""] : []),
-		"Scope: " + roots.join(", ") + ". Shared sources may be measured in the other job; subprocesses are not measured by parent LCOV.",
+		`Scope: ${roots.join(", ")}. Shared sources may be measured in the other job; subprocesses are not measured by parent LCOV.`,
 		"",
-		...missing.map((path) => "- " + path),
+		...missing.map((path) => `- ${path}`),
 		"",
-		...(issues.length ? ["### Missing or invalid reports", "", ...issues.map((issue) => "- " + issue.replaceAll("\n", " ")), ""] : []),
+		...(issues.length ? ["### Missing or invalid reports", "", ...issues.map((issue) => `- ${issue.replaceAll("\n", " ")}`), ""] : []),
 	].join("\n");
 	console.log(markdown);
 	const summaryPath = process.env.GITHUB_STEP_SUMMARY;

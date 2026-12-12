@@ -1,4 +1,7 @@
 import { expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { missingSources, normalizeSource, parseJunit, parseLcov } from "./coverage-summary";
 
 test("LCOV counts only measured lines and uses available function totals", () => {
@@ -19,6 +22,13 @@ test("JUnit totals prefer root counts, including failed and skipped tests", () =
 		tests: 5, failures: 1, errors: 0, skipped: 0, duration: "1.50 s (file sum)",
 	});
 	expect(() => parseJunit("<testsuites>")).toThrow();
+	expect(() => parseJunit("<testsuites></testsuites>")).toThrow();
+	expect(() => parseJunit('<testsuites tests="1"><testsuite tests="1"></testsuites>')).toThrow();
+	expect(() => parseJunit('<testsuites te<!-- comment -->sts="1"></testsuites>')).toThrow();
+	expect(() => parseJunit('<testsuites tests="1" tests="2"/>')).toThrow();
+	expect(parseJunit('<?xml version="1.0"?><testsuites tests="1" time="0.5"><!-- <testsuite tests="99"/> --><testsuite tests="1"><testcase name="a > b"><failure><![CDATA[</testsuite><testsuite tests="99"/>]]></failure></testcase></testsuite></testsuites>')).toEqual({
+		tests: 1, failures: 0, errors: 0, skipped: 0, duration: "0.50 s",
+	});
 });
 
 test("inventory excludes tests and declarations and matches cross-package sources", () => {
@@ -35,4 +45,68 @@ test("inventory excludes tests and declarations and matches cross-package source
 		"ui/src/test/helper.ts",
 		"shared/catalog-contract/src/index.js",
 	], measured)).toEqual(["ui/src/b.tsx"]);
+});
+
+const lcov = "SF:src/a.ts\nDA:1,1\nend_of_record\n";
+const junit = '<testsuites tests="1" failures="1" time="0.1"><testsuite tests="1" failures="1"/></testsuites>';
+
+function runSummary(uiOutcome: string, snapshotOutcome: string, groups: string[], missingJunit = false) {
+	const workspace = mkdtempSync(join(tmpdir(), "coverage-summary-"));
+	try {
+		const summaryPath = join(workspace, "summary.md");
+		const git = (args: string[]) => {
+			const result = Bun.spawnSync(["git", ...args], { cwd: workspace });
+			if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+		};
+		git(["init", "-q"]);
+		mkdirSync(join(workspace, "ui/src"), { recursive: true });
+		writeFileSync(join(workspace, "ui/src/a.ts"), "export const a = 1;");
+		writeFileSync(join(workspace, "ui/src/b.ts"), "export const b = 2;");
+		git(["add", "ui/src"]);
+		for (const group of groups) {
+			const dir = join(workspace, group);
+			mkdirSync(dir, { recursive: true });
+			writeFileSync(join(dir, "lcov.info"), lcov);
+			if (!missingJunit) writeFileSync(join(dir, "junit.xml"), junit);
+		}
+		const result = Bun.spawnSync([process.execPath, join(import.meta.dir, "coverage-summary.ts"), "app"], {
+			cwd: workspace,
+			env: {
+				...process.env,
+				UI_COVERAGE_OUTCOME: uiOutcome,
+				SNAPSHOT_COVERAGE_OUTCOME: snapshotOutcome,
+				GITHUB_STEP_SUMMARY: summaryPath,
+			},
+		});
+		return { exitCode: result.exitCode, summary: readFileSync(summaryPath, "utf8") };
+	} finally {
+		rmSync(workspace, { recursive: true, force: true });
+	}
+}
+
+test("failed coverage keeps available reports and marks unstarted suites", () => {
+	const result = runSummary("failure", "skipped", ["ui/coverage/unit"]);
+	expect(result.exitCode).toBe(0);
+	expect(result.summary).toContain("## Bun coverage (partial run)");
+	expect(result.summary).toContain("| ui/unit | 1 total; 1 failed;");
+	expect(result.summary).toContain("| ui/catalog-data | unavailable / not run");
+	expect(result.summary).toContain("| shared/catalog-snapshot/test | skipped |");
+	expect(result.summary).toContain("1/2");
+	expect(result.summary).toContain("- ui/src/b.ts");
+	expect(result.summary).not.toContain("- ui/src/a.ts");
+});
+
+test("successful coverage with a missing LCOV report fails after writing summary", () => {
+	const result = runSummary("success", "skipped", ["ui/coverage/unit", "ui/coverage/catalog-data"]);
+	expect(result.exitCode).toBe(1);
+	expect(result.summary).toContain("## Bun coverage (partial run)");
+	expect(result.summary).toContain("ui/coverage/scripts/lcov.info");
+	expect(result.summary).toContain("| ui/unit | 1 total;");
+});
+
+test("successful coverage with missing JUnit reports fails but retains LCOV", () => {
+	const result = runSummary("success", "skipped", ["ui/coverage/unit", "ui/coverage/catalog-data", "ui/coverage/scripts"], true);
+	expect(result.exitCode).toBe(1);
+	expect(result.summary).toContain("ui/coverage/unit/junit.xml");
+	expect(result.summary).toContain("| ui/unit | unavailable / not run | n/a | 1/1 (100.0%)");
 });
