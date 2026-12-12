@@ -16,13 +16,18 @@ type RouteParams = {
 
 export const revalidate = 3_600
 
+function repositoryIdentity(repo: string[]): { owner: string; repoName: string; repoPath: string } | null {
+  const [owner, repoName] = repo
+  if (repo.length !== 2 || !owner || !repoName) return null
+  return { owner, repoName, repoPath: `${owner}/${repoName}` }
+}
+
 export async function generateMetadata({ params }: RouteParams): Promise<Metadata> {
   const { repo } = await params
-  if (repo.length !== 2) {
-    return {}
-  }
+  const identity = repositoryIdentity(repo)
+  if (!identity) return {}
 
-  const catalogRepo = findCatalogRepo(repo.join('/'))
+  const catalogRepo = findCatalogRepo(identity.repoPath)
   if (!(catalogRepo?.owner && catalogRepo.repo_name)) {
     return {}
   }
@@ -65,12 +70,9 @@ export async function generateMetadata({ params }: RouteParams): Promise<Metadat
 
 export default async function RepoPage({ params }: RouteParams) {
   const { repo } = await params
-
-  if (repo.length !== 2) {
-    notFound()
-  }
-
-  const repoPath = repo.join('/')
+  const identity = repositoryIdentity(repo)
+  if (!identity) notFound()
+  const { owner, repoName, repoPath } = identity
   const catalogRepo = findCatalogRepo(repoPath)
   if (!catalogRepo) {
     notFound()
@@ -98,12 +100,12 @@ export default async function RepoPage({ params }: RouteParams) {
       <RepoStructuredData description={getRepoPageMetadata(catalogRepo).description} repo={repository} />
       <RepoPageClient
         apiBaseUrl={GITHUB_API_URL}
-        catalogPlugins={catalogRepo.plugins}
-        manifestKind={catalogRepo.manifest_kind}
-        owner={repo[0]}
+        {...(catalogRepo.plugins === undefined ? {} : { catalogPlugins: catalogRepo.plugins })}
+        {...(catalogRepo.manifest_kind === undefined ? {} : { manifestKind: catalogRepo.manifest_kind })}
+        owner={owner}
         rawBaseUrl={GITHUB_RAW_URL}
         repo={repository}
-        repoName={repo[1]}
+        repoName={repoName}
         repoPath={repoPath}
       />
     </>

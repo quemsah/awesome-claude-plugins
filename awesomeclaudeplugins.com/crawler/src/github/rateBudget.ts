@@ -120,12 +120,17 @@ export class RateBudget {
         throwIfShutdown(signal)
         const now = this.clock.now()
         const recent = this.sent[bucket]
-        while (recent.length && recent[0] <= now - rule.windowMs) recent.shift()
+        while (true) {
+          const oldestSentAt = recent.at(0)
+          if (oldestSentAt === undefined || oldestSentAt > now - rule.windowMs) break
+          recent.shift()
+        }
+        const oldestSentAt = recent.at(0)
 
         const deadline = Math.max(
           this.blockedUntil[bucket],
           this.lastSent[bucket] === null ? now : this.lastSent[bucket] + (this.pacingMs[bucket] ?? rule.spacingMs),
-          recent.length >= rule.limit ? recent[0] + rule.windowMs : now,
+          recent.length >= rule.limit && oldestSentAt !== undefined ? oldestSentAt + rule.windowMs : now,
           this.graphQLQuotaDeadline(bucket, now),
         )
         if (deadline <= now) {

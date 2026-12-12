@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { requiredTestValue } from '../../test/helpers/assertions.js'
 import { GitHubGitClient, GitHubGitConflictError, GitHubGitHttpError, GitHubGitResponseError, GitHubGitTimeoutError } from './githubGit.js'
 
 const baseSha = 'a'.repeat(40)
@@ -81,13 +82,13 @@ describe('GitHubGitClient', () => {
       ['POST', 'https://api.github.com/repos/acme/catalog/git/commits'],
       ['PATCH', 'https://api.github.com/repos/acme/catalog/git/refs/heads/main'],
     ])
-    expect(requests[0].init?.headers).toMatchObject({
+    expect(requiredTestValue(requests[0]).init?.headers).toMatchObject({
       Authorization: 'Bearer private-publish-token',
       Accept: 'application/vnd.github+json',
       'X-GitHub-Api-Version': '2022-11-28',
     })
-    expect(requests[2].init?.headers).toMatchObject({ 'Content-Type': 'application/json' })
-    const published = payload(requests[2]) as {
+    expect(requiredTestValue(requests[2]).init?.headers).toMatchObject({ 'Content-Type': 'application/json' })
+    const published = payload(requiredTestValue(requests[2])) as {
       base_tree: string
       tree: Array<{ path: string; mode: string; type: string; content: string }>
     }
@@ -96,7 +97,7 @@ describe('GitHubGitClient', () => {
     const decodedIndex = JSON.parse(searchIndex?.content ?? '{}') as { format: string; rows: unknown[][] }
     expect(decodedIndex.format).toBe('v1')
     expect(decodedIndex.rows).toHaveLength(1)
-    expect(decodedIndex.rows[0].slice(0, 6)).toEqual([1, null, null, 0, 0, null])
+    expect(requiredTestValue(decodedIndex.rows[0]).slice(0, 6)).toEqual([1, null, null, 0, 0, null])
     expect(published.tree.find((entry) => entry.path.endsWith('/repo-details/1.json'))).toBeDefined()
     expect(published.tree.find((entry) => entry.path.endsWith('/repo-details/99.json'))).toBeDefined()
     expect({
@@ -111,8 +112,8 @@ describe('GitHubGitClient', () => {
         { path: 'awesomeclaudeplugins.com/ui/src/data/markdown-paths.json', mode: '100644', type: 'blob', content: '["owner/repo.md"]\n' },
       ],
     })
-    expect(payload(requests[3])).toEqual({ tree: treeSha, parents: [baseSha], message: 'Update catalog' })
-    expect(payload(requests[4])).toEqual({ sha: pendingSha, force: false })
+    expect(payload(requiredTestValue(requests[3]))).toEqual({ tree: treeSha, parents: [baseSha], message: 'Update catalog' })
+    expect(payload(requiredTestValue(requests[4]))).toEqual({ sha: pendingSha, force: false })
   })
 
   it('rebuilds derived artifacts for every new catalog revision', async () => {
@@ -124,8 +125,8 @@ describe('GitHubGitClient', () => {
       const index = tree.find((entry) => entry.path.endsWith('/search-index.json'))
       return (JSON.parse(index?.content ?? '{}') as { rows: unknown[][] }).rows
     })
-    expect(indexRows[0][0][0]).toBe(1)
-    expect(indexRows[1][0][0]).toBe(2)
+    expect(requiredTestValue(requiredTestValue(indexRows[0])[0])[0]).toBe(1)
+    expect(requiredTestValue(requiredTestValue(indexRows[1])[0])[0]).toBe(2)
     const buckets = entries.map((tree, i) => {
       const path = `/repo-details/${i + 1}.json`
       return JSON.parse(tree.find((entry) => entry.path.endsWith(path))?.content ?? '{}') as Record<string, unknown>
@@ -143,7 +144,7 @@ describe('GitHubGitClient', () => {
     expect(await client.createTree(baseTree, large)).toBe(treeSha)
     const trees = requests.map((request) => payload(request) as { base_tree: string; tree: Array<{ path: string; content: string }> })
     expect(trees.length).toBeGreaterThan(2)
-    expect(trees[0].base_tree).toBe(baseTree)
+    expect(requiredTestValue(trees[0]).base_tree).toBe(baseTree)
     for (const tree of trees.slice(1)) expect(tree.base_tree).toBe(treeSha)
     expect(trees.flatMap((tree) => tree.tree)).toHaveLength(105)
     for (const tree of trees) {
@@ -203,13 +204,13 @@ describe('GitHubGitClient', () => {
   it('accepts GitHub-safe repository and owner segments', async () => {
     const { client, requests } = mockClient([ref(baseSha), commit(baseSha, baseTree)], { owner: 'acme-co', repo: '.github_tools.v2' })
     await client.getBranchHead()
-    expect(requests[0].url).toBe('https://api.github.com/repos/acme-co/.github_tools.v2/git/ref/heads/main')
+    expect(requiredTestValue(requests[0]).url).toBe('https://api.github.com/repos/acme-co/.github_tools.v2/git/ref/heads/main')
   })
 
   it('encodes branch path components without dropping the slash', async () => {
     const { client, requests } = mockClient([ref(baseSha), commit(baseSha, baseTree)], { branch: 'release/v1+beta' })
     await client.getBranchHead()
-    expect(requests[0].url).toBe('https://api.github.com/repos/acme/catalog/git/ref/heads/release/v1%2Bbeta')
+    expect(requiredTestValue(requests[0]).url).toBe('https://api.github.com/repos/acme/catalog/git/ref/heads/release/v1%2Bbeta')
   })
 
   it('rejects invalid branch refs instead of allowing path traversal', () => {
@@ -248,14 +249,14 @@ describe('GitHubGitClient', () => {
   it('exposes PATCH 409 as a ref conflict and never forces the ref', async () => {
     const { client, requests } = mockClient([Response.json({ message: 'Conflict' }, { status: 409 })])
     await expect(client.updateBranch(pendingSha)).rejects.toBeInstanceOf(GitHubGitConflictError)
-    expect(payload(requests[0])).toEqual({ sha: pendingSha, force: false })
+    expect(payload(requiredTestValue(requests[0]))).toEqual({ sha: pendingSha, force: false })
     expect(requests).toHaveLength(1)
   })
 
   it('recognizes GitHub non-fast-forward PATCH 422 as a retryable ref conflict', async () => {
     const { client, requests } = mockClient([Response.json({ message: 'Update is not a fast forward' }, { status: 422 })])
     await expect(client.updateBranch(pendingSha)).rejects.toBeInstanceOf(GitHubGitConflictError)
-    expect(payload(requests[0])).toEqual({ sha: pendingSha, force: false })
+    expect(payload(requiredTestValue(requests[0]))).toEqual({ sha: pendingSha, force: false })
     expect(requests).toHaveLength(1)
   })
 
@@ -315,7 +316,7 @@ describe('GitHubGitClient', () => {
     try {
       const { client, requests } = mockClient([ref(pendingSha)])
       await client.updateBranch(pendingSha)
-      expect(requests[0].init?.signal).toBeInstanceOf(AbortSignal)
+      expect(requiredTestValue(requests[0]).init?.signal).toBeInstanceOf(AbortSignal)
       expect(timeout).toHaveBeenCalledWith(30_000)
     } finally {
       timeout.mockRestore()
@@ -372,7 +373,7 @@ describe('GitHubGitClient', () => {
   it('encodes a slash-containing branch as one compare head ref', async () => {
     const { client, requests } = mockClient([comparison('ahead')], { branch: 'release/v1+beta' })
     expect(await client.isCommitReachable(pendingSha)).toBe(true)
-    expect(requests[0].url).toBe(`https://api.github.com/repos/acme/catalog/compare/${pendingSha}...release%2Fv1%2Bbeta`)
+    expect(requiredTestValue(requests[0]).url).toBe(`https://api.github.com/repos/acme/catalog/compare/${pendingSha}...release%2Fv1%2Bbeta`)
   })
 
   it('rejects an unknown compare status rather than guessing publication state', async () => {

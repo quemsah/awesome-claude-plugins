@@ -476,8 +476,8 @@ async function searchRange(
     page: null,
     found: 0,
     totalCount: null,
-    log: coverage.log,
-    metrics: coverage.metrics,
+    ...(coverage.log === undefined ? {} : { log: coverage.log }),
+    ...(coverage.metrics === undefined ? {} : { metrics: coverage.metrics }),
   }
   let found = 0
   let lastTotalCount = 0
@@ -527,7 +527,7 @@ async function searchRange(
     summary,
     now,
     coverage,
-    onProgress,
+    ...(onProgress === undefined ? {} : { onProgress }),
     countedUrls,
     state,
     found,
@@ -569,7 +569,12 @@ export async function discover(
     discovery: for (const family of discoverySearchFamilies) {
       for (const rootRange of ranges) {
         const cachedRanges = listCachedDiscoveryRanges(db, family.queryFamily, rootRange) ?? [rootRange]
-        const coverage: CoverageState = { complete: true, leaves: [], log, metrics }
+        const coverage: CoverageState = {
+          complete: true,
+          leaves: [],
+          ...(log === undefined ? {} : { log }),
+          ...(metrics === undefined ? {} : { metrics }),
+        }
         for (const range of cachedRanges) {
           await searchRange(db, reader, runId, family.queryFamily, writeDiscovery, range, summary, now, coverage, onProgress, countedUrls)
           if (reader.isCodeSearchCircuitOpen?.()) {

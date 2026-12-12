@@ -62,6 +62,7 @@ export function RepoPageClient({
   const [_retryCount, setRetryCount] = useState(0)
   const { liveRepo, liveReason } = useLiveRepository(apiBaseUrl, { owner, repoName })
   const displayedRepo = liveRepo ?? repo
+  const manifestUrl = `${rawBaseUrl}/${encodeURIComponent(owner)}/${encodeURIComponent(repoName)}/HEAD/${manifestPath}`
 
   const handleRetry = useCallback(() => {
     setRetryCount((count) => count + 1)
@@ -168,15 +169,8 @@ export function RepoPageClient({
                 <p className="text-destructive">
                   {invalidPluginCount} invalid plugin {invalidPluginCount === 1 ? 'entry was' : 'entries were'} skipped.
                 </p>
-                <a
-                  className="text-sm underline underline-offset-4"
-                  href={`${rawBaseUrl}/${encodeURIComponent(repoPath.split('/')[0])}/${encodeURIComponent(
-                    repoPath.split('/')[1]
-                  )}/HEAD/${manifestPath}`}
-                  rel="noreferrer"
-                  target="_blank"
-                >
-                  View {manifestPath.split('/').at(-1)}
+                <a className="text-sm underline underline-offset-4" href={manifestUrl} rel="noreferrer" target="_blank">
+                  View {manifestPath.slice(manifestPath.lastIndexOf('/') + 1)}
                 </a>
               </div>
             ) : null}
@@ -192,15 +186,8 @@ export function RepoPageClient({
               <div className="flex flex-wrap items-center justify-center gap-3 py-4" role="alert">
                 <p className="text-destructive">{pluginsError}</p>
                 <RetryButton onRetry={handleRetry} />
-                <a
-                  className="text-sm underline underline-offset-4"
-                  href={`${rawBaseUrl}/${encodeURIComponent(repoPath.split('/')[0])}/${encodeURIComponent(
-                    repoPath.split('/')[1]
-                  )}/HEAD/${manifestPath}`}
-                  rel="noreferrer"
-                  target="_blank"
-                >
-                  View {manifestPath.split('/').at(-1)}
+                <a className="text-sm underline underline-offset-4" href={manifestUrl} rel="noreferrer" target="_blank">
+                  View {manifestPath.slice(manifestPath.lastIndexOf('/') + 1)}
                 </a>
               </div>
             ) : plugins.length > 0 ? (
@@ -218,8 +205,8 @@ export function RepoPageClient({
                 {plugins.map((plugin, index) => (
                   <article key={`${plugin.id || ''}-${plugin.name || ''}-${index}`}>
                     <PluginCard
-                      manifestKind={loadedKind}
-                      marketplaceName={marketplaceName}
+                      {...(loadedKind === undefined ? {} : { manifestKind: loadedKind })}
+                      {...(marketplaceName === undefined ? {} : { marketplaceName })}
                       plugin={plugin}
                       repo={displayedRepo}
                       repoPath={repoPath}

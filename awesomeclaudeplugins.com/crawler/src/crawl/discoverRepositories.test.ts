@@ -1,6 +1,7 @@
 import { Database } from 'bun:sqlite'
 import { afterEach, expect, it } from 'bun:test'
 import { sqlitePragma } from '@awesome-claude-plugins/catalog-snapshot/sqlitePragma'
+import { requiredTestValue } from '../../test/helpers/assertions.js'
 import { GitHubClient, GitHubFatalError, type GitHubReader, GitHubTemporaryError, type RepositorySearchPage } from '../github/client.js'
 import {
   historicalWindows,
@@ -24,7 +25,7 @@ import { discoverRepositories } from './discoverRepositories.js'
 
 const databases: Database[] = []
 const at = '2026-10-30T12:00:00Z'
-const firstQuery = repositorySearchQueries[0]
+const firstQuery = requiredTestValue(repositorySearchQueries[0])
 const firstPushed = `${firstQuery.queryText} pushed:2026-10-01..2026-10-30`
 const firstCreated = `${firstQuery.queryText} created:2008-01-01..2008-12-31`
 
@@ -237,7 +238,7 @@ it('caps invocations at 20 requests and resumes an interrupted partition from pa
 
 it('resumes an unfinished rolling leaf at its persisted page and discovers a page-two candidate', async () => {
   const db = database()
-  const query = repositorySearchQueries[0]
+  const query = requiredTestValue(repositorySearchQueries[0])
   const oldWindow = { field: 'pushed' as const, start: '2026-10-15', end: '2026-10-15' }
   const oldPartition = ensureRepositorySearchPartition(db, query.queryId, oldWindow)
   Object.assign(oldPartition, {
@@ -285,7 +286,7 @@ it('resumes an unfinished rolling leaf at its persisted page and discovers a pag
 
 it('does not certify a stale resumed cursor until a full page-one scan has verified the results', async () => {
   const db = database()
-  const query = repositorySearchQueries[0]
+  const query = requiredTestValue(repositorySearchQueries[0])
   const window = rollingPushedWindow(at)
   const partition = ensureRepositorySearchPartition(db, query.queryId, window)
   Object.assign(partition, {
@@ -338,7 +339,7 @@ it('does not certify a stale resumed cursor until a full page-one scan has verif
 
 it('resumes from the next page after a temporary page request failure', async () => {
   const db = database()
-  const query = repositorySearchQueries[repositorySearchQueries.length - 1]
+  const query = requiredTestValue(repositorySearchQueries[repositorySearchQueries.length - 1])
   const window = rollingPushedWindow(at)
   const queryText = `${query.queryText} pushed:${window.start}..${window.end}`
   const targetPartition = ensureRepositorySearchPartition(db, query.queryId, window)
@@ -387,7 +388,7 @@ it('resumes from the next page after a temporary page request failure', async ()
 
 it('resumes the least recently attempted old rolling leaf before an older date leaf', async () => {
   const db = database()
-  const query = repositorySearchQueries[0]
+  const query = requiredTestValue(repositorySearchQueries[0])
   const moreRecentlyAttempted = ensureRepositorySearchPartition(db, query.queryId, {
     field: 'pushed',
     start: '2026-10-02',
@@ -429,7 +430,7 @@ it('resumes the least recently attempted historical leaf first', async () => {
       saveRepositorySearchPartition(db, partition)
     }
 
-  const query = repositorySearchQueries[0]
+  const query = requiredTestValue(repositorySearchQueries[0])
   const moreRecentlyAttempted = ensureRepositorySearchPartition(db, query.queryId, {
     field: 'created',
     start: '2008-01-01',
@@ -563,7 +564,7 @@ it.each([
   ],
 ])('resets page progress after %s', async (_reason, inconsistentPage) => {
   const db = database()
-  const query = repositorySearchQueries[0]
+  const query = requiredTestValue(repositorySearchQueries[0])
   const window = rollingPushedWindow(at)
   const partition = ensureRepositorySearchPartition(db, query.queryId, window)
   Object.assign(partition, {
@@ -791,7 +792,7 @@ it('keeps one-day saturated windows and unexpected short pages incomplete', asyn
     }
   }
 
-  let window = historicalWindows(at)[0]
+  let window = requiredTestValue(historicalWindows(at)[0])
   while (window.start !== window.end) {
     const parent = ensureRepositorySearchPartition(db, 'metadata_plugin', window)
     parent.status = 'split'
@@ -950,7 +951,7 @@ it('prioritizes rolling queries that earlier budgets never reached before revisi
 
 it('resumes incomplete pushed partitions from a prior daily rolling window', async () => {
   const db = database()
-  const query = repositorySearchQueries[0]
+  const query = requiredTestValue(repositorySearchQueries[0])
   const oldWindow = { field: 'pushed' as const, start: '2026-10-16', end: '2026-10-30' }
   const oldPartition = ensureRepositorySearchPartition(db, query.queryId, oldWindow)
   Object.assign(oldPartition, {
@@ -985,7 +986,7 @@ it('resumes incomplete pushed partitions from a prior daily rolling window', asy
 
 it('resumes old rolling leaves even when newly split query families consume the request budget', async () => {
   const db = database()
-  const query = repositorySearchQueries[0]
+  const query = requiredTestValue(repositorySearchQueries[0])
   const oldWindow = { field: 'pushed' as const, start: '2026-10-16', end: '2026-10-30' }
   const oldPartition = ensureRepositorySearchPartition(db, query.queryId, oldWindow)
   Object.assign(oldPartition, { status: 'incomplete', last_attempt_at: at, total_count: 1177, saturated: 1 })

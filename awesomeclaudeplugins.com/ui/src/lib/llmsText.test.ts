@@ -29,8 +29,10 @@ describe('catalog totals the machine surfaces publish', () => {
 
     expect(llms).toContain(`- Repositories indexed: ${home.total}`)
     expect(llms).toContain(`- Plugin entries reported by catalog data: ${home.pluginsCount}`)
-    expect(feed.items[0].content_text).toContain(`The catalog contains ${home.total} repositories`)
-    expect(feed.items[0].content_text).toContain(`and ${home.pluginsCount} reported plugin entries`)
+    const firstFeedItem = feed.items.at(0)
+    if (!firstFeedItem) throw new Error('Expected the feed to contain its catalog summary item')
+    expect(firstFeedItem.content_text).toContain(`The catalog contains ${home.total} repositories`)
+    expect(firstFeedItem.content_text).toContain(`and ${home.pluginsCount} reported plugin entries`)
   })
 
   it('omits web framework implementation details and links to Next.js', async () => {

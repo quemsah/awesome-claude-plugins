@@ -29,17 +29,23 @@ export function useInstallCommand(options: UseInstallCommandOptions) {
 
   const { pluginName, marketplaceName, pluginId, repoPath, owner, repoName } = options
   const [pathOwner, pathRepo] = (repoPath ?? '').split('/')
+  const resolvedOwner = owner ?? pathOwner
+  const resolvedRepoName = repoName ?? pathRepo
   const marketplaceIsInstallable = isPluginInstallCommandVerified(pluginId ?? pluginName, marketplaceName)
   const directCommand = marketplaceIsInstallable
     ? getDirectPluginInstallCommand({
-        pluginName,
-        pluginId,
-        marketplaceName,
-        owner: owner ?? pathOwner,
-        repoName: repoName ?? pathRepo,
+        ...(pluginName === undefined ? {} : { pluginName }),
+        ...(pluginId === undefined ? {} : { pluginId }),
+        ...(marketplaceName === undefined ? {} : { marketplaceName }),
+        ...(resolvedOwner === undefined ? {} : { owner: resolvedOwner }),
+        ...(resolvedRepoName === undefined ? {} : { repoName: resolvedRepoName }),
       })
     : null
-  const fallbackCommand = getPluginInstallCommand({ pluginName, pluginId, marketplaceName })
+  const fallbackCommand = getPluginInstallCommand({
+    ...(pluginName === undefined ? {} : { pluginName }),
+    ...(pluginId === undefined ? {} : { pluginId }),
+    ...(marketplaceName === undefined ? {} : { marketplaceName }),
+  })
   const installCommand = directCommand ?? fallbackCommand
   const isVerified = Boolean(directCommand) || marketplaceIsInstallable
 

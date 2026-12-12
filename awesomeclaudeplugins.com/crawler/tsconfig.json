@@ -9,6 +9,8 @@
     "rootDir": "src",
     "outDir": "dist",
     "strict": true,
+    "exactOptionalPropertyTypes": true,
+    "noUncheckedIndexedAccess": true,
     "esModuleInterop": true,
     "skipLibCheck": true,
     "types": ["bun"]

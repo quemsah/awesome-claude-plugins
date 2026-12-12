@@ -113,13 +113,14 @@ describe('SQLite catalog migration regression and equivalence gate', () => {
         expect(sqliteFull.total).toBe(expectedSearch.total)
         expect(sqliteFull.pluginsCount).toBe(expectedSearch.pluginsCount)
         expect(sqliteFull.hasMore).toBe(expectedSearch.hasMore)
-        expect(sqliteFull.repos.map((r) => r.id)).toEqual(expectedSearch.matches.map((m) => (m.item as CatalogRepo).id))
+        expect(sqliteFull.repos.map((r) => r.id)).toEqual(expectedSearch.matches.map((m) => m.item.id))
 
         // Verify FTS5 metric ordering and BM25 tie breaking on equal metric ranks
         for (let i = 0; i < expectedSearch.matches.length - 1; i++) {
-          const curr = expectedSearch.matches[i]
-          const next = expectedSearch.matches[i + 1]
-          const cmp = compareCatalogRepos(curr.item as CatalogRepo, next.item as CatalogRepo, sort)
+          const curr = expectedSearch.matches.at(i)
+          const next = expectedSearch.matches.at(i + 1)
+          if (!(curr && next)) throw new Error('Expected adjacent search matches')
+          const cmp = compareCatalogRepos(curr.item, next.item, sort)
           expect(cmp).toBeLessThanOrEqual(0)
           if (cmp === 0) {
             expect(curr.score).toBeLessThanOrEqual(next.score)
@@ -186,16 +187,18 @@ describe('SQLite catalog migration regression and equivalence gate', () => {
     }
 
     // Verify monotonicity across pages
-    const lastPage0 = page0.repos[page0.repos.length - 1]
-    const firstPage1 = page1.repos[0]
+    const lastPage0 = page0.repos.at(-1)
+    const firstPage1 = page1.repos.at(0)
+    if (!(lastPage0 && firstPage1)) throw new Error('Expected both adjacent search pages to contain a repository')
     expect(compareCatalogRepos(lastPage0, firstPage1, sort)).toBeLessThanOrEqual(0)
 
     // Direct reader verification of BM25 scores
     const readerSearch0 = reader.searchRepos(query, { sort, page: 0, pageSize: 20 })
     for (let i = 0; i < readerSearch0.matches.length - 1; i++) {
-      const curr = readerSearch0.matches[i]
-      const next = readerSearch0.matches[i + 1]
-      const rankCmp = compareCatalogRepos(curr.item as CatalogRepo, next.item as CatalogRepo, sort)
+      const curr = readerSearch0.matches.at(i)
+      const next = readerSearch0.matches.at(i + 1)
+      if (!(curr && next)) throw new Error('Expected adjacent search matches')
+      const rankCmp = compareCatalogRepos(curr.item, next.item, sort)
       expect(rankCmp).toBeLessThanOrEqual(0)
       if (rankCmp === 0) {
         // BM25 score tie-breaker: lower score is more relevant
@@ -279,12 +282,12 @@ describe('SQLite catalog migration regression and equivalence gate', () => {
     const pagedResult = referenceSearch(fixtureRecords, 'claude', 'stars-desc', 0, 1)
     expect(pagedResult.total).toBe(2)
     expect(pagedResult.repos.length).toBe(1)
-    expect(pagedResult.repos[0].id).toBe(2)
+    expect(pagedResult.repos.at(0)?.id).toBe(2)
     expect(pagedResult.hasMore).toBe(true)
 
     const pagedNext = referenceSearch(fixtureRecords, 'claude', 'stars-desc', 1, 1)
     expect(pagedNext.repos.length).toBe(1)
-    expect(pagedNext.repos[0].id).toBe(1)
+    expect(pagedNext.repos.at(0)?.id).toBe(1)
     expect(pagedNext.hasMore).toBe(false)
   })
 })

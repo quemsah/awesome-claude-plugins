@@ -87,10 +87,13 @@ export const GitHubRepositorySchema = z
       return
     }
 
+    const [repositoryOwner, repositoryName] = repositoryPath
     if (
       repositoryPath.length !== 2 ||
-      repositoryPath[0].toLowerCase() !== repository.owner.login.toLowerCase() ||
-      repositoryPath[1].toLowerCase() !== repository.name.toLowerCase()
+      !repositoryOwner ||
+      !repositoryName ||
+      repositoryOwner.toLowerCase() !== repository.owner.login.toLowerCase() ||
+      repositoryName.toLowerCase() !== repository.name.toLowerCase()
     ) {
       context.issues.push({
         code: 'custom',
@@ -113,7 +116,8 @@ export const GitHubRepositorySchema = z
       return
     }
 
-    if (ownerPath.length !== 1 || ownerPath[0].toLowerCase() !== repository.owner.login.toLowerCase()) {
+    const [ownerName] = ownerPath
+    if (ownerPath.length !== 1 || !ownerName || ownerName.toLowerCase() !== repository.owner.login.toLowerCase()) {
       context.issues.push({
         code: 'custom',
         message: 'Owner URL must match the owner login',

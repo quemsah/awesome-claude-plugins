@@ -1,5 +1,6 @@
 import { Database } from 'bun:sqlite'
 import { afterEach, expect, it } from 'bun:test'
+import { requiredTestValue } from '../../test/helpers/assertions.js'
 import { GitHubClient, GitHubFatalError, type GitHubReader, GitHubTemporaryError, type SearchPage } from '../github/client.js'
 import type { SizeRange } from '../github/sizeRanges.js'
 import { recordRejectedCandidate } from '../storage/rejectedCandidates.js'
@@ -173,7 +174,7 @@ it('discovers the original repository after a transient Code Search secondary li
   expect(db.prepare('SELECT html_url FROM repositories').all()).toEqual([{ html_url: 'https://github.com/acme/recovered' }])
   const marketplaceRequests = attempts.filter(({ query }) => query.startsWith('filename:marketplace.json'))
   expect(marketplaceRequests).toHaveLength(2)
-  expect(marketplaceRequests[0].query).toBe(marketplaceRequests[1].query)
+  expect(requiredTestValue(marketplaceRequests[0]).query).toBe(requiredTestValue(marketplaceRequests[1]).query)
   expect(marketplaceRequests.map(({ time }) => time)).toEqual([0, 60_000])
 })
 
