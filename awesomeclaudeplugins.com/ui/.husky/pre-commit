@@ -1,7 +1,11 @@
-bun run --cwd awesomeclaudeplugins.com/ui lint || exit $?
+staged_files=$(git diff --cached --name-only)
 
-# Do not require crawler dependencies for UI-only commits.
-if git diff --cached --name-only -- awesomeclaudeplugins.com/crawler/ | grep -q .; then
+if printf '%s\n' "$staged_files" | grep -Eq '^awesomeclaudeplugins\.com/(ui/|shared/|biome\.shared\.json|package\.json|bun\.lock|bunfig\.toml|\.bun-version|\.npmrc)'; then
+  bun run --cwd awesomeclaudeplugins.com lint:ui || exit $?
+fi
+
+if printf '%s\n' "$staged_files" | grep -Eq '^awesomeclaudeplugins\.com/(crawler/|shared/|biome\.shared\.json|package\.json|bun\.lock|bunfig\.toml|\.bun-version|\.npmrc)'; then
+  # Do not require crawler dependencies for UI-only commits.
   # Bun on Windows names its shims <cmd>.exe; npm and Bun on Unix use the bare name.
   biome=
   for dir in awesomeclaudeplugins.com/crawler/node_modules/.bin awesomeclaudeplugins.com/node_modules/.bin; do

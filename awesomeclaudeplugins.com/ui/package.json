@@ -17,7 +17,7 @@
     "test:coverage:scripts": "bun scripts/run-test-groups.ts --coverage scripts",
     "test:e2e": "bun --bun playwright test",
     "test:e2e:standalone": "bun --bun playwright test --config=playwright.standalone.config.ts",
-    "lint": "bun --bun biome check .",
+    "lint": "bun --bun biome check --error-on-warnings .",
     "fix": "bun --bun biome check --write --unsafe .",
     "format": "bun --bun biome format --write ."
   },

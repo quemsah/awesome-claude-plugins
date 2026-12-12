@@ -120,7 +120,12 @@ export function RepoPageClient({
       setMarketplaceName(getMarketplaceName(result.manifest))
     }
 
-    loadPlugins()
+    loadPlugins().catch(() => {
+      if (cancelled) return
+      setPluginsLoading(false)
+      setPluginsStatus('error')
+      setPluginsError('Failed to load the repository manifest. Try again or open the manifest file directly.')
+    })
 
     return () => {
       // Flag before aborting, as `useLiveRepository` does: the rejection the abort raises must not

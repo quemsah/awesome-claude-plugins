@@ -38,7 +38,7 @@ export function useLiveRepository(apiBaseUrl: string, { owner, repoName }: Reque
       }
     }
 
-    loadLiveRepository()
+    loadLiveRepository().catch(() => undefined)
 
     return () => {
       cancelled = true

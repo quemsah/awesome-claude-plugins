@@ -176,7 +176,11 @@ export function SearchPage({ initialPluginCount, initialRepos, initialSearchTerm
           setPendingLoad(null)
         }
       }
-    })()
+    })().catch(() => {
+      if (!controller.signal.aborted) {
+        setFailedLoad('replace')
+      }
+    })
 
     return () => {
       controller.abort()
