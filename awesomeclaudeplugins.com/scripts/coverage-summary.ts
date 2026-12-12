@@ -1,5 +1,6 @@
 import { appendFile, readFile } from "node:fs/promises";
 import { relative, resolve } from "node:path";
+import thresholds from "./coverage-thresholds.json";
 
 const dataRecordPattern = /^DA:(\d+),(\d+)(?:,.*)?$/;
 const lineBreakPattern = /\r?\n/;
@@ -8,6 +9,7 @@ type Counts = { covered: number; total: number };
 
 type SourceRecord = {
 	source: string;
+	lines: Map<number, boolean>;
 	executableLines: number;
 	coveredLines: number;
 	functionsFound?: number;
@@ -18,6 +20,7 @@ type Report = {
 	path: string;
 	sourceFiles: number;
 	sources: string[];
+	records: SourceRecord[];
 	executableLines: number;
 	coveredLines: number;
 	functions: Counts | undefined;
@@ -29,7 +32,7 @@ function startSource(path: string, line: string, current?: SourceRecord): Source
 	const source = line.slice(3).trim();
 	if (!source)
 		throw new Error(`${path}: SF: record has an empty source path`);
-	return { source, executableLines: 0, coveredLines: 0 };
+	return { source, lines: new Map(), executableLines: 0, coveredLines: 0 };
 }
 
 function addLine(path: string, line: string, current: SourceRecord | undefined, seenLines: Set<number>) {
@@ -43,6 +46,7 @@ function addLine(path: string, line: string, current: SourceRecord | undefined, 
 			`${path}: duplicate DA: line ${lineNumber} in ${current.source}`,
 		);
 	seenLines.add(lineNumber);
+	current.lines.set(lineNumber, Number(match[2]) > 0);
 	current.executableLines++;
 	if (Number(match[2]) > 0) current.coveredLines++;
 }
@@ -110,6 +114,7 @@ export function parseLcov(path: string, contents: string): Report {
 		path,
 		sourceFiles: records.length,
 		sources: records.map((record) => record.source),
+		records,
 		functions: functionTotals(records),
 		executableLines: records.reduce(
 			(sum, record) => sum + record.executableLines,
@@ -327,7 +332,54 @@ async function readReport<T>(path: string, parse: (content: string) => T, issues
 	}
 }
 
-async function summarizeSuite(suite: Suite, measured: Set<string>) {
+type MergedLines = Map<string, Map<number, boolean>>;
+
+export function mergeLines(merged: MergedLines, report: Report, workspace: string, packagePath: string) {
+	for (const record of report.records) {
+		const source = normalizeSource(workspace, packagePath, record.source);
+		const lines = merged.get(source) ?? new Map<number, boolean>();
+		for (const [number, hit] of record.lines) {
+			lines.set(number, hit || lines.get(number) === true);
+		}
+		merged.set(source, lines);
+	}
+}
+
+function inRoots(source: string, roots: string[]): boolean {
+	return roots.some((root) => source.startsWith(`${root}/`));
+}
+
+export function evaluateGate(job: string, merged: MergedLines, tracked: string[]) {
+	const scopes = job === "app"
+		? [
+			{ name: "Frontend overall", minimum: thresholds.frontendOverall, roots: ["ui/src"] },
+			{ name: "Frontend business logic", minimum: thresholds.frontendBusinessLogic, roots: ["ui/src/lib", "ui/src/hooks", "ui/src/schemas", "ui/src/app/api"] },
+			{ name: "Shared packages", minimum: thresholds.shared, roots: sharedRoots },
+		]
+		: [{ name: "Crawler", minimum: thresholds.crawler, roots: ["crawler/src", "crawler/scripts"] }];
+	const eligible = new Set(missingSources(tracked, new Set()));
+	return scopes.map(({ name, minimum, roots }) => {
+		const counts = { covered: 0, total: 0 };
+		const uncovered: string[] = [];
+		for (const [source, lines] of merged) {
+			if (!eligible.has(source) || !inRoots(source, roots)) continue;
+			let hits = 0;
+			for (const hit of lines.values()) if (hit) hits++;
+			counts.covered += hits;
+			counts.total += lines.size;
+			if (hits === 0) uncovered.push(source);
+		}
+		const missing = [...eligible].filter((source) => inRoots(source, roots) && !merged.has(source));
+		// Shared packages must both contribute measured lines in the app job.
+		const hasAllShared = name !== "Shared packages" || roots.every((root) =>
+			[...merged.keys()].some((source) => eligible.has(source) && inRoots(source, [root])),
+		);
+		const passed = counts.total > 0 && hasAllShared && counts.covered * 100 >= minimum * counts.total;
+		return { name, minimum, counts, passed, missing, uncovered, hasAllShared };
+	});
+}
+
+async function summarizeSuite(suite: Suite, measured: Set<string>, merged: MergedLines) {
 	const dir = `${suite.packagePath}/coverage/${suite.group}`;
 	const name = `${suite.packagePath}/${suite.group}`;
 	if (suite.outcome === "skipped") return { row: `| ${name} | skipped | — | — | — |`, issues: [], incomplete: true, required: false };
@@ -335,6 +387,7 @@ async function summarizeSuite(suite: Suite, measured: Set<string>) {
 	const report = await readReport(`${dir}/lcov.info`, (content) => parseLcov(dir, content), issues);
 	const tests = await readReport(`${dir}/junit.xml`, parseJunit, issues);
 	for (const source of report?.sources ?? []) measured.add(normalizeSource(process.cwd(), suite.packagePath, source));
+	if (report) mergeLines(merged, report, process.cwd(), suite.packagePath);
 	const lines = report ? formatCounts({ covered: report.coveredLines, total: report.executableLines }) : "unavailable";
 	const functions = report?.functions ? formatCounts(report.functions) : "n/a";
 	const results = tests
@@ -349,15 +402,18 @@ async function summarizeSuite(suite: Suite, measured: Set<string>) {
 }
 
 async function main() {
-	const { suites, roots } = suitesFor(process.argv[2] ?? "");
+	const job = process.argv[2] ?? "";
+	const { suites, roots } = suitesFor(job);
 	const measured = new Set<string>();
+	const merged: MergedLines = new Map();
 	const results = [];
-	for (const suite of suites) results.push(await summarizeSuite(suite, measured));
+	for (const suite of suites) results.push(await summarizeSuite(suite, measured, merged));
 	const tracked = trackedSources(roots);
 	const missing = missingSources(tracked, measured);
 	const expected = missingSources(tracked, new Set()).length;
 	const incomplete = results.some((result) => result.incomplete);
 	const issues = results.flatMap((result) => result.issues);
+	const gates = incomplete ? [] : evaluateGate(job, merged, tracked);
 	const markdown = [
 		`## Bun coverage${incomplete ? " (partial run)" : ""}`,
 		"",
@@ -366,6 +422,16 @@ async function main() {
 		"| Suite | Tests | Reported time | Lines (measured) | Functions (measured) |",
 		"| --- | --- | ---: | ---: | ---: |",
 		...results.map((result) => result.row),
+		"",
+		"### Coverage gate (unique measured source lines)",
+		"",
+		...(incomplete ? ["Not evaluated: incomplete test run."] : [
+			"| Scope | Lines covered | Minimum | Status | Missing files | Zero-hit files |",
+			"| --- | ---: | ---: | --- | ---: | ---: |",
+			...gates.map((gate) => `| ${gate.name} | ${formatCounts(gate.counts)} | ${gate.minimum}% | ${gate.passed ? "PASS" : "FAIL"} | ${gate.missing.length} | ${gate.uncovered.length} |`),
+			...gates.filter((gate) => !gate.hasAllShared).map((gate) => `${gate.name}: both shared packages must have measured sources.`),
+			...new Set(gates.flatMap((gate) => gate.uncovered).sort().map((source) => `- Zero-hit file: ${source}`)),
+		]),
 		"",
 		`### Tracked source files absent from this job's available LCOV reports: ${missing.length}/${expected}`,
 		"",
@@ -379,7 +445,7 @@ async function main() {
 	console.log(markdown);
 	const summaryPath = process.env.GITHUB_STEP_SUMMARY;
 	if (summaryPath) await appendFile(summaryPath, markdown, "utf8");
-	if (results.some((result) => result.required)) process.exitCode = 1;
+	if (results.some((result) => result.required) || gates.some((gate) => !gate.passed)) process.exitCode = 1;
 }
 
 if (import.meta.main) {
