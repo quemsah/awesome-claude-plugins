@@ -519,6 +519,26 @@ test('scheduled IndexNow keeps its baseline on invalid rollback release artifact
     let versionChecks = 0
     let downloadRequests = 0
     let cancelledDownloads = 0
+
+    function downloadArtifact() {
+    downloadRequests++
+    if (scenario === 'missing-body') return { ok: true, body: null }
+    if (scenario === 'stream-overflow') {
+      // Keep the stream open after its oversized first chunk. It must be
+      // explicitly canceled rather than merely unlocked by the consumer.
+      const body = new ReadableStream({
+        start(controller) {
+          controller.enqueue(Buffer.concat([artifactBytes, Buffer.from('extra')]))
+        },
+        cancel() {
+          cancelledDownloads++
+        },
+      })
+      return new Response(body)
+    }
+    if (scenario === 'truncated-stream') return new Response(artifactBytes.subarray(0, -1))
+    return new Response(artifactBytes)
+    }
     saveBaseline(baselinePath, new Map([['retained/repo', { url: `${site}/retained/repo`, fingerprint: 'baseline' }]]))
 
     try {
@@ -558,25 +578,7 @@ test('scheduled IndexNow keeps its baseline on invalid rollback release artifact
               }),
             }
           }
-          if (endpoint === artifactUrl) {
-            downloadRequests++
-            if (scenario === 'missing-body') return { ok: true, body: null }
-            if (scenario === 'stream-overflow') {
-              // Keep the stream open after its oversized first chunk. It must be
-              // explicitly canceled rather than merely unlocked by the consumer.
-              const body = new ReadableStream({
-                start(controller) {
-                  controller.enqueue(Buffer.concat([artifactBytes, Buffer.from('extra')]))
-                },
-                cancel() {
-                  cancelledDownloads++
-                },
-              })
-              return new Response(body)
-            }
-            if (scenario === 'truncated-stream') return new Response(artifactBytes.subarray(0, -1))
-            return new Response(artifactBytes)
-          }
+          if (endpoint === artifactUrl) return downloadArtifact()
           if (endpoint === 'https://api.indexnow.org/indexnow') {
             submitted.push(endpoint)
             return { ok: true }

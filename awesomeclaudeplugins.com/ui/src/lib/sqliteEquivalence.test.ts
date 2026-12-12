@@ -48,6 +48,23 @@ function referenceSearch(
   return { repos, total, pluginsCount, hasMore }
 }
 
+function expectFtsOrdering(
+  matches: ReturnType<ReturnType<typeof getSqliteReader>['searchRepos']>['matches'],
+  sort: Parameters<typeof compareCatalogRepos>[2]
+) {
+  // Verify FTS5 metric ordering and BM25 tie breaking on equal metric ranks
+  for (let i = 0; i < matches.length - 1; i++) {
+    const curr = matches.at(i)
+    const next = matches.at(i + 1)
+    if (!(curr && next)) throw new Error('Expected adjacent search matches')
+    const cmp = compareCatalogRepos(curr.item, next.item, sort)
+    expect(cmp).toBeLessThanOrEqual(0)
+    if (cmp === 0) {
+      expect(curr.score).toBeLessThanOrEqual(next.score)
+    }
+  }
+}
+
 describe('SQLite catalog migration regression and equivalence gate', () => {
   let reader: ReturnType<typeof getSqliteReader>
   let allRecords: CatalogRepo[]
@@ -115,17 +132,7 @@ describe('SQLite catalog migration regression and equivalence gate', () => {
         expect(sqliteFull.hasMore).toBe(expectedSearch.hasMore)
         expect(sqliteFull.repos.map((r) => r.id)).toEqual(expectedSearch.matches.map((m) => m.item.id))
 
-        // Verify FTS5 metric ordering and BM25 tie breaking on equal metric ranks
-        for (let i = 0; i < expectedSearch.matches.length - 1; i++) {
-          const curr = expectedSearch.matches.at(i)
-          const next = expectedSearch.matches.at(i + 1)
-          if (!(curr && next)) throw new Error('Expected adjacent search matches')
-          const cmp = compareCatalogRepos(curr.item, next.item, sort)
-          expect(cmp).toBeLessThanOrEqual(0)
-          if (cmp === 0) {
-            expect(curr.score).toBeLessThanOrEqual(next.score)
-          }
-        }
+        expectFtsOrdering(expectedSearch.matches, sort)
 
         if (sqliteFull.total > 0 && page === 0) {
           expect(sqliteFull.repos.length).toBeGreaterThan(0)

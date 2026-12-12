@@ -71,52 +71,50 @@ function PluginResults({
   repoPath,
   handleRetry,
 }: PluginResultsProps) {
-  return (
-    pluginsLoading && !pluginsStatus && !pluginsError ? (
-      <p className="text-muted-foreground py-4 text-center" role="status">
-        Loading plugins...
-      </p>
-    ) : pluginsStatus === 'missing' ? (
-      <p className="text-muted-foreground py-4 text-center" role="status">
-        No marketplace or standalone plugin manifest was found in this repository.
-      </p>
-    ) : pluginsError ? (
-      <div className="flex flex-wrap items-center justify-center gap-3 py-4" role="alert">
-        <p className="text-destructive">{pluginsError}</p>
-        <RetryButton onRetry={handleRetry} />
-        <a className="text-sm underline underline-offset-4" href={manifestUrl} rel="noreferrer" target="_blank">
-          View {manifestPath.slice(manifestPath.lastIndexOf('/') + 1)}
+  return pluginsLoading && !pluginsStatus && !pluginsError ? (
+    <p className="text-muted-foreground py-4 text-center" role="status">
+      Loading plugins...
+    </p>
+  ) : pluginsStatus === 'missing' ? (
+    <p className="text-muted-foreground py-4 text-center" role="status">
+      No marketplace or standalone plugin manifest was found in this repository.
+    </p>
+  ) : pluginsError ? (
+    <div className="flex flex-wrap items-center justify-center gap-3 py-4" role="alert">
+      <p className="text-destructive">{pluginsError}</p>
+      <RetryButton onRetry={handleRetry} />
+      <a className="text-sm underline underline-offset-4" href={manifestUrl} rel="noreferrer" target="_blank">
+        View {manifestPath.slice(manifestPath.lastIndexOf('/') + 1)}
+      </a>
+    </div>
+  ) : plugins.length > 0 ? (
+    <div className="space-y-4">
+      {loadedKind === 'standalone-plugin' ? (
+        <a
+          className="text-sm underline"
+          href={`${rawBaseUrl}/${encodeURIComponent(owner)}/${encodeURIComponent(repoName)}/HEAD/.claude-plugin/plugin.json`}
+          rel="noopener noreferrer"
+          target="_blank"
+        >
+          View plugin.json
         </a>
-      </div>
-    ) : plugins.length > 0 ? (
-      <div className="space-y-4">
-        {loadedKind === 'standalone-plugin' ? (
-          <a
-            className="text-sm underline"
-            href={`${rawBaseUrl}/${encodeURIComponent(owner)}/${encodeURIComponent(repoName)}/HEAD/.claude-plugin/plugin.json`}
-            rel="noopener noreferrer"
-            target="_blank"
-          >
-            View plugin.json
-          </a>
-        ) : null}
-        {plugins.map((plugin, index) => (
-          <article key={`${plugin.id || ''}-${plugin.name || ''}-${index}`}>
-            <PluginCard
-              {...(loadedKind === undefined ? {} : { manifestKind: loadedKind })}
-              {...(marketplaceName === undefined ? {} : { marketplaceName })}
-              plugin={plugin}
-              repo={displayedRepo}
-              repoPath={repoPath}
-            />
-          </article>
-        ))}
-      </div>
-    ) : (
-      <p className="text-muted-foreground py-4 text-center" role="status">
-        No Claude Code plugins found in this repository.
-      </p>
-    )
+      ) : null}
+      {plugins.map((plugin, index) => (
+        <article key={`${plugin.id || ''}-${plugin.name || ''}-${index}`}>
+          <PluginCard
+            {...(loadedKind === undefined ? {} : { manifestKind: loadedKind })}
+            {...(marketplaceName === undefined ? {} : { marketplaceName })}
+            plugin={plugin}
+            repo={displayedRepo}
+            repoPath={repoPath}
+          />
+        </article>
+      ))}
+    </div>
+  ) : (
+    <p className="text-muted-foreground py-4 text-center" role="status">
+      No Claude Code plugins found in this repository.
+    </p>
   )
 }
 
