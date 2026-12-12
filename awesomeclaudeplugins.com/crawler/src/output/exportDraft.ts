@@ -1,7 +1,7 @@
+import type { Database } from 'bun:sqlite'
 import { createHash } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path'
-import type Database from 'better-sqlite3'
 import { getArtifactPublication } from '../publish/artifactPublisher.js'
 import { hasArtifactTable, readDraftSnapshot, resolveArtifactPaths } from '../publish/publishRun.js'
 import { buildRepoDetailsShards, buildSearchIndex } from './splitCatalog.js'
@@ -55,7 +55,7 @@ function writeLegacyDraftFiles(dataDir: string, files: ReturnType<typeof readDra
   }
 }
 
-function copyArtifactSnapshot(db: Database.Database, runId: string, dataDir: string): void {
+function copyArtifactSnapshot(db: Database, runId: string, dataDir: string): void {
   if (!hasArtifactTable(db)) return
   const publication = getArtifactPublication(db, runId)
   const paths = resolveArtifactPaths()
@@ -72,7 +72,7 @@ function copyArtifactSnapshot(db: Database.Database, runId: string, dataDir: str
   copyFileSync(artifactPath, resolve(dataDir, 'catalog.sqlite'))
 }
 
-export function exportDraftSnapshot(db: Database.Database, runId: string, directory: string): void {
+export function exportDraftSnapshot(db: Database, runId: string, directory: string): void {
   const files = readDraftSnapshot(db, runId)
   const target = resolveExportTarget(directory)
   try {

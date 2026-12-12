@@ -1,8 +1,8 @@
+import type { Database } from 'bun:sqlite'
 import { createHash } from 'node:crypto'
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { openPublicCatalog, type SnapshotManifest } from '@awesome-claude-plugins/catalog-snapshot'
-import type Database from 'better-sqlite3'
 import { type BuildPublicCatalogOptions, buildPublicCatalogFromCrawler } from '../output/publicCatalog.js'
 import { getRun } from '../storage/runs.js'
 
@@ -63,7 +63,7 @@ export function verifyReleasePointer(pointer: CatalogReleasePointer, manifest: S
   }
 }
 
-export function getArtifactPublication(db: Database.Database, runId: string): ArtifactPublicationRow | null {
+export function getArtifactPublication(db: Database, runId: string): ArtifactPublicationRow | null {
   const row = db.prepare('SELECT * FROM artifact_publications WHERE run_id = ?').get(runId) as ArtifactPublicationRow | undefined
   return row ?? null
 }
@@ -85,7 +85,7 @@ function computeFileSha256(filePath: string): string {
 }
 
 function tryReusePreservedArtifact(
-  db: Database.Database,
+  db: Database,
   runId: string,
   existingPub: ArtifactPublicationRow,
 ): { manifest: SnapshotManifest; publication: ArtifactPublicationRow } | null {
@@ -141,7 +141,7 @@ function verifyDraftStatsMatch(outputPath: string, draftStats: NonNullable<Build
 }
 
 function recoverExistingPublication(
-  db: Database.Database,
+  db: Database,
   runId: string,
   existingPub: ArtifactPublicationRow,
   options: BuildPublicCatalogOptions,
@@ -202,7 +202,7 @@ function recoverExistingPublication(
 }
 
 function registerNewPublication(
-  db: Database.Database,
+  db: Database,
   runId: string,
   manifest: SnapshotManifest,
   options: BuildPublicCatalogOptions,
@@ -267,7 +267,7 @@ function registerNewPublication(
 }
 
 export function prepareArtifactPublication(
-  db: Database.Database,
+  db: Database,
   runId: string,
   options: BuildPublicCatalogOptions,
 ): { manifest: SnapshotManifest; publication: ArtifactPublicationRow } {
@@ -303,7 +303,7 @@ export function prepareArtifactPublication(
 }
 
 export function markArtifactUploaded(
-  db: Database.Database,
+  db: Database,
   runId: string,
   uploadedAt = new Date().toISOString(),
   details?: { releasePointer?: string; artifactUrl?: string },
@@ -316,7 +316,7 @@ export function markArtifactUploaded(
   return result.changes > 0
 }
 
-export function markArtifactFailed(db: Database.Database, runId: string, diagnosticCode: string): boolean {
+export function markArtifactFailed(db: Database, runId: string, diagnosticCode: string): boolean {
   const result = db
     .prepare("UPDATE artifact_publications SET state = 'failed', diagnostic_code = ? WHERE run_id = ? AND state != 'uploaded'")
     .run(diagnosticCode, runId)
@@ -425,7 +425,7 @@ function reconstructPointerFromArtifact(
 export function ensureReleasePointerFile(
   paths: { pointerPath: string; outputPath?: string },
   publication: ArtifactPublicationRow,
-  db?: Database.Database,
+  db?: Database,
 ): void {
   const syncDb = (url: string, pointerObj: unknown) => {
     if (db) {

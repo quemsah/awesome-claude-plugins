@@ -1,5 +1,5 @@
+import type { Database } from 'bun:sqlite'
 import type { CatalogRecord } from '@awesome-claude-plugins/catalog-snapshot'
-import type Database from 'better-sqlite3'
 import { parsePluginSummariesJson } from '../github/pluginSummaries.js'
 import type { PublishableRepository } from '../storage/repositories.js'
 import { assertValidStatsDraft, type StatsRecord } from './statsDraft.js'
@@ -117,7 +117,7 @@ export function renderMarkdownPaths(repositories: readonly PublishableRepository
   return `${JSON.stringify(paths)}\n`
 }
 
-export function renderStats(db: Database.Database, draft?: StatsRecord): string {
+export function renderStats(db: Database, draft?: StatsRecord): string {
   const history = db.prepare('SELECT id, date, size FROM stats ORDER BY id').all() as StatsRecord[]
   if (draft) {
     assertValidStatsDraft(draft)

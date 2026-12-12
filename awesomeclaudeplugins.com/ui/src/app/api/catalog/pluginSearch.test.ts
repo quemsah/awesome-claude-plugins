@@ -1,58 +1,56 @@
 /** biome-ignore-all lint/style/useNamingConvention: Fixture mirrors catalog field names. */
 
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'bun:test'
 
-const { fixtureRepos } = vi.hoisted(() => ({
-  fixtureRepos: [
-    {
-      id: 999_001,
-      html_url: 'https://github.com/catalog-fixture/generic-toolkit',
-      owner: 'catalog-fixture',
-      owner_url: 'https://github.com/catalog-fixture',
-      repo_name: 'generic-toolkit',
-      description: 'A collection of developer tools',
-      stargazers_count: 9,
-      forks_count: 2,
-      subscribers_count: 1,
-      plugins_count: 1,
-      plugins: [{ name: 'zerogravityplugin', description: 'aurora system diagnostics' }],
-    },
-    {
-      id: 999_002,
-      html_url: 'https://github.com/catalog-fixture/large-marketplace',
-      owner: 'catalog-fixture',
-      owner_url: 'https://github.com/catalog-fixture',
-      repo_name: 'large-marketplace',
-      description: 'A large marketplace with many plugins',
-      stargazers_count: 5,
-      forks_count: 1,
-      subscribers_count: 1,
-      plugins_count: 50,
-      plugins: Array.from({ length: 50 }, (_, i) => ({
-        name: i === 30 ? 'thirtyfirstplugin' : i === 49 ? 'fiftiethplugin' : `plugin-${i + 1}`,
-        description:
-          i === 30
-            ? 'unique thirty-first plugin capability'
-            : i === 49
-              ? 'unique fiftieth plugin capability'
-              : `description for plugin ${i + 1}`,
-      })),
-    },
-    ...Array.from({ length: 24 }, (_, i) => ({
-      id: 999_100 + i,
-      html_url: `https://github.com/cache-fixture/cache-entry-${i}`,
-      owner: 'cache-fixture',
-      owner_url: 'https://github.com/cache-fixture',
-      repo_name: `cache-entry-${i}`,
-      description: 'repeated-cache-fixture',
-      stargazers_count: 100 - i,
-      forks_count: 1,
-      subscribers_count: 1,
-      plugins_count: 1,
-      plugins: [{ name: 'cached-plugin' }],
+const fixtureRepos = [
+  {
+    id: 999_001,
+    html_url: 'https://github.com/catalog-fixture/generic-toolkit',
+    owner: 'catalog-fixture',
+    owner_url: 'https://github.com/catalog-fixture',
+    repo_name: 'generic-toolkit',
+    description: 'A collection of developer tools',
+    stargazers_count: 9,
+    forks_count: 2,
+    subscribers_count: 1,
+    plugins_count: 1,
+    plugins: [{ name: 'zerogravityplugin', description: 'aurora system diagnostics' }],
+  },
+  {
+    id: 999_002,
+    html_url: 'https://github.com/catalog-fixture/large-marketplace',
+    owner: 'catalog-fixture',
+    owner_url: 'https://github.com/catalog-fixture',
+    repo_name: 'large-marketplace',
+    description: 'A large marketplace with many plugins',
+    stargazers_count: 5,
+    forks_count: 1,
+    subscribers_count: 1,
+    plugins_count: 50,
+    plugins: Array.from({ length: 50 }, (_, i) => ({
+      name: i === 30 ? 'thirtyfirstplugin' : i === 49 ? 'fiftiethplugin' : `plugin-${i + 1}`,
+      description:
+        i === 30
+          ? 'unique thirty-first plugin capability'
+          : i === 49
+            ? 'unique fiftieth plugin capability'
+            : `description for plugin ${i + 1}`,
     })),
-  ],
-}))
+  },
+  ...Array.from({ length: 24 }, (_, i) => ({
+    id: 999_100 + i,
+    html_url: `https://github.com/cache-fixture/cache-entry-${i}`,
+    owner: 'cache-fixture',
+    owner_url: 'https://github.com/cache-fixture',
+    repo_name: `cache-entry-${i}`,
+    description: 'repeated-cache-fixture',
+    stargazers_count: 100 - i,
+    forks_count: 1,
+    subscribers_count: 1,
+    plugins_count: 1,
+    plugins: [{ name: 'cached-plugin' }],
+  })),
+]
 
 import { existsSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -60,8 +58,8 @@ import { join } from 'node:path'
 import type { SnapshotInput } from '@awesome-claude-plugins/catalog-snapshot'
 import { buildPublicCatalog } from '@awesome-claude-plugins/catalog-snapshot/build'
 
-const fixtureDbPath = join(tmpdir(), 'vitest-plugin-search-fixture.sqlite')
-const fixtureManifestPath = join(tmpdir(), 'vitest-plugin-search-fixture.manifest.json')
+const fixtureDbPath = join(tmpdir(), 'bun-test-plugin-search-fixture.sqlite')
+const fixtureManifestPath = join(tmpdir(), 'bun-test-plugin-search-fixture.manifest.json')
 
 if (!(existsSync(fixtureDbPath) && existsSync(fixtureManifestPath))) {
   const manifest = buildPublicCatalog(
@@ -85,7 +83,7 @@ type Plugin = { description?: string; name?: string }
 type CatalogRepo = { id: number; owner: string | null; plugins?: Plugin[]; repo_name: string | null }
 type CatalogPayload = { hasMore: boolean; pluginsCount: number; repos: CatalogRepo[]; total: number }
 
-const expectedRepo: CatalogRepo = {
+const expectedRepo: Required<CatalogRepo> = {
   id: 999_001,
   owner: 'catalog-fixture',
   repo_name: 'generic-toolkit',

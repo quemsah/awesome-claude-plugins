@@ -19,16 +19,13 @@
     "./fingerprint": {
       "types": "./src/fingerprint.d.ts",
       "import": "./src/fingerprint.js"
+    },
+    "./sqlitePragma": {
+      "types": "./src/sqlitePragma.d.ts",
+      "import": "./src/sqlitePragma.js"
     }
   },
   "scripts": {
-    "test": "node --test test/*.test.mjs"
-  },
-  "dependencies": {
-    "better-sqlite3": "12.11.1"
-  },
-  "devDependencies": {
-    "@types/better-sqlite3": "^7.6.13",
-    "@types/node": "*"
+    "test": "bun test --max-concurrency=1 test/*.test.mjs"
   }
 }

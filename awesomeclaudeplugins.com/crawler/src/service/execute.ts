@@ -1,4 +1,4 @@
-import type Database from 'better-sqlite3'
+import type { Database } from 'bun:sqlite'
 import type { DiscoverySummary } from '../crawl/discover.js'
 import type { EnrichmentCounts } from '../crawl/enrich.js'
 import { type CrawlDiscoverySummary, CrawlError, type CrawlSummary, runCrawl } from '../crawl/runCrawl.js'
@@ -282,7 +282,7 @@ function normalizeStoredDiscovery(value: StoredDiscoverySummary): RunReport['dis
   return discovery
 }
 
-function storedReport(db: Database.Database, runId: string): Partial<RunReport> | null {
+function storedReport(db: Database, runId: string): Partial<RunReport> | null {
   const raw = getSetting(db, `run_report_${runId}`)
   if (raw === null) return null
   const value: unknown = JSON.parse(raw)
@@ -350,7 +350,7 @@ function problematicRanges(errors: ReturnType<typeof listRunErrors>): string[] {
   ]
 }
 
-function telegramProgress(db: Database.Database, runId: string, includeProgress: boolean): TelegramSummary['progress'] {
+function telegramProgress(db: Database, runId: string, includeProgress: boolean): TelegramSummary['progress'] {
   if (!includeProgress) return undefined
   const progress = inspectProgress(db)
   if (progress.run?.runId !== runId) return undefined
@@ -369,7 +369,7 @@ function telegramProgress(db: Database.Database, runId: string, includeProgress:
   }
 }
 
-function progressSnapshot(db: Database.Database, runId: string, log: (event: LogEvent) => void): TelegramSummary['progress'] {
+function progressSnapshot(db: Database, runId: string, log: (event: LogEvent) => void): TelegramSummary['progress'] {
   try {
     return telegramProgress(db, runId, true)
   } catch {
@@ -383,7 +383,7 @@ function deletedCount(enrichment: EnrichmentCounts | undefined, health: CrawlSum
 }
 
 function summary(
-  db: Database.Database,
+  db: Database,
   runId: string,
   counts?: CrawlSummary,
   buckets?: GitHubRateBuckets,
@@ -411,7 +411,7 @@ function summary(
   }
 }
 
-function logDelivery(db: Database.Database, runId: string, now: () => Date, log: (event: LogEvent) => void, error: unknown): void {
+function logDelivery(db: Database, runId: string, now: () => Date, log: (event: LogEvent) => void, error: unknown): void {
   if (error instanceof ShutdownError) return
   const failure = error instanceof TelegramNotificationError ? error.category : 'delivery_failed'
   log({ level: 'error', phase: 'notify', category: failure, runId })
@@ -424,7 +424,7 @@ function logDelivery(db: Database.Database, runId: string, now: () => Date, log:
 }
 
 async function notifyFailure(
-  db: Database.Database,
+  db: Database,
   runId: string,
   reason: string,
   notifier: Notifier | undefined,
@@ -443,7 +443,7 @@ async function notifyFailure(
   }
 }
 
-function guardGit(db: Database.Database, git: GitHubGit, onBlocked: () => void, signal?: AbortSignal): GitHubGit {
+function guardGit(db: Database, git: GitHubGit, onBlocked: () => void, signal?: AbortSignal): GitHubGit {
   const check = () => {
     if (signal?.aborted) throw new PublicationError('terminated')
     if (getActiveRun(db)) {
@@ -483,7 +483,7 @@ function guardGit(db: Database.Database, git: GitHubGit, onBlocked: () => void, 
   }
 }
 
-function recordPublishFailure(db: Database.Database, runId: string, reason: string, now: () => Date, log: (event: LogEvent) => void): void {
+function recordPublishFailure(db: Database, runId: string, reason: string, now: () => Date, log: (event: LogEvent) => void): void {
   if (!getRun(db, runId)) return
   try {
     recordRunError(db, { run_id: runId, phase: 'publish', error_type: reason, retry_count: 0, occurred_at: now().toISOString() })
@@ -493,7 +493,7 @@ function recordPublishFailure(db: Database.Database, runId: string, reason: stri
 }
 
 async function notifyPublishSuccess(
-  db: Database.Database,
+  db: Database,
   runId: string,
   sha: string,
   progress: TelegramSummary['progress'],
@@ -514,7 +514,7 @@ async function notifyPublishSuccess(
 }
 
 export async function executePublish(
-  db: Database.Database,
+  db: Database,
   git: GitHubGit,
   runId: string,
   options: ExecuteOptions & { writeEnabled: true; recover?: boolean },
@@ -555,7 +555,7 @@ export async function executePublish(
   return { status: 'published', runId, sha, ...(report ? { report } : {}) }
 }
 
-async function notifyCrawlStart(db: Database.Database, runId: string, notifier: Notifier | undefined): Promise<unknown> {
+async function notifyCrawlStart(db: Database, runId: string, notifier: Notifier | undefined): Promise<unknown> {
   if (!notifier) return undefined
   try {
     await notifier.notifyStart(summary(db, runId))
@@ -566,7 +566,7 @@ async function notifyCrawlStart(db: Database.Database, runId: string, notifier: 
 }
 
 async function crawlAndPrepare(
-  db: Database.Database,
+  db: Database,
   reader: GitHubReader,
   runId: string,
   options: CrawlOptions,
@@ -605,7 +605,7 @@ async function crawlAndPrepare(
 }
 
 async function handleCrawlFailure(
-  db: Database.Database,
+  db: Database,
   runId: string,
   error: unknown,
   counts: CrawlSummary | undefined,
@@ -630,7 +630,7 @@ async function handleCrawlFailure(
 }
 
 async function notifyDryRun(
-  db: Database.Database,
+  db: Database,
   runId: string,
   counts: CrawlSummary,
   options: CrawlOptions,
@@ -746,7 +746,7 @@ function logGenericProgress(
 }
 
 function emitProgressSnapshot(
-  db: Database.Database,
+  db: Database,
   runId: string,
   phase: CrawlExecutionPhase,
   startedAt: Date,
@@ -794,7 +794,7 @@ function emitProgressSnapshot(
 }
 
 export async function executeCrawl(
-  db: Database.Database,
+  db: Database,
   reader: GitHubReader,
   runId: string,
   options: CrawlOptions,

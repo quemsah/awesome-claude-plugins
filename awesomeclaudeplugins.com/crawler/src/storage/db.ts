@@ -1,6 +1,7 @@
+import { Database } from 'bun:sqlite'
 import { lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
-import Database from 'better-sqlite3'
+import { sqlitePragma } from '@awesome-claude-plugins/catalog-snapshot/sqlitePragma'
 import { initializeSchema } from './schema.js'
 
 function isWithinData(path: string): boolean {
@@ -28,7 +29,7 @@ export function assertRailwayTarget(dbPath: string, realDirectory: string): void
 export function openDatabase(
   dbPath: string = process.env.DB_PATH ?? '',
   options: { railway?: boolean; mountInfo?: string } = {},
-): Database.Database {
+): Database {
   const railway =
     options.railway === true ||
     Boolean(process.env.RAILWAY_PROJECT_ID || process.env.RAILWAY_ENVIRONMENT_ID || process.env.RAILWAY_SERVICE_ID)
@@ -57,14 +58,14 @@ export function openDatabase(
 
   const db = new Database(dbPath)
   try {
-    db.pragma('journal_mode = WAL')
-    db.pragma('synchronous = NORMAL')
-    db.pragma('foreign_keys = ON')
-    db.pragma('busy_timeout = 5000')
+    sqlitePragma(db, 'journal_mode = WAL')
+    sqlitePragma(db, 'synchronous = NORMAL')
+    sqlitePragma(db, 'foreign_keys = ON')
+    sqlitePragma(db, 'busy_timeout = 5000')
     initializeSchema(db)
     return db
   } catch (error) {
-    db.close()
+    db.close(true)
     throw error
   }
 }
@@ -75,7 +76,7 @@ export function openDatabase(
 export function openReadOnlyDatabase(
   dbPath: string = process.env.DB_PATH ?? '',
   options: { railway?: boolean; mountInfo?: string } = {},
-): Database.Database {
+): Database {
   const railway =
     options.railway === true ||
     Boolean(process.env.RAILWAY_PROJECT_ID || process.env.RAILWAY_ENVIRONMENT_ID || process.env.RAILWAY_SERVICE_ID)
@@ -102,14 +103,14 @@ export function openReadOnlyDatabase(
     throw new Error('DB_PATH is required to open the database')
   }
 
-  const db = new Database(dbPath, { readonly: true, fileMustExist: true })
+  const db = new Database(dbPath, { readonly: true, create: false })
   try {
-    db.pragma('query_only = ON')
-    db.pragma('foreign_keys = ON')
-    db.pragma('busy_timeout = 5000')
+    sqlitePragma(db, 'query_only = ON')
+    sqlitePragma(db, 'foreign_keys = ON')
+    sqlitePragma(db, 'busy_timeout = 5000')
     return db
   } catch (error) {
-    db.close()
+    db.close(true)
     throw error
   }
 }

@@ -1,4 +1,4 @@
-import type Database from 'better-sqlite3'
+import type { Database } from 'bun:sqlite'
 import { repositorySearchQueryVersion } from '../github/repositorySearchQueries.js'
 import type { Log } from '../logging.js'
 import type { DiscoverySource } from './discoveryCandidates.js'
@@ -24,14 +24,14 @@ export type DiscoverySourceSnapshot = {
   repeatedIncompletePartitions?: PartitionIdentity[]
 }
 
-export function readDiscoverySource(db: Database.Database, source: DiscoverySource): DiscoverySourceSnapshot {
+export function readDiscoverySource(db: Database, source: DiscoverySource): DiscoverySourceSnapshot {
   const saved = JSON.parse(getSetting(db, `discovery_source_${source}`) ?? '{}') as DiscoverySourceSnapshot
   return source === 'repo_search' && saved.queryVersion !== repositorySearchQueryVersion ? {} : saved
 }
 
 /** Persist each source independently, including interrupted attempts before their error propagates. */
 export function recordDiscoverySourceOutcome(
-  db: Database.Database,
+  db: Database,
   runId: string,
   source: DiscoverySource,
   outcome: SourceOutcome,

@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import { rmSync } from 'node:fs'
 import { join } from 'node:path'
-import { after, describe, it } from 'node:test'
+import { afterAll, describe, it } from 'bun:test'
 import { fileURLToPath } from 'node:url'
-import Database from 'better-sqlite3'
+import { Database } from 'bun:sqlite'
 import { buildPublicCatalog } from '../src/build.js'
 import { openPublicCatalog } from '../src/read.js'
 
@@ -75,7 +75,7 @@ function legacySort(repos, sortOption) {
 }
 
 describe('searchEquivalence', () => {
-  after(() => {
+  afterAll(() => {
     try {
       rmSync(tempDbPath, { force: true })
     } catch {}
@@ -335,7 +335,7 @@ describe('searchEquivalence', () => {
         }
       },
       close() {
-        db.close()
+        db.close(true)
       },
     }
   }
@@ -350,9 +350,6 @@ describe('searchEquivalence', () => {
    * providing full search coverage across large marketplaces.
    */
   it('exhibits differential search equivalence across popular, rare, and boundary queries in all 5 sort options', async () => {
-    const { createRequire } = await import('node:module')
-    const Database = createRequire(import.meta.url)('better-sqlite3')
-
     const searchTestRepos = [
       {
         id: 101,
@@ -469,7 +466,7 @@ describe('searchEquivalence', () => {
           }
         }
       } finally {
-        legacySearch.close()
+        legacySearch.close(true)
         reader.close()
       }
     } finally {
@@ -480,9 +477,6 @@ describe('searchEquivalence', () => {
   })
 
   it('preserves search ranking and BM25 scores in the presence of case-variant duplicates', async () => {
-    const { createRequire } = await import('node:module')
-    const Database = createRequire(import.meta.url)('better-sqlite3')
-
     // Two canonical repos with identical metrics
     const canonicalRepos = [
       {

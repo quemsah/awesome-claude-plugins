@@ -1,5 +1,6 @@
 import type { EnrichmentCounts } from '../crawl/enrich.js'
 import type { HealthCheckSummary } from '../crawl/healthCheck.js'
+import type { FetchTransport } from '../fetch.js'
 import type { GitHubRateBuckets } from '../github/rateBudget.js'
 import { ShutdownError, sleepWithShutdown, throwIfShutdown } from '../shutdown.js'
 
@@ -65,7 +66,7 @@ export type TelegramClock = {
 export type TelegramOptions = {
   botToken: string
   chatId: string
-  fetch?: typeof fetch
+  fetch?: FetchTransport
   clock?: TelegramClock
   signal?: AbortSignal
 }
@@ -222,7 +223,7 @@ export function truncateTelegramMessage(text: string, maxLength = MAX_MESSAGE_LE
 export class TelegramNotifier {
   readonly #botToken: string
   readonly #chatId: string
-  readonly #transport: typeof fetch
+  readonly #transport: FetchTransport
   readonly #clock: TelegramClock
   readonly #signal?: AbortSignal
 

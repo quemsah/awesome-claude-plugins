@@ -1,8 +1,8 @@
 # Catalog search performance
 
 The UI uses an immutable, in-memory SQLite FTS5 index, built lazily on the first
-nonempty search. Browsing without a search does not load the SQLite native addon.
-SSR and API routes reuse the same index when hosted in the same Node.js process
+nonempty search. Browsing without a search does not load the SQLite database.
+SSR and API routes reuse the same index when hosted in the same Bun process
 (though separate worker processes still need separate indexes). Searches perform
 matching, BM25 ranking, metric sorting, counting and
 pagination in SQLite. Only the requested page crosses into JavaScript. There is no
@@ -23,14 +23,14 @@ versus the Porter stem `capabl` of `capability`).
 
 ## Reproduce
 
-Run from `ui` with the project's Node 26 and Bun versions:
+Run from `ui` with the version pinned in the workspace `.bun-version`:
 
 ```sh
 bun install --frozen-lockfile
 bun run build
 PORT=3001 bun run start
 # In another terminal; create .local first if saving the report:
-node scripts/benchmark-catalog-search.mjs --url http://127.0.0.1:3001 --out .local/search-proof.json
+bun scripts/benchmark-catalog-search.mjs --url http://127.0.0.1:3001 --out .local/search-proof.json
 ```
 
 The script measures twelve uncached queries across all five sort modes, a burst of ten
@@ -57,7 +57,7 @@ not a guarantee for other hardware or catalog sizes.
 
 The RAM benchmark compares the exact PR head with its current base commit on one
 GitHub Actions runner. It installs both revisions independently and executes three
-separate Node 26 processes for each revision (alternating main/PR). The
+separate Bun processes for each revision (alternating main/PR). The
 `Catalog search memory A/B` workflow publishes median RSS and RSS deltas in the
 Actions job summary, and uploads per-process JSON with heap, external and peak RSS.
 
@@ -66,12 +66,12 @@ after import (without initializing either search engine), after the first
 query (FTS5 initializes here in the PR), and after six *different* searches. The benchmark checks that both revisions
 use the identical checked-in `repos.json` file. Run locally by checking out
 both revisions, installing dependencies in each root, then from each `ui`
-directory invoking the PR's shared script with Node 26:
+directory invoking the PR's shared script with Bun:
 
 ```sh
-node --expose-gc /path/to/pr/ui/scripts/benchmark-catalog-memory.mjs --label main --out /tmp/main-memory.json
-node --expose-gc /path/to/pr/ui/scripts/benchmark-catalog-memory.mjs --label pr --out /tmp/pr-memory.json
-node /path/to/pr/ui/scripts/benchmark-catalog-memory.mjs --baseline /tmp/main-memory.json --candidate /tmp/pr-memory.json
+bun /path/to/pr/ui/scripts/benchmark-catalog-memory.mjs --label main --out /tmp/main-memory.json
+bun /path/to/pr/ui/scripts/benchmark-catalog-memory.mjs --label pr --out /tmp/pr-memory.json
+bun /path/to/pr/ui/scripts/benchmark-catalog-memory.mjs --baseline /tmp/main-memory.json --candidate /tmp/pr-memory.json
 ```
 
 Regular pull request comparisons fail when any measured RSS grows by more than
@@ -87,7 +87,7 @@ and Railway's actual billing model for a cost estimate.
 ## Production Next.js cold-start A/B
 
 The `Catalog search memory A/B` workflow also builds both revisions with
-`bun run build:ui` and runs fresh production `node next start` processes.
+`bun run build:ui` and runs fresh production Next.js processes under Bun.
 It checks three request orders: API search then server-rendered search,
 server-rendered search then API search, and browsing homepage then API search.
 Three independent fresh processes per order and revision are measured; the

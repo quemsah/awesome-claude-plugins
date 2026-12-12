@@ -1,5 +1,5 @@
 /** biome-ignore-all lint/style/useNamingConvention: schema.org keys and GitHub API fields are both snake_case. */
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'bun:test'
 import type { Repo } from '../schemas/repo.schema.ts'
 import { getRepoStructuredData } from './repoStructuredData.ts'
 import { createCatalogRepositorySnapshot } from './repositorySnapshot.ts'

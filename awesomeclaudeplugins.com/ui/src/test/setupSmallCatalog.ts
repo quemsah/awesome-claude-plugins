@@ -1,22 +1,22 @@
+import { vi } from 'bun:test'
 import { existsSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { SnapshotInput } from '@awesome-claude-plugins/catalog-snapshot'
 import { buildPublicCatalog } from '@awesome-claude-plugins/catalog-snapshot/build'
-import { vi } from 'vitest'
 import type { Repo } from '../schemas/repo.schema.ts'
 import fixtureRepos from './fixtures/repos.json' with { type: 'json' }
 
-const workerId = process.env.VITEST_POOL_ID ?? process.pid
-const fixtureDbPath = join(tmpdir(), `vitest-catalog-fixture-${workerId}.sqlite`)
-const fixtureManifestPath = join(tmpdir(), `vitest-catalog-fixture-${workerId}.manifest.json`)
+const workerId = process.pid
+const fixtureDbPath = join(tmpdir(), `bun-test-catalog-fixture-${workerId}.sqlite`)
+const fixtureManifestPath = join(tmpdir(), `bun-test-catalog-fixture-${workerId}.manifest.json`)
 
 if (!(existsSync(fixtureDbPath) && existsSync(fixtureManifestPath))) {
   const manifest = buildPublicCatalog(
     {
       records: fixtureRepos as unknown as SnapshotInput['records'],
       stats: [{ id: 1, date: '2026-03-01', size: fixtureRepos.length }],
-      snapshotId: 'vitest-fixture',
+      snapshotId: 'bun-test-fixture',
     },
     fixtureDbPath
   )

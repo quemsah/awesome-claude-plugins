@@ -1,0 +1,10 @@
+FROM oven/bun:1.4.5
+
+WORKDIR /app
+COPY . .
+RUN HUSKY=0 bun install --frozen-lockfile
+RUN bun run build:crawler
+
+WORKDIR /app/crawler
+ENV DB_PATH=/data/catalog.sqlite
+CMD ["bun", "run", "crawl"]

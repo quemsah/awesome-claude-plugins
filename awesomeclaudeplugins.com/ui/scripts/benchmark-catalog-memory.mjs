@@ -4,7 +4,7 @@ import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 
-// Run in either revision's ui directory with Node 26; source may be outside that revision.
+// Run in either revision's ui directory with Bun; source may be outside that revision.
 const { values } = parseArgs({
   options: {
     label: { type: 'string' },
@@ -58,7 +58,7 @@ if (values.baseline || values.candidate) {
   }
   md.push(
     '',
-    'Run with Node 26 and --expose-gc on the same runner, with GC before every snapshot.',
+    'Run with the same Bun version and runner, with GC before every snapshot.',
     'The import delta includes catalog initialization, not just the search index.',
     'Both versions use lazy FTS5; this PR changes the resident catalog representation and first-search text loading.',
     'The six queries are distinct; these are standalone-module figures, not Next.js RSS or Railway billing.',
@@ -83,11 +83,11 @@ if (values.baseline || values.candidate) {
   }
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${output}\n`)
 } else {
-  assert(global.gc, 'Run with node --expose-gc')
+  assert(typeof Bun.gc === 'function', 'Run this benchmark with Bun')
   assert(values.label && values.out, 'Provide --label and --out')
   const collect = () => {
-    global.gc()
-    global.gc()
+    Bun.gc(true)
+    Bun.gc(true)
     const m = process.memoryUsage()
     const peak = process.resourceUsage().maxRSS
     return {
@@ -122,7 +122,7 @@ if (values.baseline || values.candidate) {
   const report = {
     label: values.label,
     date: new Date().toISOString(),
-    node: process.version,
+    bun: Bun.version,
     platform: process.platform,
     catalogSize,
     firstResultTotal,

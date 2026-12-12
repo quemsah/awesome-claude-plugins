@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'bun:test'
 import { BASE_URL } from './constants.ts'
 import { withSiteAlternates } from './metadata.ts'
 

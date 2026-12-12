@@ -1,5 +1,5 @@
 /** biome-ignore-all lint/style/useNamingConvention: external catalog fields */
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'bun:test'
 import { getCatalogLastModified, getIndexableCatalogRepos, getRepoCanonicalPath } from '../lib/catalog.ts'
 import { BASE_URL } from '../lib/constants.ts'
 import {

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'bun:test'
 import { MAX_QUERY_LENGTH, normalizeSearchQuery } from './searchQuery.ts'
 
 describe('normalizeSearchQuery', () => {

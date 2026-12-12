@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest'
+import { expect, it } from 'bun:test'
 import { prepareDraft, readDraftSnapshot } from '../../src/publish/publishRun.js'
 import { openDatabase } from '../../src/storage/db.js'
 import { populateFixture } from '../../src/storage/fixtureDb.js'
@@ -29,6 +29,6 @@ it('validates crawler snapshots with the shared catalog and UI stats schemas', a
     expect(published[0]).toHaveProperty('catalog_updated_at')
     expect(StatsArraySchema.parse(JSON.parse(statsJson))).toHaveLength(3)
   } finally {
-    db.close()
+    db.close(true)
   }
 })

@@ -1,0 +1,19 @@
+[build]
+builder = "DOCKERFILE"
+dockerfilePath = "Dockerfile.crawler"
+watchPatterns = [
+  "/awesomeclaudeplugins.com/crawler/**",
+  "/awesomeclaudeplugins.com/shared/**",
+  "/awesomeclaudeplugins.com/package.json",
+  "/awesomeclaudeplugins.com/bun.lock",
+  "/awesomeclaudeplugins.com/bunfig.toml",
+  "/awesomeclaudeplugins.com/.bun-version",
+  "/awesomeclaudeplugins.com/.dockerignore",
+  "/awesomeclaudeplugins.com/Dockerfile.crawler",
+  "/awesomeclaudeplugins.com/railway.crawler.toml",
+]
+
+[deploy]
+startCommand = "bun run crawl"
+cronSchedule = "0 22 * * *"
+restartPolicyType = "NEVER"

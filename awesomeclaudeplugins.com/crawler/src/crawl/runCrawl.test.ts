@@ -1,5 +1,5 @@
-import Database from 'better-sqlite3'
-import { afterEach, expect, it, vi } from 'vitest'
+import { Database } from 'bun:sqlite'
+import { afterEach, expect, it, vi } from 'bun:test'
 import { completeRepositoryHistory } from '../../test/repositorySearchFixture.js'
 import { GitHubFatalError, type GitHubReader, type GitHubRepo, GitHubTemporaryError } from '../github/client.js'
 import { repositorySearchQueries, repositorySearchQueryVersion } from '../github/repositorySearchQueries.js'
@@ -24,15 +24,15 @@ import { initializeSchema } from '../storage/schema.js'
 import { type RunCrawlOptions, runCrawl as runCrawlImpl } from './runCrawl.js'
 
 // Existing integration scenarios explicitly opt into Repository Search.
-const runCrawl = (db: Database.Database, reader: GitHubReader, runId: string, options: RunCrawlOptions = {}) =>
+const runCrawl = (db: Database, reader: GitHubReader, runId: string, options: RunCrawlOptions = {}) =>
   runCrawlImpl(db, reader, runId, { repositorySearchEnabled: true, ...options })
 
-const databases: Database.Database[] = []
+const databases: Database[] = []
 const firstRange: SizeRange = [0, 150]
 const ranges: SizeRange[] = [firstRange, [150, 200]]
 const url = 'https://github.com/team/repo'
 
-function database(): Database.Database {
+function database(): Database {
   const db = new Database(':memory:')
   initializeSchema(db)
   completeRepositoryHistory(db)
@@ -41,7 +41,7 @@ function database(): Database.Database {
 }
 
 afterEach(() => {
-  for (const db of databases.splice(0)) db.close()
+  for (const db of databases.splice(0)) db.close(true)
 })
 
 function repo(owner: string, name: string): GitHubRepo {
@@ -448,7 +448,7 @@ it('treats a confirmed 404 as conclusive and reports the removal', async () => {
 
   expect(result.enrichment).toMatchObject({ deleted404: 1, conclusive: 1, newReady: 0 })
   expect(result.status).toBe('completed')
-  expect(db.prepare('SELECT id FROM repositories WHERE html_url = ?').get(url)).toBeUndefined()
+  expect(db.prepare('SELECT id FROM repositories WHERE html_url = ?').get(url)).toBeNull()
 })
 
 it('completes with warnings from stored search and enrichment errors, including incomplete ranges', async () => {
@@ -654,7 +654,7 @@ it('prevents a recovered stale crawl from writing after its in-flight request re
   await rejection
   expect(getRun(db, 'interrupted')).toMatchObject({ status: 'failed', last_error: 'stale_run' })
   expect(getRun(db, 'after-crash')?.status).toBe('completed')
-  expect(db.prepare('SELECT id FROM repositories WHERE html_url = ?').get(staleUrl)).toBeUndefined()
+  expect(db.prepare('SELECT id FROM repositories WHERE html_url = ?').get(staleUrl)).toBeNull()
   expect(db.prepare('SELECT id FROM repositories WHERE html_url = ?').get(url)).toBeDefined()
 })
 
@@ -963,6 +963,7 @@ it.each(['code_search', 'repo_search'] as const)(
       })
     }
     const coverage = inspect(db, failedAt)
+    const incompletePartitions = coverage.sources[source].incompletePartitions
     expect(coverage.sources[source]).toMatchObject({
       freshness: 'incomplete',
       due: true,
@@ -970,7 +971,7 @@ it.each(['code_search', 'repo_search'] as const)(
       lastCompleteScan: first.toISOString(),
       incompletePartitions: expect.any(Number),
     })
-    expect(coverage.sources[source].incompletePartitions).toBeGreaterThan(0)
+    expect(incompletePartitions > 0).toBe(true)
     if (source === 'repo_search')
       expect(coverage.sources.code_search).toMatchObject({ freshness: 'fresh', lastCompleteScan: failedAt.toISOString() })
     else expect(coverage.sources.repo_search.lastAttempt).toBe(first.toISOString())

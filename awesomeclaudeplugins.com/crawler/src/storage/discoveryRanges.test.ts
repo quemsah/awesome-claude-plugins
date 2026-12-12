@@ -1,13 +1,13 @@
-import Database from 'better-sqlite3'
-import { afterEach, expect, it } from 'vitest'
+import { Database } from 'bun:sqlite'
+import { afterEach, expect, it } from 'bun:test'
 import { discoverySearchFamilies } from '../github/searchFamilies.js'
 import type { SizeRange } from '../github/sizeRanges.js'
 import { listCachedDiscoveryRanges, replaceCachedDiscoveryRanges } from './discoveryRanges.js'
 import { initializeSchema } from './schema.js'
 
-const databases: Database.Database[] = []
+const databases: Database[] = []
 
-function database(): Database.Database {
+function database(): Database {
   const db = new Database(':memory:')
   initializeSchema(db)
   databases.push(db)
@@ -15,7 +15,7 @@ function database(): Database.Database {
 }
 
 afterEach(() => {
-  for (const db of databases.splice(0)) db.close()
+  for (const db of databases.splice(0)) db.close(true)
 })
 
 it('keeps cached partitions isolated for overlapping root ranges', () => {

@@ -1,8 +1,8 @@
+import { describe, expect, it, vi } from 'bun:test'
 import { createHash } from 'node:crypto'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it, vi } from 'vitest'
 import { GitHubGitClient, GitHubGitConflictError, GitHubGitHttpError, GitHubGitResponseError, GitHubGitTimeoutError } from './githubGit.js'
 
 const baseSha = 'a'.repeat(40)
@@ -48,7 +48,7 @@ function mockClient(responses: Array<Response | Error>, config: Partial<Construc
       if (!next) throw new Error('Unexpected mock request')
       if (next instanceof Error) throw next
       return next
-    }) as typeof fetch,
+    }) as unknown as typeof fetch,
   })
   return { client, requests }
 }
@@ -87,7 +87,10 @@ describe('GitHubGitClient', () => {
       'X-GitHub-Api-Version': '2022-11-28',
     })
     expect(requests[2].init?.headers).toMatchObject({ 'Content-Type': 'application/json' })
-    const published = payload(requests[2]) as { base_tree: string; tree: Array<{ path: string; content: string }> }
+    const published = payload(requests[2]) as {
+      base_tree: string
+      tree: Array<{ path: string; mode: string; type: string; content: string }>
+    }
     expect(published.tree).toHaveLength(105)
     const searchIndex = published.tree.find((entry) => entry.path.endsWith('/search-index.json'))
     const decodedIndex = JSON.parse(searchIndex?.content ?? '{}') as { format: string; rows: unknown[][] }
@@ -190,7 +193,7 @@ describe('GitHubGitClient', () => {
             repo: 'catalog',
             branch: 'main',
             [field]: segment,
-            fetch: transport as unknown as typeof fetch,
+            fetch: transport as unknown as unknown as typeof fetch,
           }),
       ).toThrow(`GitHub Git ${field}`)
       expect(transport).not.toHaveBeenCalled()

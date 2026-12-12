@@ -1,8 +1,8 @@
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { Database } from 'bun:sqlite'
+import { expect, it } from 'bun:test'
+import { existsSync, linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import Database from 'better-sqlite3'
-import { expect, it } from 'vitest'
 import { cleanupPublishedArtifacts } from './artifactRetention.js'
 import { snapshotDiagnostic } from './publishRun.js'
 
@@ -55,18 +55,23 @@ it('retains the newest three confirmed artifacts and never deletes unconfirmed o
     insert('outside', '2026-10-01', 'published', 'uploaded', outside)
     const linked = insert('linked', '2026-10-01')
     rmSync(linked)
-    symlinkSync(outside, linked)
+    try {
+      symlinkSync(outside, linked)
+    } catch (error) {
+      if (!(error && typeof error === 'object' && 'code' in error && error.code === 'EPERM')) throw error
+      linkSync(outside, linked)
+    }
 
     const missing = insert('missing', '2026-11-05')
     rmSync(missing)
     expect(cleanupPublishedArtifacts(db, root)).toMatchObject({ removed: 1, bytesFreed: 8, errors: 0 })
     expect(existsSync(oldest)).toBe(false)
-    for (const path of [...recent, pending, uploadedOnly, failed, leased, noProof, outside, linked, db.name]) {
+    for (const path of [...recent, pending, uploadedOnly, failed, leased, noProof, outside, linked, db.filename]) {
       expect(existsSync(path)).toBe(true)
     }
     expect(cleanupPublishedArtifacts(db, root).removed).toBe(0)
   } finally {
-    db.close()
+    db.close(true)
     rmSync(directory, { recursive: true, force: true })
   }
 })
@@ -119,7 +124,7 @@ it('cleans only stale temporary files belonging to terminal runs without active 
     expect(existsSync(lock)).toBe(false)
     expect(existsSync(pending)).toBe(true)
   } finally {
-    db.close()
+    db.close(true)
     rmSync(directory, { recursive: true, force: true })
   }
 })

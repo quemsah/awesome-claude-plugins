@@ -1,6 +1,6 @@
-import type Database from 'better-sqlite3'
+import type { Database } from 'bun:sqlite'
 
-export function populateFixture(db: Database.Database): void {
+export function populateFixture(db: Database): void {
   const repo = db.prepare(`INSERT INTO repositories
     (id, html_url, stargazers_count, forks_count, subscribers_count, description, owner, owner_url, repo_name, repo_updated, plugins_count, createdAt, updatedAt)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) `)

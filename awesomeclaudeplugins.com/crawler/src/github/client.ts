@@ -1,4 +1,5 @@
 import type { components, operations } from '@octokit/openapi-types'
+import type { FetchTransport } from '../fetch.js'
 import { throwIfShutdown } from '../shutdown.js'
 import { type Marketplace, MarketplaceFormatError, parseMarketplace } from './marketplace.js'
 import { type Clock, type GitHubRetryReason, RateBudget, type RateLog, type RateResource, systemClock } from './rateBudget.js'
@@ -154,7 +155,7 @@ export class GitHubTemporaryError extends Error {
 
 type Options = {
   token: string
-  fetch?: typeof fetch
+  fetch?: FetchTransport
   clock?: Clock
   random?: () => number
   log?: RateLog
@@ -428,7 +429,7 @@ export class GitHubClient implements GitHubReader {
   private readonly budget: RateBudget
   private readonly publicHeadBudget: RateBudget
   private readonly clock: Clock
-  private readonly transport: typeof fetch
+  private readonly transport: FetchTransport
   private readonly random: () => number
   private readonly token: string
   private readonly signal?: AbortSignal

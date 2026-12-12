@@ -1,11 +1,12 @@
 /** biome-ignore-all lint/style/useNamingConvention: Catalog fixtures use the public snake_case field names. */
 
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, mock, vi } from 'bun:test'
+import * as originalCatalog from '../../lib/catalog.ts'
 import { generateMetadata } from './page.tsx'
 
 // Keep metadata tests independent of churn in the checked-in daily catalog snapshot.
-vi.mock('../../lib/catalog.ts', async (importOriginal) => {
-  const original = await importOriginal<typeof import('../../lib/catalog.ts')>()
+mock.module('../../lib/catalog.ts', () => {
+  const original = originalCatalog
   return {
     ...original,
     findCatalogRepo: (path: string) =>
@@ -43,7 +44,22 @@ vi.mock('../../lib/catalog.ts', async (importOriginal) => {
               plugins_count: null,
               plugins: [{ name: 'Only a name; no description.' }],
             }
-          : original.findCatalogRepo(path),
+          : path === 'YkDoJo/CLAUDE-CODE-TIPS'
+            ? {
+                id: 123456791,
+                owner: 'ykdojo',
+                repo_name: 'claude-code-tips',
+                html_url: 'https://github.com/ykdojo/claude-code-tips',
+                owner_url: 'https://github.com/ykdojo',
+                description: 'Tips and practical advice for using Claude Code.',
+                stargazers_count: 100,
+                forks_count: 10,
+                subscribers_count: 1,
+                plugins_count: 1,
+                manifest_kind: 'marketplace',
+                plugins: [{ name: 'claude-code-tips', description: 'Tips and practical advice for using Claude Code.' }],
+              }
+            : original.findCatalogRepo(path),
     getCatalogQualityForRepo: (repo: Parameters<typeof original.getCatalogQualityForRepo>[0]) =>
       repo.owner === 'chrisliu298'
         ? { descriptionQuality: 'strong' as const, publicationState: 'indexable' as const, qualityReason: 'Validated plugins.' }
@@ -53,7 +69,9 @@ vi.mock('../../lib/catalog.ts', async (importOriginal) => {
               publicationState: 'needs-review' as const,
               qualityReason: 'Validated plugin count is unavailable.',
             }
-          : original.getCatalogQualityForRepo(repo),
+          : repo.owner === 'ykdojo'
+            ? { descriptionQuality: 'strong' as const, publicationState: 'indexable' as const, qualityReason: 'Validated marketplace.' }
+            : original.getCatalogQualityForRepo(repo),
   }
 })
 const detailImagePattern = /\/og\/ykdojo\/claude-code-tips$/
@@ -82,8 +100,10 @@ describe('generateMetadata', () => {
   })
 
   it('uses the repository description and canonical case for a legacy marketplace', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch')
     const metadata = await generateMetadata({ params: Promise.resolve({ repo: ['YkDoJo', 'CLAUDE-CODE-TIPS'] }) })
 
+    expect(fetchSpy).not.toHaveBeenCalled()
     expect(metadata.title).toBe('ykdojo/claude-code-tips — Marketplace')
     expect(metadata.description).toBe('Tips and practical advice for using Claude Code.')
     expect(metadata.alternates).toMatchObject({ canonical: 'https://awesomeclaudeplugins.com/ykdojo/claude-code-tips' })

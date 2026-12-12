@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs'
-import Database from 'better-sqlite3'
+import { Database } from 'bun:sqlite'
+import { sqlitePragma } from './sqlitePragma.js'
 import {
   CorruptedSnapshotError,
   IncompatibleSchemaError,
@@ -104,10 +105,10 @@ function formatFullRecord(record) {
 
 function openDatabase(path) {
   try {
-    const db = new Database(path, { readonly: true, fileMustExist: true })
+    const db = new Database(path, { readonly: true, create: false })
     try {
-      db.pragma('cache_size = -8000')
-      db.pragma('mmap_size = 0')
+      sqlitePragma(db, 'cache_size = -8000')
+      sqlitePragma(db, 'mmap_size = 0')
     } catch {
       // Non-fatal if pragma is restricted
     }
@@ -122,31 +123,31 @@ function readAndValidateMetadata(db, expected = {}) {
   try {
     metadataRow = db.prepare('SELECT * FROM catalog_metadata WHERE id = 1').get()
   } catch (error) {
-    db.close()
+    db.close(true)
     throw new IncompatibleSchemaError('Missing or corrupt catalog_metadata table', { cause: error })
   }
 
   if (!metadataRow) {
-    db.close()
+    db.close(true)
     throw new IncompatibleSchemaError('Catalog metadata record not found')
   }
 
   if (metadataRow.schema_version !== SUPPORTED_SCHEMA_VERSION) {
-    db.close()
+    db.close(true)
     throw new IncompatibleSchemaError(
       `Unsupported catalog schema version: reader supports version ${SUPPORTED_SCHEMA_VERSION}, found ${metadataRow.schema_version}`
     )
   }
 
   if (expected.schemaVersion !== undefined && metadataRow.schema_version !== expected.schemaVersion) {
-    db.close()
+    db.close(true)
     throw new IncompatibleSchemaError(
       `Catalog schema version mismatch: expected ${expected.schemaVersion}, found ${metadataRow.schema_version}`
     )
   }
 
   if (expected.snapshotId !== undefined && metadataRow.snapshot_id !== expected.snapshotId) {
-    db.close()
+    db.close(true)
     throw new SnapshotMismatchError(
       `Catalog snapshot ID mismatch: expected ${expected.snapshotId}, found ${metadataRow.snapshot_id}`
     )
@@ -156,7 +157,7 @@ function readAndValidateMetadata(db, expected = {}) {
     expected.catalogFingerprint !== undefined &&
     metadataRow.catalog_fingerprint !== expected.catalogFingerprint
   ) {
-    db.close()
+    db.close(true)
     throw new SnapshotMismatchError(
       `Catalog fingerprint mismatch: expected ${expected.catalogFingerprint}, found ${metadataRow.catalog_fingerprint}`
     )
@@ -173,7 +174,7 @@ function verifyRequiredTables(db) {
     db.prepare('SELECT 1 FROM markdown_repositories LIMIT 1').get()
     db.prepare('SELECT 1 FROM indexable_repositories LIMIT 1').get()
   } catch (error) {
-    db.close()
+    db.close(true)
     throw new IncompatibleSchemaError('Required catalog tables or views are missing or corrupt', { cause: error })
   }
 }
@@ -191,6 +192,7 @@ export function openPublicCatalog(path, expected = {}) {
   }
 
   let db = openDatabase(path)
+  let databaseOpen = true
   const metadataRow = readAndValidateMetadata(db, expected)
   verifyRequiredTables(db)
 
@@ -514,9 +516,9 @@ export function openPublicCatalog(path, expected = {}) {
     },
 
     verifyIntegrity() {
-      if (!db || !db.open) return false
+      if (!db || !databaseOpen) return false
       try {
-        const check = db.pragma('quick_check')
+        const check = sqlitePragma(db, 'quick_check')
         return Array.isArray(check) && check[0]?.quick_check === 'ok'
       } catch {
         return false
@@ -524,13 +526,14 @@ export function openPublicCatalog(path, expected = {}) {
     },
 
     isOpen() {
-      return Boolean(db && db.open)
+      return Boolean(db && databaseOpen)
     },
 
     close() {
       if (db) {
-        db.close()
+        db.close(true)
         db = null
+        databaseOpen = false
       }
     },
   }

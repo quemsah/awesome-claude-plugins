@@ -6,7 +6,7 @@
 
 **Architecture:** сохранить существующий marketplace pipeline и добавить отдельный parser одиночного плагина с REST fallback после marketplace 404. Внутренняя нормализация даёт один элемент `plugins`, явный `manifest_kind` сохраняет происхождение и определяет пользовательские инструкции. Marketplace GraphQL batching остаётся прежним; новый dual-manifest GraphQL pipeline в эту story не входит.
 
-**Tech Stack:** существующие TypeScript, shared JS + `.d.ts`, Zod, GitHub REST/GraphQL, SQLite `better-sqlite3`, Vitest, Next.js/React и Playwright. Новые зависимости не нужны.
+**Tech Stack:** существующие TypeScript, shared JS + `.d.ts`, Zod, GitHub REST/GraphQL, SQLite `bun:sqlite`, Bun test, Next.js/React и Playwright. Новые зависимости не нужны.
 
 **Spec:** [проработанная story и решения](../specs/2026-11-01-standalone-plugin-indexing-design.md). [Первичные источники](../../research/2026-11-01-standalone-plugin-contracts.md).
 
@@ -56,9 +56,9 @@
 
 - [ ] **Написать failing fixture tests.** Минимальный `{name:'reviewer'}` принимается без `owner`, `source`, `plugins`, `version`, `author` и явно перечисленных components. `{name:'Review Tools'}` принимается без изменения регистра и пробелов: kebab-case — рекомендация, не обязательный schema gate. `null`, массив, `{}`, пустое/пробельное имя, non-string, имя длиннее 160 символов, управляющие символы и некорректный Unicode отклоняются. Последние три ограничения — существующая bounded-display политика каталога, не требования Anthropic.
 - [ ] **Проверить нормализацию и изоляцию.** `toStandaloneCatalogManifest(parseStandalonePlugin({name:'reviewer',source:'https://untrusted.example'})).plugins` содержит ровно один элемент с `name:'reviewer'`, `source:'./'`; метаданные не могут заменить синтетический source. `parseMarketplace({name:'reviewer'})` по-прежнему бросает `MarketplaceFormatError`.
-- [ ] **Запустить тесты до реализации.** Из `crawler/`: `bunx vitest run src/github/standalonePluginContract.test.ts src/github/marketplaceContract.test.ts`. Новый suite должен упасть из-за отсутствующего standalone export, старый marketplace suite — остаться зелёным.
+- [ ] **Запустить тесты до реализации.** Из `crawler/`: `bun test src/github/standalonePluginContract.test.ts src/github/marketplaceContract.test.ts`. Новый suite должен упасть из-за отсутствующего standalone export, старый marketplace suite — остаться зелёным.
 - [ ] **Реализовать parser и fixtures.** Валидировать корневой объект и обязательную identity; неизвестные поля переносить как данные, не исполнять. Общие fixtures читают crawler и UI. Добавить тест, требующий standalone parser version bump при изменении его семантики, по образцу marketplace cache-version test.
-- [ ] **Проверить.** В `crawler/`: `bun run typecheck`, focused suites выше и новый cache-version test. В `ui/`: `bunx vitest run src/app/types/standalonePluginContract.test.ts`. Все проходят; marketplace fixtures не меняются ради новой story. Отдельный commit для контракта.
+- [ ] **Проверить.** В `crawler/`: `bun run typecheck`, focused suites выше и новый cache-version test. В `ui/`: `bun test src/app/types/standalonePluginContract.test.ts`. Все проходят; marketplace fixtures не меняются ради новой story. Отдельный commit для контракта.
 
 ## Task 2: провести происхождение через SQLite и публичный snapshot
 
@@ -72,7 +72,7 @@
 - [ ] **Закрепить отрицательный кеш.** Добавить `REPOSITORY_ELIGIBILITY_VERSION = 2` в `rejectedCandidates.ts`. Старая rejection version 1 разрешает rediscovery без нового push; version 2 сохраняет нынешнюю push/90-day политику. `recordRejectedCandidate` пишет текущую версию; stale matching rejection удаляется при проверке. Не очищать всю таблицу при запуске.
 - [ ] **Реализовать атомарное хранение.** Расширить `RepositoryRow`, `EnrichmentFields`, `PublishableRepository`, prepared update, select и canonical merge. Успешный standalone очищает marketplace validators/failure markers; marketplace очищает plugin validators. SQL `COALESCE` не должен препятствовать этой очистке. Rename/merge переносит согласованный snapshot вместе с kind и кешем. Kind change обновляет `catalog_updated_at`, ETag-only update его не меняет.
 - [ ] **Обновить public wire format.** `renderRepos` добавляет `manifest_kind` только для standalone. Дополнить strict schemas, allow-lists validation paths и TS declarations. Старые режимы snapshot/recovery сохраняют формат; `publishRun` не меняет старый draft hash из-за нового поля. Добавить regression в `publishRun.test.ts`, если восстановление требует нового serializer option.
-- [ ] **Проверить.** В `crawler/`: `bunx vitest run src/storage/schema.test.ts src/storage/repositories.test.ts src/storage/rejectedCandidates.test.ts src/output/catalogSnapshot.test.ts src/output/validate.test.ts src/publish/publishRun.test.ts test/integration/uiContract.test.ts`; затем `bun run typecheck`. Отдельный commit для данных и совместимости.
+- [ ] **Проверить.** В `crawler/`: `bun test src/storage/schema.test.ts src/storage/repositories.test.ts src/storage/rejectedCandidates.test.ts src/output/catalogSnapshot.test.ts src/output/validate.test.ts src/publish/publishRun.test.ts test/integration/uiContract.test.ts`; затем `bun run typecheck`. Отдельный commit для данных и совместимости.
 
 ## Task 3: принимать одиночный плагин через REST fallback
 
@@ -89,7 +89,7 @@
 - [ ] **Закрепить кеш и переходы.** Plugin 304 с корректным cache сохраняет count; stale parser version или summary не из одного валидного элемента вызывает один unconditional retry. Marketplace ETag не отправляется plugin endpoint. Проверить оба kind-перехода, old invalid marketplace OID после удаления файла, transient plugin error для новой и принятой строки, canonical rename и deletion/private repository.
 - [ ] **Запустить новые тесты и увидеть ожидаемые failures, затем реализовать fallback.** Проверить все места marketplace `not-found`, включая `loadLegacyMarketplace`, `loadGraphQLMarketplaceViaRest` и GraphQL batch retry recovery. Решение об удалении принимается после завершения применимого fallback; metadata/private checks остаются раньше. Не изменять GraphQL queries для загрузки plugin blobs.
 - [ ] **Подключить корректную диагностику.** `plugin_manifest_invalid_json`, `plugin_manifest_invalid_manifest`, `plugin_manifest_temporary_error` с реальным endpoint; transient не записывать как постоянный rejection. Сохранить last-good counts/summaries и запрет writes после завершения run. Новая pending строка при invalid/transient не получает `plugins_count=1`.
-- [ ] **Проверить.** В `crawler/`: `bunx vitest run src/github/client.test.ts src/crawl/enrich.test.ts src/crawl/healthCheck.test.ts`; `bun run typecheck`. Прежние marketplace OID, invalid-cache, batch-write и retry тесты проходят. Отдельный commit для enrichment.
+- [ ] **Проверить.** В `crawler/`: `bun test src/github/client.test.ts src/crawl/enrich.test.ts src/crawl/healthCheck.test.ts`; `bun run typecheck`. Прежние marketplace OID, invalid-cache, batch-write и retry тесты проходят. Отдельный commit для enrichment.
 
 ## Task 4: расширить discovery и сохранить читаемость отчётов
 
@@ -105,7 +105,7 @@
 - [ ] **Закрепить coverage.** Новая семья имеет собственные size-range keys; старые checkpoints не сбрасываются. Saturation/`incomplete_results` и ограничения страниц остаются видимыми. Failed plugin search не объявляется полной code-search coverage. Не увеличивать repo-search page budget ради новой семьи.
 - [ ] **Написать failing report compatibility tests.** Прочитать report с двумя семьями и legacy report без `families`: новая семья получает нули. Новый трёхсемейный report round-trip сохраняет числа. Неизвестная семья и inconsistent totals отвергаются. Source yield отдельно считает marketplace/standalone/pending/rejected; global additions deduplicated.
 - [ ] **Реализовать.** Формировать initial family counters из реестра, убрать предположение «ровно две семьи» в `execute.ts`, нормализовать только известные legacy shapes. Обновить aggregation/source serialization и операторский inspect. В test helpers фильтр `query.startsWith('filename:')` заменить на marketplace-specific проверку: после этой story он захватывает plugin queries.
-- [ ] **Проверить.** В `crawler/`: `bunx vitest run src/github/searchFamilies.test.ts src/crawl/discover.test.ts src/crawl/discoverRepositories.test.ts src/storage/discoveryRanges.test.ts src/storage/discoveryCandidates.test.ts src/crawl/runCrawl.test.ts src/service/execute.test.ts src/storage/inspect.test.ts`; `bun run typecheck`. Отдельный commit для discovery/reporting.
+- [ ] **Проверить.** В `crawler/`: `bun test src/github/searchFamilies.test.ts src/crawl/discover.test.ts src/crawl/discoverRepositories.test.ts src/storage/discoveryRanges.test.ts src/storage/discoveryCandidates.test.ts src/crawl/runCrawl.test.ts src/service/execute.test.ts src/storage/inspect.test.ts`; `bun run typecheck`. Отдельный commit для discovery/reporting.
 
 ## Task 5: показать плагин и применимый способ локальной загрузки
 
@@ -124,7 +124,7 @@
 - [ ] **Обновить search card и Markdown API.** Standalone card ведёт к local-load инструкции/источнику и не копирует marketplace add. В Markdown frontmatter `install_command: null`, тип `manifest_kind: standalone-plugin`, отдельный блок Local loading с теми же двумя командами. Legacy rows сохраняют прежнее поведение. JSON catalog API сохраняет новый optional field после parsing/serialization.
 - [ ] **Добавить deterministic e2e fixture.** Plugin-only repo в маленьком test catalog + GitHub mock: его можно найти по plugin name/description, detail показывает один plugin и Load locally, clipboard содержит точные инструкции, на странице нет `/plugin marketplace add` и `/plugin install`. Marketplace fixture с count 1 остаётся marketplace. Проверить source links, snapshot fallback при недоступном GitHub и один сценарий смены типа. Production catalog вручную не редактировать.
 - [ ] **Проверить metadata/машиночитаемые поверхности.** При отсутствии GitHub description server берёт standalone description; прежняя SEO quality policy и canonical URLs сохранены. `/SKILL.md` разрешает читать соответствующий `plugin.json` вместо требования marketplace для всех записей; не добавлять новую процедуру установки/исполнения. Проверить JSON API, Markdown, sitemap и обычный marketplace detail.
-- [ ] **Проверить.** В `ui/`: `bun run typecheck`; `bunx vitest run src/lib/repositoryManifest.test.ts src/lib/standalonePluginInstructions.test.ts src/lib/markdown.test.ts 'src/app/[...repo]/page.test.ts' src/app/api/catalog/contract.test.ts src/app/SKILL.md/route.test.ts`; затем `bun run test:e2e -- tests/e2e/repo-detail.spec.ts tests/e2e/directory.spec.ts`. Отдельный commit для UI/API.
+- [ ] **Проверить.** В `ui/`: `bun run typecheck`; `bun test src/lib/repositoryManifest.test.ts src/lib/standalonePluginInstructions.test.ts src/lib/markdown.test.ts 'src/app/[...repo]/page.test.ts' src/app/api/catalog/contract.test.ts src/app/SKILL.md/route.test.ts`; затем `bun run test:e2e -- tests/e2e/repo-detail.spec.ts tests/e2e/directory.spec.ts`. Отдельный commit для UI/API.
 
 ## Task 6: проверить полный путь и подготовить ограниченный rollout
 

@@ -1,5 +1,5 @@
+import { describe, expect, it } from 'bun:test'
 import { NextRequest } from 'next/server'
-import { describe, expect, it } from 'vitest'
 
 import { REPO_PAGES_ENDING_IN_MD } from './lib/markdownPaths.ts'
 import { proxy } from './proxy.ts'

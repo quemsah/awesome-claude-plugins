@@ -1,4 +1,5 @@
-import type Database from 'better-sqlite3'
+import type { Database } from 'bun:sqlite'
+import { sqlitePragma } from '@awesome-claude-plugins/catalog-snapshot/sqlitePragma'
 
 export const RUN_DIAGNOSTIC_RETENTION_DAYS = 90
 
@@ -21,15 +22,11 @@ export type MaintenanceResult = {
 type RunIdRow = { run_id: string }
 type WalCheckpointRow = { busy: number; log: number; checkpointed: number }
 
-export function optimizeDatabase(db: Database.Database): void {
-  db.pragma('optimize')
+export function optimizeDatabase(db: Database): void {
+  sqlitePragma(db, 'optimize')
 }
 
-export function runMaintenance(
-  db: Database.Database,
-  now: Date = new Date(),
-  retentionDays = RUN_DIAGNOSTIC_RETENTION_DAYS,
-): MaintenanceResult {
+export function runMaintenance(db: Database, now: Date = new Date(), retentionDays = RUN_DIAGNOSTIC_RETENTION_DAYS): MaintenanceResult {
   if (!Number.isInteger(retentionDays) || retentionDays <= 0) throw new Error('retentionDays must be a positive integer')
   if (Number.isNaN(now.getTime())) throw new Error('now must be a valid date')
 
@@ -76,7 +73,7 @@ export function runMaintenance(
     })
     .immediate()
 
-  const walCheckpoint = (db.pragma('wal_checkpoint(PASSIVE)') as WalCheckpointRow[])[0] ?? { busy: 0, log: 0, checkpointed: 0 }
+  const walCheckpoint = (sqlitePragma(db, 'wal_checkpoint(PASSIVE)') as WalCheckpointRow[])[0] ?? { busy: 0, log: 0, checkpointed: 0 }
 
   return {
     cutoff,

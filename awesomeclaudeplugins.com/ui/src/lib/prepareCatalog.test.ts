@@ -1,10 +1,11 @@
 /** biome-ignore-all lint/style/useNamingConvention: JSON fixture preserves published field names */
+
+import { Database } from 'bun:sqlite'
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import Database from 'better-sqlite3'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { prepareCatalog, validateDownloadUrl, validateReleasePointer } from '../../scripts/prepare-catalog.mjs'
 
 const MISSING_STATS_PATTERN = /Catalog statistics dataset not found/
@@ -70,7 +71,7 @@ describe('prepareCatalog script', () => {
     try {
       db.prepare('UPDATE repo_fts SET text = ? WHERE rowid = 1').run('different FTS text')
     } finally {
-      db.close()
+      db.close(true)
     }
     const manifest = JSON.parse(readFileSync(join(tempDir, 'catalog.manifest.json'), 'utf8'))
     expect(manifest.artifactSha256).toBe(first.artifactSha256)
@@ -193,7 +194,7 @@ describe('prepareCatalog script', () => {
     const outputPath = join(tempDir, 'standalone.sqlite')
     const manifestPath = join(tempDir, 'standalone.manifest.json')
 
-    execFileSync('node', [scriptPath], {
+    execFileSync(process.execPath, [scriptPath], {
       stdio: 'pipe',
       env: {
         ...process.env,
@@ -210,7 +211,7 @@ describe('prepareCatalog script', () => {
       const metadata = db.prepare('SELECT record_count FROM catalog_metadata WHERE id = 1').get() as { record_count: number }
       expect(metadata.record_count).toBe(2)
     } finally {
-      db.close()
+      db.close(true)
     }
   })
 
@@ -231,7 +232,7 @@ describe('prepareCatalog script', () => {
     const customSqlite = join(cliOutputDir, 'custom.sqlite')
     const scriptPath = join(process.cwd(), 'scripts/prepare-catalog.mjs')
 
-    execFileSync('node', [scriptPath, '--source', cliSourceDir, '--output', customSqlite], {
+    execFileSync(process.execPath, [scriptPath, '--source', cliSourceDir, '--output', customSqlite], {
       stdio: 'pipe',
       env: { ...process.env, NODE_ENV: 'test' },
     })
@@ -244,7 +245,7 @@ describe('prepareCatalog script', () => {
       const meta = db.prepare('SELECT * FROM catalog_metadata WHERE id = 1').get() as { record_count: number }
       expect(meta.record_count).toBe(1)
     } finally {
-      db.close()
+      db.close(true)
     }
   })
 
@@ -273,7 +274,7 @@ describe('prepareCatalog script', () => {
     const customManifest = join(cliOutputDir, 'runtime-custom.manifest.json')
     const scriptPath = join(process.cwd(), 'scripts/prepare-catalog.mjs')
 
-    execFileSync('node', [scriptPath, '--source', cliSourceDir], {
+    execFileSync(process.execPath, [scriptPath, '--source', cliSourceDir], {
       stdio: 'pipe',
       env: {
         ...process.env,
@@ -291,7 +292,7 @@ describe('prepareCatalog script', () => {
       const meta = db.prepare('SELECT record_count FROM catalog_metadata WHERE id = 1').get() as { record_count: number }
       expect(meta.record_count).toBe(1)
     } finally {
-      db.close()
+      db.close(true)
     }
   })
 

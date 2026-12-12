@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'bun:test'
 import { resolveSafeInternalUrl } from './BackToRepositoriesLink.tsx'
 
 describe('resolveSafeInternalUrl', () => {

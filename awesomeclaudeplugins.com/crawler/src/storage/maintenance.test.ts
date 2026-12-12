@@ -1,11 +1,12 @@
+import type { Database } from 'bun:sqlite'
+import { afterEach, expect, it } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
-import type Database from 'better-sqlite3'
-import { afterEach, expect, it } from 'vitest'
+import { sqlitePragma } from '@awesome-claude-plugins/catalog-snapshot/sqlitePragma'
 import { openDatabase } from './db.js'
 import { runMaintenance } from './maintenance.js'
 
-const databases: Database.Database[] = []
+const databases: Database[] = []
 const directories: string[] = []
 
 function database() {
@@ -16,7 +17,7 @@ function database() {
   return db
 }
 
-function insertRun(db: Database.Database, runId: string, status: 'completed' | 'failed' | 'published', completedAt: string): void {
+function insertRun(db: Database, runId: string, status: 'completed' | 'failed' | 'published', completedAt: string): void {
   db.prepare(`
     INSERT INTO runs (run_id, status, started_at, heartbeat_at, completed_at, published_at, commit_sha)
     VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -32,9 +33,7 @@ function insertRun(db: Database.Database, runId: string, status: 'completed' | '
 }
 
 afterEach(() => {
-  for (const db of databases.splice(0)) {
-    if (db.open) db.close()
-  }
+  for (const db of databases.splice(0)) db.close(true)
   for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true })
 })
 
@@ -106,7 +105,7 @@ it('prunes old run diagnostics while preserving stats, recent runs and publicati
     { key: 'schedule_alert_active_run_recent' },
   ])
   expect(db.prepare("SELECT value FROM settings WHERE key = 'last_published_at'").get()).toEqual({ value: old })
-  expect(db.pragma('foreign_key_check')).toEqual([])
+  expect(sqlitePragma(db, 'foreign_key_check')).toEqual([])
 })
 
 it('keeps alert settings for a different run whose id only shares the deleted suffix', () => {
@@ -154,7 +153,7 @@ it('prunes discovery provenance with expired runs while retaining recent, bounda
     { run_id: 'leased', count: 2 },
     { run_id: 'recent', count: 2 },
   ])
-  expect(db.pragma('foreign_key_check')).toEqual([])
+  expect(sqlitePragma(db, 'foreign_key_check')).toEqual([])
 })
 
 it('rejects invalid maintenance inputs without deleting data', () => {
@@ -184,5 +183,5 @@ it('retains publication records and their parent runs while pruning unrelated ex
     { run_id: 'published-artifact' },
     { run_id: 'recoverable-artifact' },
   ])
-  expect(db.pragma('foreign_key_check')).toEqual([])
+  expect(sqlitePragma(db, 'foreign_key_check')).toEqual([])
 })

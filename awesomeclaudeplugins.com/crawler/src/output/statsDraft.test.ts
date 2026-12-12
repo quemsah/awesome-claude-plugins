@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest'
+import { expect, it } from 'bun:test'
 import { createStatsDraft } from './statsDraft.js'
 
 it('takes the next unused ID even when history has gaps and does not change history', () => {

@@ -1,15 +1,15 @@
-import Database from 'better-sqlite3'
-import { afterEach, expect, it } from 'vitest'
+import { Database } from 'bun:sqlite'
+import { afterEach, expect, it } from 'bun:test'
 import { GitHubClient } from '../../src/github/client.js'
 import { GitHubGitClient } from '../../src/publish/githubGit.js'
 import { executeCrawl } from '../../src/service/execute.js'
 import { getRun } from '../../src/storage/runs.js'
 import { initializeSchema } from '../../src/storage/schema.js'
 
-const databases: Database.Database[] = []
+const databases: Database[] = []
 
 afterEach(() => {
-  for (const db of databases.splice(0)) db.close()
+  for (const db of databases.splice(0)) db.close(true)
 })
 
 it('runs discovery, enrichment, snapshot generation and Git publication through real clients', async () => {
@@ -70,7 +70,7 @@ it('runs discovery, enrichment, snapshot generation and Git publication through 
       })
     }
     throw new Error(`Unexpected read request: ${url.pathname}`)
-  }) as typeof fetch
+  }) as unknown as typeof fetch
 
   const gitFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input))
@@ -92,7 +92,7 @@ it('runs discovery, enrichment, snapshot generation and Git publication through 
       return Response.json({ object: { type: 'commit', sha: commitSha } })
     }
     throw new Error(`Unexpected Git request: ${method} ${url.pathname}`)
-  }) as typeof fetch
+  }) as unknown as typeof fetch
 
   const reader = new GitHubClient({
     token: 'read-token',

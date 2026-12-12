@@ -1,5 +1,6 @@
-import Database from 'better-sqlite3'
-import { expect, it } from 'vitest'
+import { Database } from 'bun:sqlite'
+import { expect, it } from 'bun:test'
+import { sqlitePragma } from '@awesome-claude-plugins/catalog-snapshot/sqlitePragma'
 import { discover } from '../crawl/discover.js'
 import type { GitHubReader } from '../github/client.js'
 import { discoveryYield, recordDiscoveryCandidate } from './discoveryCandidates.js'
@@ -25,14 +26,14 @@ it('counts a standalone once globally and attributes it to each discovering sour
     })
     expect(discoveryYield(db, 'standalone', 'repo_search').acceptedStandalonePlugins).toBe(1)
   } finally {
-    db.close()
+    db.close(true)
   }
 })
 
 it('deduplicates each source/query attribution while retaining both discovery sources and rejected candidates', () => {
   const db = new Database(':memory:')
   try {
-    db.pragma('foreign_keys = ON')
+    sqlitePragma(db, 'foreign_keys = ON')
     initializeSchema(db)
     beginRun(db, 'run', '2026-10-30T00:00:00Z')
     const id = upsertDiscovery(db, 'https://github.com/example/catalog', null)
@@ -52,7 +53,7 @@ it('deduplicates each source/query attribution while retaining both discovery so
     db.prepare('DELETE FROM repositories WHERE id = ?').run(id)
     expect(db.prepare('SELECT COUNT(*) AS count FROM discovery_candidates').get()).toEqual({ count: 3 })
   } finally {
-    db.close()
+    db.close(true)
   }
 })
 
@@ -86,7 +87,7 @@ it('records each Code Search query even when both queries discover the same cand
       { source: 'code_search', query_id: 'marketplace_path_literal' },
     ])
   } finally {
-    db.close()
+    db.close(true)
   }
 })
 
@@ -95,7 +96,7 @@ it.each([true, false])(
   (sourceFirst) => {
     const db = new Database(':memory:')
     try {
-      db.pragma('foreign_keys = ON')
+      sqlitePragma(db, 'foreign_keys = ON')
       initializeSchema(db)
       beginRun(db, 'run', '2026-10-30T00:00:00Z')
       const sourceUrl = 'https://github.com/example/old-name'
@@ -134,7 +135,7 @@ it.each([true, false])(
         { repository_id: rejectedId, source: 'repo_search', query_id: 'readme_plugin', plugins_count: null },
       ])
     } finally {
-      db.close()
+      db.close(true)
     }
   },
 )
@@ -179,6 +180,6 @@ it('counts source-attributed accepted, rejected and pending candidates once acro
       pendingCandidates: 1,
     })
   } finally {
-    db.close()
+    db.close(true)
   }
 })

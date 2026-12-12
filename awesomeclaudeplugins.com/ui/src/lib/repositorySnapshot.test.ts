@@ -1,5 +1,5 @@
 /** biome-ignore-all lint/style/useNamingConvention: Snapshot mirrors GitHub API field names. */
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'bun:test'
 import type { Repo } from '../schemas/repo.schema.ts'
 import { createCatalogRepositorySnapshot } from './repositorySnapshot.ts'
 

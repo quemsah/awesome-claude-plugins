@@ -1,4 +1,4 @@
-import type Database from 'better-sqlite3'
+import type { Database, SQLQueryBindings, Statement } from 'bun:sqlite'
 import type { GitHubGraphQLMarketplaceBlob } from '../github/client.js'
 import { GitHubFatalError, type GitHubGraphQLRepo, type GitHubReader, type GitHubRepo, type RepoResult } from '../github/client.js'
 import { isValidGitHubPathSegment, parseGitHubOwnerUrl } from '../github/identifiers.js'
@@ -67,7 +67,7 @@ const READY_REFRESH_CURSOR_SETTING = 'enrichment_ready_refresh_cursor'
  * The persistent cursor prevents permanently failing low-id repositories from
  * starving the rest of the catalog. New/incomplete rows have a separate budget.
  */
-function selectReadyRefreshIds(db: Database.Database, cursor: number, limit: number): number[] {
+function selectReadyRefreshIds(db: Database, cursor: number, limit: number): number[] {
   if (limit === 0) return []
   const after = db
     .prepare('SELECT id FROM repositories WHERE plugins_count IS NOT NULL AND id > ? ORDER BY id LIMIT ?')
@@ -83,7 +83,7 @@ function selectReadyRefreshIds(db: Database.Database, cursor: number, limit: num
   return ids
 }
 
-function selectPendingCandidateIds(db: Database.Database, cursor: number, limit: number): number[] {
+function selectPendingCandidateIds(db: Database, cursor: number, limit: number): number[] {
   if (limit === 0) return []
   const parserVersion = MARKETPLACE_INVALID_CONTENT_CACHE_VERSION
   const after = db
@@ -113,7 +113,7 @@ function selectPendingCandidateIds(db: Database.Database, cursor: number, limit:
 }
 
 /** Count the exact candidate pool used by the rotating per-run enrichment cap. */
-function snapshotPendingCandidateQueue(db: Database.Database): { count: number; oldestCreatedAt: string | null } {
+function snapshotPendingCandidateQueue(db: Database): { count: number; oldestCreatedAt: string | null } {
   return db
     .prepare(`
       SELECT COUNT(*) AS count, MIN(createdAt) AS oldestCreatedAt
@@ -128,15 +128,15 @@ type EnrichmentWriteBatch = {
   operations: Array<() => void>
   recordError: ReturnType<typeof prepareRunErrorWriter>
   updateEnriched: ReturnType<typeof prepareEnrichedUpdate>
-  deleteRepository: Database.Statement
-  clearMarketplaceFailure: Database.Statement
-  clearMarketplaceEtag: Database.Statement
-  setMarketplaceFailure: Database.Statement
-  clearRepositoryIdentity: Database.Statement
-  markBlocked: Database.Statement
+  deleteRepository: Statement<unknown, SQLQueryBindings[]>
+  clearMarketplaceFailure: Statement<unknown, SQLQueryBindings[]>
+  clearMarketplaceEtag: Statement<unknown, SQLQueryBindings[]>
+  setMarketplaceFailure: Statement<unknown, SQLQueryBindings[]>
+  clearRepositoryIdentity: Statement<unknown, SQLQueryBindings[]>
+  markBlocked: Statement<unknown, SQLQueryBindings[]>
 }
 
-function createEnrichmentWriteBatch(db: Database.Database): EnrichmentWriteBatch {
+function createEnrichmentWriteBatch(db: Database): EnrichmentWriteBatch {
   return {
     operations: [],
     recordError: prepareRunErrorWriter(db),
@@ -173,17 +173,12 @@ function createEnrichmentWriteBatch(db: Database.Database): EnrichmentWriteBatch
   }
 }
 
-function persistEnrichmentWrite(
-  db: Database.Database,
-  runId: string,
-  batch: EnrichmentWriteBatch | undefined,
-  operation: () => void,
-): void {
+function persistEnrichmentWrite(db: Database, runId: string, batch: EnrichmentWriteBatch | undefined, operation: () => void): void {
   if (batch) batch.operations.push(operation)
   else runWhileActive(db, runId, operation)
 }
 
-function commitEnrichmentWriteBatch(db: Database.Database, runId: string, batch: EnrichmentWriteBatch): void {
+function commitEnrichmentWriteBatch(db: Database, runId: string, batch: EnrichmentWriteBatch): void {
   if (batch.operations.length === 0) return
   runWhileActive(db, runId, () => {
     for (const operation of batch.operations) operation()
@@ -253,7 +248,7 @@ function invalidContentCategory(failure: 'invalid-json' | 'invalid-manifest'): s
 }
 
 function recordProblem(
-  db: Database.Database,
+  db: Database,
   runId: string,
   counts: EnrichmentCounts,
   row: RepositoryRow,
@@ -303,7 +298,7 @@ function recordProblem(
 }
 
 function handleBlockedRepository(
-  db: Database.Database,
+  db: Database,
   runId: string,
   row: RepositoryRow,
   identity: { owner?: string; repo?: string; htmlUrl?: string },
@@ -384,7 +379,7 @@ type LoadedRepository = {
 type EnrichmentTarget = { id: number; removedId: number | null; ready: boolean }
 
 function persistEnrichment(
-  db: Database.Database,
+  db: Database,
   runId: string,
   row: RepositoryRow,
   loaded: LoadedRepository,
@@ -442,8 +437,8 @@ function persistEnrichment(
   const duplicate = loaded.moved
     ? (db
         .prepare('SELECT id FROM repositories WHERE html_url = ? COLLATE NOCASE AND id != ? ORDER BY id LIMIT 1')
-        .get(loaded.canonical.htmlUrl, row.id) as { id: number } | undefined)
-    : undefined
+        .get(loaded.canonical.htmlUrl, row.id) as { id: number } | null)
+    : null
   const result = {
     id: duplicate ? Math.min(row.id, duplicate.id) : row.id,
     removedId: duplicate ? Math.max(row.id, duplicate.id) : null,
@@ -454,7 +449,7 @@ function persistEnrichment(
 }
 
 function removeLoadedRepository(
-  db: Database.Database,
+  db: Database,
   runId: string,
   row: RepositoryRow,
   loaded: LoadedRepository,
@@ -478,7 +473,7 @@ function removeLoadedRepository(
       ? ((
           db
             .prepare('SELECT id FROM repositories WHERE html_url = ? COLLATE NOCASE AND id != ? ORDER BY id LIMIT 1')
-            .get(loaded.canonical.htmlUrl, row.id) as { id: number } | undefined
+            .get(loaded.canonical.htmlUrl, row.id) as { id: number } | null
         )?.id ?? null)
       : null
     writes.operations.push(() => {
@@ -650,7 +645,7 @@ function marketplaceStateScore(row: RepositoryRow): number {
 }
 
 function persistRepositoryMetadataOnMarketplaceError(
-  db: Database.Database,
+  db: Database,
   runId: string,
   row: RepositoryRow,
   loaded: LoadedRepository,
@@ -662,8 +657,8 @@ function persistRepositoryMetadataOnMarketplaceError(
     loaded.moved
       ? (db
           .prepare('SELECT * FROM repositories WHERE html_url = ? COLLATE NOCASE AND id != ? ORDER BY id LIMIT 1')
-          .get(loaded.canonical.htmlUrl, row.id) as RepositoryRow | undefined)
-      : undefined
+          .get(loaded.canonical.htmlUrl, row.id) as RepositoryRow | null)
+      : null
   const persist = (): EnrichmentTarget => {
     const duplicate = lookupDuplicate()
     const preserved = duplicate && marketplaceStateScore(duplicate) > marketplaceStateScore(row) ? duplicate : row
@@ -736,7 +731,7 @@ function persistRepositoryMetadataOnMarketplaceError(
 }
 
 function recordInvalidMarketplace(
-  db: Database.Database,
+  db: Database,
   runId: string,
   counts: EnrichmentCounts,
   row: RepositoryRow,
@@ -788,7 +783,7 @@ function recordInvalidMarketplace(
 }
 
 function recordKnownInvalidMarketplace(
-  db: Database.Database,
+  db: Database,
   runId: string,
   counts: EnrichmentCounts,
   row: RepositoryRow,
@@ -836,7 +831,7 @@ function recordKnownInvalidMarketplace(
 
 /** Keep the ETag/304 recovery checks separate from the REST request/error handling. */
 function finishNotModifiedLegacyMarketplace(
-  db: Database.Database,
+  db: Database,
   runId: string,
   row: RepositoryRow,
   loaded: LoadedRepository,
@@ -953,7 +948,7 @@ function toStandalonePluginState(
 }
 
 function recordPluginManifestProblem(
-  db: Database.Database,
+  db: Database,
   runId: string,
   row: RepositoryRow,
   loaded: LoadedRepository,
@@ -985,7 +980,7 @@ function recordPluginManifestProblem(
 }
 
 async function loadStandalonePlugin(
-  db: Database.Database,
+  db: Database,
   reader: GitHubReader,
   runId: string,
   row: RepositoryRow,
@@ -1019,7 +1014,7 @@ async function loadStandalonePlugin(
 }
 
 async function loadLegacyMarketplace(
-  db: Database.Database,
+  db: Database,
   reader: GitHubReader,
   runId: string,
   row: RepositoryRow,
@@ -1121,7 +1116,7 @@ async function loadLegacyMarketplace(
 }
 
 function acceptGraphQLNotModified(
-  db: Database.Database,
+  db: Database,
   runId: string,
   row: RepositoryRow,
   loaded: LoadedRepository,
@@ -1180,7 +1175,7 @@ function acceptGraphQLNotModified(
 }
 
 function resolveGraphQLMarketplaceBlob(
-  db: Database.Database,
+  db: Database,
   runId: string,
   row: RepositoryRow,
   loaded: LoadedRepository,
@@ -1279,7 +1274,7 @@ function marketplaceRequestEtag(row: RepositoryRow, authoritativeMarketplaceOid:
 }
 
 async function loadGraphQLMarketplaceViaRest(
-  db: Database.Database,
+  db: Database,
   reader: GitHubReader,
   runId: string,
   row: RepositoryRow,
@@ -1408,7 +1403,7 @@ async function loadGraphQLMarketplaceViaRest(
 }
 
 async function loadGraphQLMarketplace(
-  db: Database.Database,
+  db: Database,
   reader: GitHubReader,
   runId: string,
   row: RepositoryRow,
@@ -1541,7 +1536,7 @@ function logRepositoryFatalError(
 }
 
 function removeMissingRepository(
-  db: Database.Database,
+  db: Database,
   runId: string,
   row: RepositoryRow,
   identity: NonNullable<ReturnType<typeof parseRepositoryUrl>>,
@@ -1573,7 +1568,7 @@ function removeMissingRepository(
 }
 
 function buildLoadedRepository(
-  db: Database.Database,
+  db: Database,
   row: RepositoryRow,
   identity: NonNullable<ReturnType<typeof parseRepositoryUrl>>,
   previouslyReady: boolean,
@@ -1585,13 +1580,13 @@ function buildLoadedRepository(
   const duplicate = moved
     ? (db
         .prepare('SELECT * FROM repositories WHERE html_url = ? COLLATE NOCASE AND id != ? ORDER BY id LIMIT 1')
-        .get(canonical.htmlUrl, row.id) as RepositoryRow | undefined)
-    : undefined
+        .get(canonical.htmlUrl, row.id) as RepositoryRow | null)
+    : null
   return {
     data: result.data,
     canonical,
     moved,
-    ready: previouslyReady || (duplicate !== undefined && wasReady(duplicate)),
+    ready: previouslyReady || (duplicate !== null && wasReady(duplicate)),
     owner: moved ? canonical.owner : identity.owner,
     repo: moved ? canonical.repo : identity.repo,
     ownerUrl: moved ? canonical.ownerUrl : `https://github.com/${identity.owner}`,
@@ -1602,7 +1597,7 @@ function buildLoadedRepository(
 }
 
 async function loadRepository(
-  db: Database.Database,
+  db: Database,
   reader: GitHubReader,
   runId: string,
   row: RepositoryRow,
@@ -1690,7 +1685,7 @@ async function loadRepository(
 }
 
 async function enrichOne(
-  db: Database.Database,
+  db: Database,
   reader: GitHubReader,
   runId: string,
   row: RepositoryRow,
@@ -1799,20 +1794,20 @@ async function enrichOne(
   completeEnrichment(counts, target, removedIds)
 }
 
-function loadGraphQLRepository(db: Database.Database, row: RepositoryRow, data: GitHubGraphQLRepo): LoadedRepository | null {
+function loadGraphQLRepository(db: Database, row: RepositoryRow, data: GitHubGraphQLRepo): LoadedRepository | null {
   const canonical = canonicalIdentity(data)
   if (!canonical) return null
   const moved = canonical.htmlUrl !== row.html_url
   const duplicate = moved
     ? (db
         .prepare('SELECT * FROM repositories WHERE html_url = ? COLLATE NOCASE AND id != ? ORDER BY id LIMIT 1')
-        .get(canonical.htmlUrl, row.id) as RepositoryRow | undefined)
-    : undefined
+        .get(canonical.htmlUrl, row.id) as RepositoryRow | null)
+    : null
   return {
     data,
     canonical,
     moved,
-    ready: wasReady(row) || (duplicate !== undefined && wasReady(duplicate)),
+    ready: wasReady(row) || (duplicate !== null && wasReady(duplicate)),
     owner: canonical.owner,
     repo: canonical.repo,
     ownerUrl: canonical.ownerUrl,
@@ -1823,7 +1818,7 @@ function loadGraphQLRepository(db: Database.Database, row: RepositoryRow, data: 
 }
 
 async function enrichGraphQLOne(
-  db: Database.Database,
+  db: Database,
   reader: GitHubReader,
   runId: string,
   row: RepositoryRow,
@@ -1948,7 +1943,7 @@ type GraphQLBatchState = { size: number; stableBatches: number }
 type RepositoryProcessed = (row: RepositoryRow) => void
 
 async function enrichLegacyBatch(
-  db: Database.Database,
+  db: Database,
   reader: GitHubReader,
   runId: string,
   rows: RepositoryRow[],
@@ -1968,7 +1963,7 @@ async function enrichLegacyBatch(
 }
 
 async function recoverGraphQLBatch(
-  db: Database.Database,
+  db: Database,
   reader: GitHubReader,
   runId: string,
   rows: RepositoryRow[],
@@ -2153,7 +2148,7 @@ async function loadGraphQLMarketplaceBlobs(
 }
 
 async function enrichGraphQLBatch(
-  db: Database.Database,
+  db: Database,
   reader: GitHubReader,
   runId: string,
   rows: RepositoryRow[],
@@ -2262,7 +2257,7 @@ async function enrichGraphQLBatch(
 }
 
 function createRepositoryProgressTracker(
-  db: Database.Database,
+  db: Database,
   runId: string,
   removedIds: Set<number>,
   now: () => string,
@@ -2293,7 +2288,7 @@ function createRepositoryProgressTracker(
  * A selected ID removed by a canonical merge has no remaining work.
  */
 function createReadyRefreshProgressTracker(
-  db: Database.Database,
+  db: Database,
   selectedIds: number[],
   removedIds: Set<number>,
   trackRepositoryProgress: (row: RepositoryRow) => void,
@@ -2323,7 +2318,7 @@ function createReadyRefreshProgressTracker(
 }
 
 type EnrichmentPageContext = {
-  db: Database.Database
+  db: Database
   reader: GitHubReader
   runId: string
   counts: EnrichmentCounts
@@ -2410,7 +2405,7 @@ async function enrichPage(rows: RepositoryRow[], context: EnrichmentPageContext)
   }
 }
 
-function selectPendingCandidatesForRun(db: Database.Database, counts: EnrichmentCounts, limit: number): Set<number> {
+function selectPendingCandidatesForRun(db: Database, counts: EnrichmentCounts, limit: number): Set<number> {
   const storedCursor = Number(getSetting(db, PENDING_CANDIDATE_CURSOR_SETTING) ?? '0')
   const candidateCursor = Number.isSafeInteger(storedCursor) && storedCursor > 0 ? storedCursor : 0
   counts.pendingQueueBefore = snapshotPendingCandidateQueue(db).count
@@ -2420,7 +2415,7 @@ function selectPendingCandidatesForRun(db: Database.Database, counts: Enrichment
   return ids
 }
 
-function selectReadyCandidatesForRun(db: Database.Database, counts: EnrichmentCounts, limit: number): number[] {
+function selectReadyCandidatesForRun(db: Database, counts: EnrichmentCounts, limit: number): number[] {
   const storedCursor = Number(getSetting(db, READY_REFRESH_CURSOR_SETTING) ?? '0')
   const readyCursor = Number.isSafeInteger(storedCursor) && storedCursor > 0 ? storedCursor : 0
   const selected = selectReadyRefreshIds(db, readyCursor, limit)
@@ -2465,7 +2460,7 @@ async function drainEnrichmentRetries(
 }
 
 export async function enrichRepositories(
-  db: Database.Database,
+  db: Database,
   reader: GitHubReader,
   runId: string,
   onProgress?: () => void,

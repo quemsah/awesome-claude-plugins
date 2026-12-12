@@ -1,6 +1,7 @@
 /** biome-ignore-all lint/style/useNamingConvention: Fixtures reflect the external catalog schema. */
+
+import { test } from 'bun:test'
 import assert from 'node:assert/strict'
-import test from 'node:test'
 import { buildCatalogRecords, diffCatalogRecords, fingerprintCatalog } from './indexnow-changes.mjs'
 
 const site = 'https://awesomeclaudeplugins.com'

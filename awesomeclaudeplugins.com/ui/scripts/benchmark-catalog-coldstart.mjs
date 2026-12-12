@@ -71,7 +71,7 @@ if (values.baseline || values.candidate) {
     )
   }
   lines.push(
-    'Node 26, built Next.js, three fresh servers per request order and revision.',
+    `Bun ${Bun.version}, built Next.js, three fresh servers per request order and revision.`,
     'api-first and search-first exercise SSR plus API search in one process; home-first measures browsing before API search.',
     'First response includes startup and lazy route initialization; this is not index time alone.',
     'RSS sums Linux process-tree resident sizes and may double-count shared pages.',

@@ -1,7 +1,8 @@
+import { afterEach, describe, expect, it, vi } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { sqlitePragma } from '@awesome-claude-plugins/catalog-snapshot/sqlitePragma'
 import { formatCliError, runCli } from '../src/cli.js'
 import type { GitHubReader } from '../src/github/client.js'
 import { historicalWindows, repositorySearchQueries, rollingPushedWindow } from '../src/github/repositorySearchQueries.js'
@@ -52,7 +53,7 @@ function populateTestDatabase(path: string) {
   const db = openDatabase(path)
   populateFixture(db)
   completeRepositoryHistory(db)
-  db.close()
+  db.close(true)
 }
 
 function readerFixture(): GitHubReader {
@@ -103,7 +104,7 @@ describe('CLI', () => {
           saveRepositorySearchPartition(db, row)
         }
     }
-    db.close()
+    db.close(true)
     const output = vi.fn()
     await runCli(['inspect'], { env: { DB_PATH: path }, now: () => new Date(at), output })
     expect(JSON.parse(output.mock.calls[0]?.[0])).toMatchObject({
@@ -136,7 +137,7 @@ describe('CLI', () => {
     db.prepare(
       "INSERT INTO repositories (html_url, createdAt, updatedAt) VALUES ('', 'now', 'now'), (char(9) || ' ' || char(10), 'now', 'now')",
     ).run()
-    db.pragma('foreign_keys = OFF')
+    sqlitePragma(db, 'foreign_keys = OFF')
     db.prepare("INSERT INTO stats (date, size, createdAt, updatedAt, run_id) VALUES ('orphan', 0, 'now', 'now', 'missing-run')").run()
 
     expect(inspect(db)).toMatchObject({
@@ -144,7 +145,7 @@ describe('CLI', () => {
       missingUrls: 4,
       foreignKeyViolations: [{ table: 'stats', parent: 'runs', fkid: 0 }],
     })
-    db.close()
+    db.close(true)
   })
 
   it('formats snapshot issue counts and safe paths without echoing arbitrary exception text', () => {
@@ -167,7 +168,7 @@ describe('CLI', () => {
     const db = openDatabase(path)
     beginRun(db, 'old-maintenance', '2026-01-01T00:00:00.000Z')
     failRun(db, 'old-maintenance', '2026-01-01T01:00:00.000Z', 'operator_recovery')
-    db.close()
+    db.close(true)
     const output = vi.fn()
 
     await runCli(['maintenance'], {
@@ -179,7 +180,7 @@ describe('CLI', () => {
     expect(JSON.parse(output.mock.calls[0]?.[0])).toMatchObject({ status: 'maintained', runsDeleted: 1 })
     const verified = openDatabase(path)
     expect(getRun(verified, 'old-maintenance')).toBeNull()
-    verified.close()
+    verified.close(true)
   })
 
   it('prunes old terminal runs before starting a crawl', async () => {
@@ -188,7 +189,7 @@ describe('CLI', () => {
     const setup = openDatabase(path)
     beginRun(setup, 'old-before-crawl', '2026-01-01T00:00:00.000Z')
     failRun(setup, 'old-before-crawl', '2026-01-01T01:00:00.000Z', 'operator_recovery')
-    setup.close()
+    setup.close(true)
 
     await runCli(['crawl', '--dry-run'], {
       env: { DB_PATH: path, GITHUB_READ_TOKEN: 'read-token', PUBLISH_ENABLED: 'false' },
@@ -202,7 +203,7 @@ describe('CLI', () => {
     const verified = openDatabase(path)
     expect(getRun(verified, 'old-before-crawl')).toBeNull()
     expect(getRun(verified, 'after-maintenance')).toMatchObject({ status: 'completed' })
-    verified.close()
+    verified.close(true)
   })
 
   it('runs artifact cleanup before maintenance, claiming a run or starting discovery', async () => {
@@ -211,7 +212,7 @@ describe('CLI', () => {
     const setup = openDatabase(path)
     beginRun(setup, 'old', '2026-01-01T00:00:00.000Z')
     failRun(setup, 'old', '2026-01-01T01:00:00.000Z', 'operator_recovery')
-    setup.close()
+    setup.close(true)
     const cleanup = vi.spyOn(artifactRetention, 'maintainPublishedArtifacts').mockImplementation((db) => {
       expect(getRun(db, 'old')).not.toBeNull()
       expect(getActiveRun(db)).toBeNull()
@@ -252,7 +253,7 @@ describe('CLI', () => {
     beginRun(db, 'preview', now.toISOString())
     completeRun(db, 'preview', now.toISOString(), 0)
     prepareDraft(db, 'preview', now)
-    db.close()
+    db.close(true)
     const directory = join(dirname(path), 'preview')
     const output = vi.fn()
     const git = vi.fn()
@@ -326,7 +327,7 @@ describe('CLI', () => {
     populateTestDatabase(path)
     const setup = openDatabase(path)
     setSetting(setup, 'last_published_at', '2026-09-22T12:01:00.000Z')
-    setup.close()
+    setup.close(true)
     const reader = readerFixture()
     const createReader = vi.fn(() => reader)
     const output = vi.fn()
@@ -343,7 +344,7 @@ describe('CLI', () => {
     expect(reader.getRepository).toHaveBeenCalled()
     const check = openDatabase(path)
     expect(getRun(check, 'cron-run')).toMatchObject({ status: 'completed', draft_size: 1 })
-    check.close()
+    check.close(true)
   })
 
   it('skips a fresh active run without making an API call or crashing the scheduler', async () => {
@@ -351,7 +352,7 @@ describe('CLI', () => {
     populateTestDatabase(path)
     const setup = openDatabase(path)
     beginRun(setup, 'active-run', '2026-09-24T00:30:00.000Z')
-    setup.close()
+    setup.close(true)
     const reader = vi.fn()
     const output = vi.fn()
 
@@ -366,7 +367,7 @@ describe('CLI', () => {
     expect(output).toHaveBeenCalledWith(JSON.stringify({ status: 'skipped', reason: 'active_run', runId: 'active-run' }))
     const verified = openDatabase(path)
     expect(getRun(verified, 'active-run')?.status).toBe('running')
-    verified.close()
+    verified.close(true)
   })
 
   it('skips a concurrent crawl that starts after preflight without creating a losing run', async () => {
@@ -413,7 +414,7 @@ describe('CLI', () => {
     const verified = openDatabase(path)
     expect(getRun(verified, 'concurrent-run')?.status).toBe('running')
     expect(getRun(verified, 'losing-run')).toBeNull()
-    verified.close()
+    verified.close(true)
   })
 
   it('fails a claimed run when crawl setup throws before execution', async () => {
@@ -434,7 +435,7 @@ describe('CLI', () => {
 
     const verified = openDatabase(path)
     expect(getRun(verified, 'setup-failure')).toMatchObject({ status: 'failed', last_error: 'startup_failed' })
-    verified.close()
+    verified.close(true)
   })
 
   it('recovers a stale active run and starts the scheduled crawl', async () => {
@@ -442,7 +443,7 @@ describe('CLI', () => {
     populateTestDatabase(path)
     const setup = openDatabase(path)
     beginRun(setup, 'stale-run', '2026-09-23T20:00:00.000Z')
-    setup.close()
+    setup.close(true)
     const reader = readerFixture()
 
     await runCli(['crawl', '--dry-run'], {
@@ -459,7 +460,7 @@ describe('CLI', () => {
     expect(getRun(verified, 'stale-run')).toMatchObject({ status: 'failed', last_error: 'stale_run' })
     expect(listRunErrors(verified, 'stale-run')).toContainEqual(expect.objectContaining({ phase: 'crawl', error_type: 'stale_run' }))
     expect(getRun(verified, 'replacement-run')?.status).toBe('completed')
-    verified.close()
+    verified.close(true)
   })
 
   it.each(['active_run', 'publication_locked'] as const)('notifies once when a crawl sees a persisted %s lock', async (category) => {
@@ -472,7 +473,7 @@ describe('CLI', () => {
       prepareDraft(db, 'blocked', new Date('2026-09-22T01:00:00.000Z'))
       claimPublicationLease(db, 'blocked', 'publisher')
     }
-    db.close()
+    db.close(true)
     const notifyFailure = vi.fn(async () => {})
     const notifier = {
       notifyStart: vi.fn(),
@@ -500,14 +501,14 @@ describe('CLI', () => {
     expect(dependencies.reader).not.toHaveBeenCalled()
     const inspected = openDatabase(path)
     expect(getSetting(inspected, `schedule_alert_${category}_blocked`)).toBe('sent')
-    inspected.close()
+    inspected.close(true)
   })
 
   it('requires confirmation to recover a stopped crawl and frees the schedule without touching a publication lease', async () => {
     const path = databasePath()
     const db = openDatabase(path)
     beginRun(db, 'interrupted', '2020-01-01T00:00:00.000Z')
-    db.close()
+    db.close(true)
     await expect(runCli(['recover-crawl', '--run-id', 'interrupted'], { env: { DB_PATH: path } })).rejects.toThrow()
     const output = vi.fn()
     await runCli(['recover-crawl', '--run-id', 'interrupted', '--confirm-stopped'], {
@@ -519,7 +520,7 @@ describe('CLI', () => {
     const verified = openDatabase(path)
     expect(getRun(verified, 'interrupted')).toMatchObject({ status: 'failed', last_error: 'operator_recovery' })
     expect(listRunErrors(verified, 'interrupted')).toContainEqual(expect.objectContaining({ error_type: 'operator_recovery' }))
-    verified.close()
+    verified.close(true)
   })
 
   it('requires explicit recovery confirmation before taking over an interrupted publisher', async () => {
@@ -546,7 +547,7 @@ describe('CLI', () => {
         SELECT RAISE(ABORT, 'rate checkpoint failed');
       END;
     `)
-    setup.close()
+    setup.close(true)
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})
     try {
       await runCli(['crawl', '--dry-run'], {
@@ -564,7 +565,7 @@ describe('CLI', () => {
       const verified = openDatabase(path)
       expect(getRun(verified, 'rate-checkpoint-failure')).toMatchObject({ status: 'completed' })
       expect(getSetting(verified, 'run_rate_metrics_rate-checkpoint-failure')).toBeNull()
-      verified.close()
+      verified.close(true)
       expect(error).toHaveBeenCalledWith(
         JSON.stringify({
           level: 'error',
@@ -590,7 +591,7 @@ describe('CLI', () => {
         SELECT RAISE(ABORT, 'rate checkpoint failed');
       END;
     `)
-    setup.close()
+    setup.close(true)
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})
     try {
       await expect(
@@ -607,7 +608,7 @@ describe('CLI', () => {
 
       const verified = openDatabase(path)
       expect(getRun(verified, 'crawl-error-with-rate-failure')).toMatchObject({ status: 'failed', last_error: 'startup_failed' })
-      verified.close()
+      verified.close(true)
       expect(error).toHaveBeenCalledWith(
         JSON.stringify({
           level: 'error',
@@ -732,14 +733,14 @@ describe('CLI', () => {
     const options = { env, reader: readerFactory, git: gitFactory, notifier: () => notifier, output: vi.fn() }
     const changed = openDatabase(path)
     changed.prepare('UPDATE stats SET size = size + 1 WHERE id = 2').run()
-    changed.close()
+    changed.close(true)
     await expect(runCli(['publish', '--run-id', 'prepared'], options)).rejects.toMatchObject({ category: 'snapshot_changed' })
     expect(git.getBranchHead).not.toHaveBeenCalled()
     expect(notifier.notifyFailure).toHaveBeenCalledOnce()
     const restored = openDatabase(path)
     restored.prepare('UPDATE stats SET size = size - 1 WHERE id = 2').run()
     beginRun(restored, 'other-crawl', '2020-01-01T00:00:00.000Z')
-    restored.close()
+    restored.close(true)
     await expect(runCli(['publish', '--run-id', 'prepared'], options)).rejects.toMatchObject({ category: 'active_run' })
     expect(git.getBranchHead).not.toHaveBeenCalled()
     expect(git.isCommitReachable).not.toHaveBeenCalled()
@@ -749,14 +750,14 @@ describe('CLI', () => {
     expect(getRun(locked, 'other-crawl')?.status).toBe('running')
     expect(listRunErrors(locked, 'prepared')).toContainEqual(expect.objectContaining({ phase: 'publish', error_type: 'active_run' }))
     failRun(locked, 'other-crawl', '2026-09-23T12:00:00.000Z', 'operator_recovered')
-    locked.close()
+    locked.close(true)
     await runCli(['publish', '--run-id', 'prepared'], options)
     expect(readerFactory).toHaveBeenCalledOnce()
     expect(git.updateBranch).toHaveBeenCalledOnce()
     expect(notifier.notifySuccess).toHaveBeenCalledWith(expect.objectContaining({ confirmedGitSha: 'd'.repeat(40), deletedCount: 4 }))
     const db = openDatabase(path)
     expect(getRun(db, 'prepared')?.status).toBe('published')
-    db.close()
+    db.close(true)
   })
 
   it('with production credentials and --dry-run never constructs a Git client', async () => {
@@ -846,7 +847,7 @@ describe('CLI', () => {
     const db = openDatabase(path)
     expect(getRun(db, 'automatic')?.status).toBe('published')
     expect(db.prepare('SELECT COUNT(*) AS n FROM stats WHERE run_id = ?').get('automatic')).toEqual({ n: 1 })
-    db.close()
+    db.close(true)
   })
 
   it('rejects crawl early if RECONCILE_EXPIRED_GAPS is enabled without REPOSITORY_SEARCH_ENABLED', async () => {
@@ -868,6 +869,6 @@ describe('CLI', () => {
     expect(reader).not.toHaveBeenCalled()
     const db = openDatabase(path)
     expect(getActiveRun(db)).toBeNull()
-    db.close()
+    db.close(true)
   })
 })

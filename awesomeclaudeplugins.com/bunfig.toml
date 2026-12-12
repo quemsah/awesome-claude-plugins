@@ -1,3 +1,7 @@
 [install]
-# Preserve the shared node_modules layout used by tooling and native Node.js addons.
+# Preserve the shared workspace node_modules layout used by tooling.
 linker = "hoisted"
+
+[run]
+# Third-party CLI packages with Node shebangs must run on Bun too.
+bun = true

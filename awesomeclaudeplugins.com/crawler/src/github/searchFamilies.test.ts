@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest'
+import { expect, it } from 'bun:test'
 import { discoverySearchFamilies } from './searchFamilies.js'
 
 it('builds the two marketplace discovery queries in stable order', () => {

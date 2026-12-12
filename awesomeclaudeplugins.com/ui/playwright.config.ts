@@ -30,13 +30,18 @@ export default defineConfig({
     : {
         webServer: [
           {
-            command: 'node tests/e2e/mock-github-server.mjs',
+            command: 'bun tests/e2e/mock-github-server.mjs',
             reuseExistingServer: false,
             timeout: 30_000,
             url: `${mockGithubUrl}/health`,
           },
           {
-            command: `cross-env-shell GITHUB_API_URL=${mockGithubUrl} GITHUB_RAW_URL=${mockGithubUrl} PORT=${appPort} "${appCommand}"`,
+            command: appCommand,
+            env: {
+              GITHUB_API_URL: mockGithubUrl,
+              GITHUB_RAW_URL: mockGithubUrl,
+              PORT: appPort,
+            },
             reuseExistingServer: false,
             timeout: 120_000,
             url: baseUrl,

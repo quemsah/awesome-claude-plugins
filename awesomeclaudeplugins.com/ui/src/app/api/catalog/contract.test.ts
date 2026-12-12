@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'bun:test'
 import { searchCatalogRepos } from '../../../lib/catalog.ts'
 import { catalogApiContract } from '../../../lib/discovery.ts'
 import { GET } from './route.ts'
@@ -31,7 +31,7 @@ describe('/api/catalog published contract', () => {
   it('answers with exactly the documented envelope and media type', async () => {
     const { body, response } = await get('')
 
-    expect(response.headers.get('content-type')).toBe('application/json')
+    expect(response.headers.get('content-type')?.split(';', 1)[0]).toBe('application/json')
     expect(Object.keys(body ?? {}).sort((left, right) => (left < right ? -1 : left > right ? 1 : 0))).toEqual(
       [...catalogApiContract.responseFields].sort((left, right) => (left < right ? -1 : left > right ? 1 : 0))
     )

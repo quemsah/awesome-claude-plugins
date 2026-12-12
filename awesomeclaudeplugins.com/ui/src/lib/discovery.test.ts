@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'bun:test'
 import { GET as skillMarkdown } from '../app/SKILL.md/route.ts'
 import { BASE_URL } from './constants.ts'
 import { apiCatalogLinks } from './discovery.ts'

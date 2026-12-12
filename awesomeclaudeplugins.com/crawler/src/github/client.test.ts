@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'bun:test'
 import { GitHubClient, GitHubFatalError, GitHubTemporaryError } from './client.js'
 
 const repo = {
@@ -11,6 +11,10 @@ const repo = {
   pushed_at: '2026-09-20T00:00:00Z',
   private: false,
   owner: { login: 'acme', html_url: 'https://github.com/acme' },
+}
+
+async function flushMicrotasks() {
+  for (let index = 0; index < 8; index++) await Promise.resolve()
 }
 
 it('reads and validates a root plugin manifest without marketplace fields', async () => {
@@ -63,7 +67,7 @@ function harness(responses: Array<Response | Error>, random: () => number = () =
       if (!next) throw new Error('Unexpected fetch')
       if (next instanceof Error) throw next
       return next
-    }) as typeof fetch,
+    }) as unknown as typeof fetch,
   })
   return {
     client,
@@ -95,7 +99,7 @@ describe('GitHubClient', () => {
       const client = new GitHubClient({
         token: 'test-secret',
         clock: { now: () => Date.now(), sleep: async () => {} },
-        fetch: (async (_url, init) => {
+        fetch: (async (_url: RequestInfo | URL, init?: RequestInit) => {
           requests++
           active++
           return new Promise<Response>((resolve, reject) => {
@@ -117,13 +121,17 @@ describe('GitHubClient', () => {
             }, 6_000)
             signal?.addEventListener('abort', abort, { once: true })
           })
-        }) as typeof fetch,
+        }) as unknown as typeof fetch,
       })
       let result: Awaited<ReturnType<GitHubClient['checkRepository']>> | undefined
       const pending = client.checkRepository('acme', 'catalog').then((value) => {
         result = value
       })
-      await vi.advanceTimersByTimeAsync(10_000)
+      await flushMicrotasks()
+      vi.advanceTimersByTime(6_000)
+      await flushMicrotasks()
+      vi.advanceTimersByTime(4_000)
+      await flushMicrotasks()
       expect(result?.kind).toBe('temporary-error')
       expect(requests).toBe(2)
       expect(active).toBe(0)
@@ -412,7 +420,7 @@ describe('GitHubClient', () => {
         }
         markSearchStarted?.()
         return Response.json(page)
-      }) as typeof fetch,
+      }) as unknown as typeof fetch,
     })
 
     const core = client.getRepository('acme', 'catalog')
@@ -1257,7 +1265,7 @@ it('preserves shutdown when GraphQL transport resolves after shutdown', async ()
     fetch: (async () => {
       shutdown.abort()
       return new Response('{}', { status: 200 })
-    }) as typeof fetch,
+    }) as unknown as typeof fetch,
   })
 
   await expect(client.getRepositoriesByNodeId(['MDEwOlJlcG9zaXRvcnkx'])).rejects.toMatchObject({ category: 'terminated' })
@@ -1282,7 +1290,7 @@ it('preserves shutdown after a GraphQL body is read successfully', async () => {
     token: 'test-secret',
     signal: shutdown.signal,
     clock: { now: () => 0, sleep: async () => {} },
-    fetch: (async () => new Response(body, { status: 200, headers: { 'Content-Type': 'application/json' } })) as typeof fetch,
+    fetch: (async () => new Response(body, { status: 200, headers: { 'Content-Type': 'application/json' } })) as unknown as typeof fetch,
   })
 
   await expect(client.getRepositoriesByNodeId(['MDEwOlJlcG9zaXRvcnkx'])).rejects.toMatchObject({ category: 'terminated' })
@@ -1300,7 +1308,7 @@ it('preserves shutdown while reading a GraphQL success body', async () => {
     token: 'test-secret',
     signal: shutdown.signal,
     clock: { now: () => 0, sleep: async () => {} },
-    fetch: (async () => new Response(body, { status: 200 })) as typeof fetch,
+    fetch: (async () => new Response(body, { status: 200 })) as unknown as typeof fetch,
   })
 
   await expect(client.getRepositoriesByNodeId(['MDEwOlJlcG9zaXRvcnkx'])).rejects.toMatchObject({ category: 'terminated' })
@@ -1318,7 +1326,7 @@ it('preserves shutdown while reading a GraphQL 403 body', async () => {
     token: 'test-secret',
     signal: shutdown.signal,
     clock: { now: () => 0, sleep: async () => {} },
-    fetch: (async () => new Response(body, { status: 403, headers: { 'x-ratelimit-remaining': '1' } })) as typeof fetch,
+    fetch: (async () => new Response(body, { status: 403, headers: { 'x-ratelimit-remaining': '1' } })) as unknown as typeof fetch,
   })
 
   await expect(client.getRepositoriesByNodeId(['MDEwOlJlcG9zaXRvcnkx'])).rejects.toMatchObject({ category: 'terminated' })
@@ -1339,7 +1347,7 @@ it('aborts an in-flight GraphQL request when shutdown is requested', async () =>
         signal.addEventListener('abort', () => reject(signal.reason ?? new Error('aborted')), { once: true })
         queueMicrotask(() => shutdown.abort())
       })
-    }) as typeof fetch,
+    }) as unknown as typeof fetch,
   })
 
   await expect(client.getRepositoriesByNodeId(['MDEwOlJlcG9zaXRvcnkx'])).rejects.toMatchObject({ category: 'terminated' })
@@ -1359,7 +1367,7 @@ it('preserves shutdown while reading a 403 response body', async () => {
     token: 'test-secret',
     signal: shutdown.signal,
     clock: { now: () => 0, sleep: async () => {} },
-    fetch: (async () => new Response(body, { status: 403, headers: { 'x-ratelimit-remaining': '1' } })) as typeof fetch,
+    fetch: (async () => new Response(body, { status: 403, headers: { 'x-ratelimit-remaining': '1' } })) as unknown as typeof fetch,
   })
 
   await expect(client.getRepository('acme', 'catalog')).rejects.toMatchObject({ category: 'terminated' })
@@ -1380,7 +1388,7 @@ it('cancels a production rate-limit wait when shutdown is requested', async () =
         status: 429,
         headers: { 'Retry-After': '120' },
       })
-    }) as typeof fetch,
+    }) as unknown as typeof fetch,
   })
 
   await expect(client.getRepository('acme', 'catalog')).rejects.toMatchObject({ category: 'terminated' })
@@ -1398,7 +1406,7 @@ it('lets an in-flight GitHub request finish but refuses to start another after s
       requests.push(String(input))
       shutdown.abort()
       return Response.json(repo)
-    }) as typeof fetch,
+    }) as unknown as typeof fetch,
   })
 
   await expect(client.getRepository('acme', 'catalog')).rejects.toMatchObject({ category: 'terminated' })
@@ -1420,7 +1428,7 @@ it('stops transient transport failures after three total requests', async () => 
     fetch: (async () => {
       requests++
       throw new Error('offline')
-    }) as typeof fetch,
+    }) as unknown as typeof fetch,
   })
 
   expect(await client.getRepository('acme', 'catalog')).toMatchObject({ kind: 'temporary-error', retryCount: 2 })

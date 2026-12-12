@@ -1,5 +1,6 @@
-import Database from 'better-sqlite3'
-import { afterEach, expect, it, vi } from 'vitest'
+import { Database } from 'bun:sqlite'
+import { afterEach, expect, it, vi } from 'bun:test'
+import { sqlitePragma } from '@awesome-claude-plugins/catalog-snapshot/sqlitePragma'
 import {
   GitHubFatalError,
   type GitHubGraphQLMarketplaceBlob,
@@ -16,7 +17,7 @@ import { beginRun, completeRun, failRun, getRun, getSetting, listRunErrors } fro
 import { initializeSchema } from '../storage/schema.js'
 import { enrichRepositories } from './enrich.js'
 
-const databases: Database.Database[] = []
+const databases: Database[] = []
 
 it.each(['rest', 'graphql'])('reports the missing standalone manifest when removing through %s', async (transport) => {
   const db = database()
@@ -30,7 +31,7 @@ it.each(['rest', 'graphql'])('reports the missing standalone manifest when remov
     })
   const log = vi.fn()
   await enrichRepositories(db, api, 'crawl-1', undefined, undefined, log)
-  expect(db.prepare('SELECT id FROM repositories WHERE id = ?').get(id)).toBeUndefined()
+  expect(db.prepare('SELECT id FROM repositories WHERE id = ?').get(id)).toBeNull()
   expect(log).toHaveBeenCalledWith(
     expect.objectContaining({
       event: 'crawl.repository_removed',
@@ -185,7 +186,7 @@ it('keeps the accepted standalone snapshot on a transient plugin error', async (
   })
 })
 
-function database(): Database.Database {
+function database(): Database {
   const db = new Database(':memory:')
   initializeSchema(db)
   beginRun(db, 'crawl-1', '2026-09-23T00:00:00Z')
@@ -194,7 +195,7 @@ function database(): Database.Database {
 }
 
 afterEach(() => {
-  for (const db of databases.splice(0)) db.close()
+  for (const db of databases.splice(0)) db.close(true)
 })
 
 function githubRepo(owner: string, name: string): GitHubRepo {
@@ -234,7 +235,7 @@ function reader(
   }
 }
 
-function ready(db: Database.Database, id: number, owner = 'team', repo = 'repo'): void {
+function ready(db: Database, id: number, owner = 'team', repo = 'repo'): void {
   updateEnriched(db, id, {
     stargazers_count: 1,
     forks_count: 1,
@@ -1408,7 +1409,7 @@ it('recrawls and republishes cached large-marketplace summaries after upgrading 
     WHERE id = ?
   `).run(75, JSON.stringify(oldSummaries), oid, '"cached"', MARKETPLACE_PARSER_VERSION, id)
 
-  db.pragma('user_version = 19')
+  sqlitePragma(db, 'user_version = 19')
   initializeSchema(db)
   expect(db.prepare('SELECT marketplace_oid, marketplace_etag FROM repositories WHERE id = ?').get(id)).toEqual({
     marketplace_oid: null,
@@ -2036,7 +2037,7 @@ it('deletes a repository only when REST confirms a null GraphQL marketplace OID 
   const counts = await enrichRepositories(db, client, 'crawl-1')
 
   expect(counts).toMatchObject({ deleted404: 1, conclusive: 1 })
-  expect(db.prepare('SELECT id FROM repositories WHERE id = ?').get(id)).toBeUndefined()
+  expect(db.prepare('SELECT id FROM repositories WHERE id = ?').get(id)).toBeNull()
   expect(db.prepare('SELECT html_url, github_node_id FROM rejected_repository_candidates').all()).toEqual([
     { html_url: 'https://github.com/team/repo', github_node_id: 'legacy-node-id' },
   ])
@@ -2103,7 +2104,7 @@ it.each(['repository', 'marketplace'] as const)('deletes a formerly publishable 
 
   expect(counts.deleted404).toBe(1)
   expect(counts.conclusive).toBe(1)
-  expect(db.prepare('SELECT id FROM repositories WHERE id = ?').get(id)).toBeUndefined()
+  expect(db.prepare('SELECT id FROM repositories WHERE id = ?').get(id)).toBeNull()
   expect(getMarketplace).toHaveBeenCalledTimes(endpoint === 'repository' ? 0 : 1)
 })
 
@@ -2132,7 +2133,7 @@ it.each(['-legacy', 'legacy-'])('sends legacy owner %s to GitHub and deletes its
 
   expect(requests).toEqual([[owner, 'repo']])
   expect(counts).toMatchObject({ deleted404: 1, conclusive: 1, warnings: 0 })
-  expect(db.prepare('SELECT id FROM repositories WHERE id = ?').get(id)).toBeUndefined()
+  expect(db.prepare('SELECT id FROM repositories WHERE id = ?').get(id)).toBeNull()
   expect(listRunErrors(db, 'crawl-1')).toEqual([])
 })
 
@@ -2270,7 +2271,7 @@ it.each(['repository', 'marketplace'] as const)('deletes a case-variant URL on c
 
   expect(await enrichRepositories(db, reader(getRepository, getMarketplace), 'crawl-1')).toMatchObject({ deleted404: 1, conclusive: 1 })
   expect(getMarketplace).toHaveBeenCalledTimes(endpoint === 'repository' ? 0 : 1)
-  expect(db.prepare('SELECT id FROM repositories WHERE id = ?').get(id)).toBeUndefined()
+  expect(db.prepare('SELECT id FROM repositories WHERE id = ?').get(id)).toBeNull()
 })
 
 it('preserves complete rows on 429 and invalid marketplace content, records errors, and continues', async () => {
@@ -2446,7 +2447,7 @@ it('merges a discovered canonical duplicate during rename and does not enrich th
   expect(db.prepare('SELECT id, html_url, owner, repo_name FROM repositories').all()).toEqual([
     { id: originalId, html_url: 'https://github.com/new-team/new-repo', owner: 'new-team', repo_name: 'new-repo' },
   ])
-  expect(db.prepare('SELECT id FROM repositories WHERE id = ?').get(duplicateId)).toBeUndefined()
+  expect(db.prepare('SELECT id FROM repositories WHERE id = ?').get(duplicateId)).toBeNull()
 })
 
 it('skips a canonical duplicate deleted after a renamed repository marketplace 404', async () => {

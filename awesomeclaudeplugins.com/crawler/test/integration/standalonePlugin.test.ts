@@ -1,6 +1,6 @@
+import { Database } from 'bun:sqlite'
+import { expect, it } from 'bun:test'
 import { PublishedReposArraySchema } from '@awesome-claude-plugins/catalog-contract'
-import Database from 'better-sqlite3'
-import { expect, it } from 'vitest'
 import { GitHubClient } from '../../src/github/client.js'
 import { readDraftSnapshot } from '../../src/publish/publishRun.js'
 import { executeCrawl } from '../../src/service/execute.js'
@@ -31,7 +31,7 @@ it.each(['code', 'repository'])('indexes a standalone discovered only through %s
           clock += ms
         },
       },
-      fetch: (async (input) => {
+      fetch: (async (input: RequestInfo | URL) => {
         const url = new URL(String(input))
         paths.push(url.pathname)
         if (url.pathname === '/search/code') {
@@ -48,7 +48,7 @@ it.each(['code', 'repository'])('indexes a standalone discovered only through %s
         if (url.pathname.endsWith('/plugin.json'))
           return Response.json({ name: 'reviewer', description: 'Reviews code changes' }, { headers: { etag: '"plugin"' } })
         throw new Error(`Unexpected request ${url.pathname}`)
-      }) as typeof fetch,
+      }) as unknown as typeof fetch,
     })
     const result = await executeCrawl(db, reader, 'standalone', {
       dryRun: true,
@@ -82,6 +82,6 @@ it.each(['code', 'repository'])('indexes a standalone discovered only through %s
     expect(repeated[0].id).toBe(records[0].id)
     expect(repeated[0].plugins_count).toBe(1)
   } finally {
-    db.close()
+    db.close(true)
   }
 })

@@ -1,6 +1,7 @@
+import { Database } from 'bun:sqlite'
+import { expect, it } from 'bun:test'
 import { PublishedRepoSchema } from '@awesome-claude-plugins/catalog-contract'
-import Database from 'better-sqlite3'
-import { expect, it } from 'vitest'
+import { sqlitePragma } from '@awesome-claude-plugins/catalog-snapshot/sqlitePragma'
 import { renderRepos } from '../output/catalogSnapshot.js'
 import { isUnchangedRejectedCandidate } from './rejectedCandidates.js'
 import { getRepositoryById, listPublishable, rebindCanonicalUrl, updateEnriched, upsertDiscovery } from './repositories.js'
@@ -31,7 +32,7 @@ it.each([null, 1])('keeps the standalone snapshot when a canonical duplicate has
     })
     expect(getRepositoryById(db, duplicate)).toBeNull()
   } finally {
-    db.close()
+    db.close(true)
   }
 })
 
@@ -76,7 +77,7 @@ it('publishes standalone provenance and clears cache validators on kind transiti
     })
     expect(JSON.parse(renderRepos(listPublishable(db)))[0]).not.toHaveProperty('manifest_kind')
   } finally {
-    db.close()
+    db.close(true)
   }
 })
 
@@ -90,7 +91,7 @@ it('rechecks legacy rejections without requiring a new push', () => {
     )
     expect(isUnchangedRejectedCandidate(db, 'https://github.com/acme/reviewer', null, null, '2026-11-01T01:00:00Z')).toBe(false)
   } finally {
-    db.close()
+    db.close(true)
   }
 })
 
@@ -116,7 +117,7 @@ it('upgrades populated v21 data without changing timestamps or search checkpoint
       PRAGMA user_version = 21;`)
     initializeSchema(db)
     initializeSchema(db)
-    expect(db.pragma('user_version', { simple: true })).toBe(25)
+    expect(sqlitePragma(db, 'user_version', { simple: true })).toBe(25)
     expect(
       db
         .prepare(
@@ -165,6 +166,6 @@ it('upgrades populated v21 data without changing timestamps or search checkpoint
     expect(changed.catalog_updated_at).not.toBe('2020-01-01T00:00:00.000Z')
     expect(db.prepare('SELECT COUNT(*) AS count FROM discovery_ranges').get()).toEqual({ count: 1 })
   } finally {
-    db.close()
+    db.close(true)
   }
 })

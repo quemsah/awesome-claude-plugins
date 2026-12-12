@@ -1,6 +1,6 @@
+import { afterEach, describe, expect, it } from 'bun:test'
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
 import { assertRailwayTarget, assertRailwayVolume, openDatabase, openReadOnlyDatabase } from '../src/storage/db.js'
 
 const directories: string[] = []
@@ -20,12 +20,12 @@ describe('openDatabase', () => {
     const path = databasePath()
     const db = openDatabase(path)
     db.exec("CREATE TABLE example (value TEXT NOT NULL); INSERT INTO example VALUES ('persisted')")
-    db.close()
+    db.close(true)
 
     expect(existsSync(path)).toBe(true)
     const reopened = openDatabase(path)
     expect(reopened.prepare('SELECT value FROM example').get()).toEqual({ value: 'persisted' })
-    reopened.close()
+    reopened.close(true)
   })
 
   it('rejects a Railway DB_PATH outside /data before creating a database', () => {
@@ -66,14 +66,14 @@ describe('openDatabase', () => {
 
     const writable = openDatabase(path)
     writable.exec('CREATE TABLE read_only_probe (value TEXT NOT NULL)')
-    writable.close()
+    writable.close(true)
 
     const readonly = openReadOnlyDatabase(path)
     expect(readonly.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'read_only_probe'").get()).toEqual({
       name: 'read_only_probe',
     })
     expect(() => readonly.exec("INSERT INTO read_only_probe VALUES ('nope')")).toThrow(/readonly|read-only/i)
-    readonly.close()
+    readonly.close(true)
   })
 })
 

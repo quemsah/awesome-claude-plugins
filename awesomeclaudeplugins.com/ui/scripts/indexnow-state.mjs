@@ -1,5 +1,5 @@
+import { Database } from 'bun:sqlite'
 import { existsSync, readFileSync } from 'node:fs'
-import Database from 'better-sqlite3'
 
 /** Pure, testable IndexNow state persistence and network submission helpers. */
 export function deserializeBaseline(json) {
@@ -71,7 +71,7 @@ export function loadBaseline(filePathOrDb) {
     return records
   } finally {
     if (typeof filePathOrDb === 'string') {
-      db.close()
+      db.close(true)
     }
   }
 }
@@ -103,7 +103,7 @@ export function saveBaseline(filePathOrDb, records, includedUrls = null) {
     insertTx()
   } finally {
     if (typeof filePathOrDb === 'string') {
-      db.close()
+      db.close(true)
     }
   }
 }

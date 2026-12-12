@@ -1,15 +1,18 @@
+import { expect, it } from 'bun:test'
 import { fileURLToPath } from 'node:url'
 import { PublishedReposArraySchema } from '@awesome-claude-plugins/catalog-contract'
-import { expect, it, vi } from 'vitest'
+import { setEnvironment } from '../test/environment.ts'
+import { getCatalog } from './catalogStore.ts'
 
 it('loads an isolated catalog file without replacing the checked-in snapshot', async () => {
   const key = Symbol.for('awesome-claude-plugins.catalog')
   const holder = globalThis as unknown as Record<symbol, unknown>
   const previous = holder[key]
+  const restoreEnvironment = setEnvironment([
+    ['CATALOG_DATA_PATH', fileURLToPath(new URL('../../tests/e2e/fixtures/standalone-repos.json', import.meta.url))],
+  ])
   try {
     delete holder[key]
-    vi.stubEnv('CATALOG_DATA_PATH', fileURLToPath(new URL('../../tests/e2e/fixtures/standalone-repos.json', import.meta.url)))
-    const { getCatalog } = await vi.importActual<typeof import('./catalogStore.ts')>('./catalogStore.ts')
     const repos = PublishedReposArraySchema.parse(getCatalog())
     expect(repos).toHaveLength(2)
     expect(repos.map((repo) => repo.repo_name)).toEqual(['capsule', 'market-hub'])
@@ -18,6 +21,6 @@ it('loads an isolated catalog file without replacing the checked-in snapshot', a
   } finally {
     if (previous === undefined) delete holder[key]
     else holder[key] = previous
-    vi.unstubAllEnvs()
+    restoreEnvironment()
   }
 })

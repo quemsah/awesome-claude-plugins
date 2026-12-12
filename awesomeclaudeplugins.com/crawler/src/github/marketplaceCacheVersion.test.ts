@@ -1,6 +1,6 @@
+import { expect, it } from 'bun:test'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import { expect, it } from 'vitest'
 import { MARKETPLACE_INVALID_CONTENT_CACHE_VERSION } from './marketplace.js'
 
 const PARSER_BLOB_SHA_BY_CACHE_VERSION: Readonly<Record<number, string>> = {

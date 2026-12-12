@@ -1,5 +1,5 @@
-import Database from 'better-sqlite3'
-import { expect, it } from 'vitest'
+import { Database } from 'bun:sqlite'
+import { expect, it } from 'bun:test'
 import { isUnchangedRejectedCandidate, recordRejectedCandidate } from './rejectedCandidates.js'
 import { initializeSchema } from './schema.js'
 
@@ -17,7 +17,7 @@ it('does not suppress a new GitHub node occupying a previously rejected URL', ()
     expect(isUnchangedRejectedCandidate(db, url, 'node-new', '2026-10-29T11:00:00Z')).toBe(false)
     expect(isUnchangedRejectedCandidate(db, url, 'node-old', '2026-10-29T11:00:00Z')).toBe(true)
   } finally {
-    db.close()
+    db.close(true)
   }
 })
 
@@ -30,7 +30,7 @@ it('retains URL fallback when either node ID is unknown', () => {
     recordRejectedCandidate(db, url, 'node-old', '2026-10-30T12:00:00Z')
     expect(isUnchangedRejectedCandidate(db, url, undefined, '2026-10-29T11:00:00Z')).toBe(true)
   } finally {
-    db.close()
+    db.close(true)
   }
 })
 
@@ -40,6 +40,6 @@ it('recognizes rejected repositories by node ID across URL changes', () => {
     recordRejectedCandidate(db, 'https://github.com/example/old', 'node-stable', '2026-10-30T12:00:00Z')
     expect(isUnchangedRejectedCandidate(db, 'https://github.com/example/renamed', 'node-stable', '2026-10-29T11:00:00Z')).toBe(true)
   } finally {
-    db.close()
+    db.close(true)
   }
 })

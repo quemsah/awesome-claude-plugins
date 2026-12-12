@@ -1,6 +1,6 @@
 /** biome-ignore-all lint/style/useNamingConvention: Test assertion mirrors catalog field names. */
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'bun:test'
 import { type CatalogRepo, compareCatalogRepos, formatCatalogRepo, getCanonicalCatalogRepos, searchCatalogRepos } from './catalog.ts'
 import { createCatalogSearchIndex } from './fuzzySearch.ts'
 import { isArchivedRepo } from './repoMetadata.ts'

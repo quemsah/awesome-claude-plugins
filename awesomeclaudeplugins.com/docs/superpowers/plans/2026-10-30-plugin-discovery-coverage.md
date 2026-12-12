@@ -6,7 +6,7 @@
 
 **Architecture:** Keep the existing Code Search crawler and its size-range checkpoints. Add GitHub Repository Search as a separate, bounded candidate source with a versioned query catalog and its own temporal-partition state. Feed candidates through the existing repository writer and marketplace parser so only repositories with a valid `.claude-plugin/marketplace.json` and at least one recognized plugin become publishable.
 
-**Tech Stack:** TypeScript, GitHub REST API, SQLite (`better-sqlite3`), Vitest.
+**Tech Stack:** TypeScript, GitHub REST API, SQLite (`bun:sqlite`), Bun test.
 
 **Spec:** `awesomeclaudeplugins.com/docs/research/2026-10-30-github-plugin-discovery.md`
 
@@ -60,7 +60,7 @@
 - [x] Add rate-budget tests that verify Repository Search pacing is independent from Code Search pacing and honors a server-provided reset/retry delay.
 - [x] Implement the endpoint using `GET /search/repositories?q=...&per_page=100&page=...`; treat API errors using the existing GitHub error/retry conventions.
 - [x] Extend serialized rate-bucket validation so stored crawl reports accept and validate `repo_search` counters.
-- [x] Verify with `npm run typecheck` and the focused client/rate-budget tests.
+- [x] Verify with `bun run typecheck` and the focused client/rate-budget tests.
 
 ### Task 2: Build bounded, resumable query partitions
 
@@ -91,7 +91,7 @@
 - [x] Add a 90-day refresh cadence for completed historical partitions, processing the oldest-due partitions first after the first sweep, so metadata/topic changes that do not appear in the rolling push lane are eventually revisited.
 - [x] Write candidates to the existing repository table; let normal enrichment fetch and parse `.claude-plugin/marketplace.json`. The existing `plugins_count`/publishability rules remain the final gate, so standalone MCP repositories are not collected as plugins.
 - [x] Cap new/unprocessed marketplace candidate enrichment at 200 per run; use a persistent cursor to prevent repeatedly failing low-ID candidates from starving later rows, leave over-cap candidates pending, and report the deferred count.
-- [x] Verify with `npm run typecheck` and the focused query, scanner, and migration tests.
+- [x] Verify with `bun run typecheck` and the focused query, scanner, and migration tests.
 
 ### Task 3: Integrate source summaries and distinguish completion from coverage
 
@@ -116,7 +116,7 @@
 - [x] Mark a source healthy only when its due partitions completed; a crawl can finish while source coverage is incomplete, but the summary must say so and preserve the reason.
 - [x] Keep the two discovery channels operationally independent: if Code Search has no successful ranges, allow a run to continue when Repository Search completed a partition or produced candidates.
 - [x] Surface an alert after two consecutive scheduled crawls fail to complete a due rolling partition or when a partition remains incomplete; do not interpret “zero warnings” as proof of global coverage.
-- [x] Verify with `npm run typecheck` and the focused run-summary, CLI-inspection, and logging tests.
+- [x] Verify with `bun run typecheck` and the focused run-summary, CLI-inspection, and logging tests.
 
 ### Task 4: Validate recall and tune the catalog without hand-added repositories
 
@@ -153,6 +153,6 @@
 
 ## Rebase onto the 2026-10-30 workspace main
 
-- The crawler files live under `awesomeclaudeplugins.com/crawler/` in the npm workspace. Existing shared contracts and main-branch behavior must remain intact.
+- The crawler files live under `awesomeclaudeplugins.com/crawler/` in the Bun workspace. Existing shared contracts and main-branch behavior must remain intact.
 - After #404, main uses SQLite schema v16 for catalog metadata (license and archived); v14/v15 remain its catalog timestamp and plugin-summary migrations. Repository Search adds tables in v17, the page cursor in v18, and rejected candidate cache in v19. Existing populated v16 databases must upgrade to v19 without losing catalog metadata, original timestamps, plugin summaries, or Code Search checkpoints.
 - Before production backfill: verify a full 20-request bounded crawler dry-run against an isolated database copy, review candidate yield and backlog movement, and check the newest CI results. Production backfill remains intentionally disabled until explicitly approved.

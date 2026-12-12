@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto'
 import { closeSync, existsSync, mkdirSync, openSync, readSync, renameSync, rmdirSync, rmSync } from 'node:fs'
 import { dirname } from 'node:path'
-import Database from 'better-sqlite3'
+import { Database } from 'bun:sqlite'
+import { sqlitePragma } from './sqlitePragma.js'
 import {
   CorruptedSnapshotError,
   SnapshotBuildLockedError,
@@ -100,15 +101,15 @@ function manifestFromDatabase(db, outputPath) {
 
 function compareExistingToStaging(outputPath, stagingPath, snapshotId) {
   if (!existsSync(outputPath)) return null
-  const existing = new Database(outputPath, { readonly: true, fileMustExist: true })
+  const existing = new Database(outputPath, { readonly: true, create: false })
   try {
-    const check = existing.pragma('quick_check')
+    const check = sqlitePragma(existing, 'quick_check')
     if (!Array.isArray(check) || check[0]?.quick_check !== 'ok') {
       throw new CorruptedSnapshotError(`Existing snapshot failed quick_check: ${outputPath}`)
     }
     const meta = existing.prepare('SELECT * FROM catalog_metadata WHERE id = 1').get()
     if (!meta || meta.snapshot_id !== snapshotId) return null
-    const staging = new Database(stagingPath, { readonly: true, fileMustExist: true })
+    const staging = new Database(stagingPath, { readonly: true, create: false })
     try {
       const candidate = staging.prepare('SELECT * FROM catalog_metadata WHERE id = 1').get()
       const candidateStats = staging.prepare('SELECT id, date, size FROM statistics ORDER BY source_order').all()
@@ -125,19 +126,19 @@ function compareExistingToStaging(outputPath, stagingPath, snapshotId) {
       }
       return manifestFromDatabase(existing, outputPath)
     } finally {
-      staging.close()
+      staging.close(true)
     }
   } finally {
-    existing.close()
+    existing.close(true)
   }
 }
 
 function tryReuseExistingSnapshot(outputPath, snapshotId, records, stats) {
   if (!existsSync(outputPath)) return null
   try {
-    const existingDb = new Database(outputPath, { readonly: true, fileMustExist: true })
+    const existingDb = new Database(outputPath, { readonly: true, create: false })
     try {
-      const check = existingDb.pragma('quick_check')
+      const check = sqlitePragma(existingDb, 'quick_check')
       if (!Array.isArray(check) || check.length === 0 || check[0].quick_check !== 'ok') {
         throw new CorruptedSnapshotError(`Existing catalog database failed quick_check: ${outputPath}`)
       }
@@ -168,7 +169,7 @@ function tryReuseExistingSnapshot(outputPath, snapshotId, records, stats) {
         return manifestFromDatabase(existingDb, outputPath)
       }
     } finally {
-      existingDb.close()
+      existingDb.close(true)
     }
   } catch (error) {
     if (error instanceof SnapshotMismatchError || error instanceof CorruptedSnapshotError) {
@@ -180,8 +181,8 @@ function tryReuseExistingSnapshot(outputPath, snapshotId, records, stats) {
 }
 
 function initCatalogSchema(db) {
-  db.pragma('journal_mode = WAL')
-  db.pragma('synchronous = OFF')
+  sqlitePragma(db, 'journal_mode = WAL')
+  sqlitePragma(db, 'synchronous = OFF')
 
   db.exec(`
     CREATE TABLE catalog_metadata (
@@ -472,15 +473,15 @@ function calculateDenseRanksAndIndexes(db) {
 }
 
 function verifyAndCloseDatabase(db, stagingPath) {
-  const integrityCheck = db.pragma('integrity_check')
+  const integrityCheck = sqlitePragma(db, 'integrity_check')
   if (!Array.isArray(integrityCheck) || integrityCheck[0]?.integrity_check !== 'ok') {
     throw new CorruptedSnapshotError(`Database integrity check failed: ${JSON.stringify(integrityCheck)}`)
   }
 
   db.prepare("INSERT INTO repo_fts(repo_fts) VALUES('integrity-check')").run()
-  db.pragma('wal_checkpoint(TRUNCATE)')
-  db.pragma('journal_mode = DELETE')
-  db.close()
+  sqlitePragma(db, 'wal_checkpoint(TRUNCATE)')
+  sqlitePragma(db, 'journal_mode = DELETE')
+  db.close(true)
 
   if (existsSync(`${stagingPath}-wal`) || existsSync(`${stagingPath}-shm`)) {
     throw new CorruptedSnapshotError('Staging database retained WAL or SHM sidecar files after closing')
@@ -498,7 +499,7 @@ export function buildPublicCatalog(input, outputPath) {
   validateSnapshotInput(input, outputPath)
 
   mkdirSync(dirname(outputPath), { recursive: true })
-  // An exclusive directory lock serializes builders across Node processes.
+  // An exclusive directory lock serializes concurrent builders.
   // A collision fails explicitly; a caller can retry after the active build completes.
   const lockPath = `${outputPath}.build-lock`
   try {
@@ -591,7 +592,7 @@ function buildUnderLock(input, outputPath) {
   } catch (error) {
     if (db) {
       try {
-        db.close()
+        db.close(true)
       } catch {}
     }
     try {

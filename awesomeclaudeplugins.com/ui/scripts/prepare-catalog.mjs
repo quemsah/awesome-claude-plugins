@@ -1,3 +1,4 @@
+import { Database } from 'bun:sqlite'
 import { createHash, randomUUID } from 'node:crypto'
 import {
   closeSync,
@@ -19,7 +20,7 @@ import { pipeline } from 'node:stream/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { buildPublicCatalog, GENERATOR_VERSION, SCHEMA_VERSION } from '@awesome-claude-plugins/catalog-snapshot/build'
 import { calculateCatalogFingerprint } from '@awesome-claude-plugins/catalog-snapshot/fingerprint'
-import Database from 'better-sqlite3'
+import { sqlitePragma } from '@awesome-claude-plugins/catalog-snapshot/sqlitePragma'
 
 const SHA256_HEX = /^[a-f0-9]{64}$/
 
@@ -121,7 +122,7 @@ export function validateDownloadUrl(urlStr) {
     throw new Error(`Invalid download URL: "${urlStr}"`, { cause: err })
   }
 
-  const isTest = Boolean(process.env.VITEST || process.env.NODE_ENV === 'test')
+  const isTest = process.env.NODE_ENV === 'test'
   if (parsed.protocol === 'file:') {
     if (!isTest) {
       throw new Error(`Insecure download protocol "${parsed.protocol}": file URLs are only allowed in test environments`)
@@ -259,9 +260,9 @@ async function downloadSqliteArtifact(pointer, outputPath) {
 }
 
 function readMetadataFromSqlite(outputPath) {
-  const db = new Database(outputPath, { readonly: true, fileMustExist: true })
+  const db = new Database(outputPath, { readonly: true, create: false })
   try {
-    const check = db.pragma('quick_check')
+    const check = sqlitePragma(db, 'quick_check')
     if (check[0]?.quick_check !== 'ok') {
       throw new Error(`SQLite quick_check failed: ${JSON.stringify(check)}`)
     }
@@ -271,7 +272,7 @@ function readMetadataFromSqlite(outputPath) {
     }
     return metadataRow
   } finally {
-    db.close()
+    db.close(true)
   }
 }
 

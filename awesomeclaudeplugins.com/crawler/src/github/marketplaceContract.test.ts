@@ -1,6 +1,6 @@
+import { expect, it } from 'bun:test'
 import { readdirSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { expect, it } from 'vitest'
 import { getMarketplacePluginRejection, isMarketplacePlugin, parseMarketplace } from './marketplace.js'
 
 const fixturesDirectory = resolve(process.cwd(), '../shared/fixtures/marketplace/v1')
@@ -31,6 +31,7 @@ it.each(fixtures)('matches marketplace contract v$version for $name: $expected.r
 
   expect(result !== undefined).toBe(fixture.expected.valid)
   if (result) {
+    if (fixture.expected.pluginsCount === null) throw new Error(`Valid fixture ${fixture.name} requires a plugin count`)
     expect(result.plugins.length).toBe(fixture.expected.pluginsCount)
     if (fixture.expected.pluginNames) {
       expect(result.plugins.map((plugin) => (plugin as { name: string }).name)).toEqual(fixture.expected.pluginNames)
