@@ -1,7 +1,11 @@
 import { resolve } from 'node:path'
 
 const coverage = Bun.argv.includes('--coverage')
-const requestedGroups = Bun.argv.slice(2).filter((argument) => argument !== '--coverage')
+const sequential = Bun.argv.includes('--sequential-groups')
+const parallel = !sequential && (Bun.argv.includes('--parallel-groups') || (coverage && !!process.env.CI))
+const requestedGroups = Bun.argv
+  .slice(2)
+  .filter((argument) => !['--coverage', '--parallel-groups', '--sequential-groups'].includes(argument))
 const groups = {
   unit: [
     '--parallel',
@@ -31,7 +35,7 @@ const groups = {
   scripts: ['scripts'],
 } as const
 
-const selectedGroups = requestedGroups.length ? requestedGroups : Object.keys(groups)
+const selectedGroups = [...new Set(requestedGroups.length ? requestedGroups : Object.keys(groups))]
 for (const group of selectedGroups) {
   if (!Object.hasOwn(groups, group)) {
     console.error(`Unknown test group: ${group}. Use unit, catalog-data, or scripts.`)
@@ -42,7 +46,7 @@ for (const group of selectedGroups) {
 const packageRoot = resolve(import.meta.dir, '..')
 const configPath = resolve(packageRoot, '../bunfig.toml')
 
-for (const group of selectedGroups as (keyof typeof groups)[]) {
+function runGroup(group: keyof typeof groups) {
   console.log(`\nRunning UI ${group} tests${coverage ? ' with coverage' : ''}`)
   const coverageArgs = coverage
     ? [
@@ -54,11 +58,22 @@ for (const group of selectedGroups as (keyof typeof groups)[]) {
         `--reporter-outfile=coverage/${group}/junit.xml`,
       ]
     : []
-  const result = Bun.spawnSync([process.execPath, `--config=${configPath}`, 'test', ...coverageArgs, ...groups[group]], {
+  const result = Bun.spawn([process.execPath, `--config=${configPath}`, 'test', ...coverageArgs, ...groups[group]], {
     cwd: packageRoot,
     stdout: 'inherit',
     stderr: 'inherit',
   })
 
-  if (result.exitCode !== 0) process.exit(result.exitCode || 1)
+  return result.exited
+}
+
+const testGroups = selectedGroups as (keyof typeof groups)[]
+if (parallel) {
+  const results = await Promise.all(testGroups.map(runGroup))
+  process.exitCode = results.find((code) => code !== 0) ?? 0
+} else {
+  for (const group of testGroups) {
+    const code = await runGroup(group)
+    if (code !== 0) process.exit(code)
+  }
 }
