@@ -184,6 +184,96 @@ it('reaches later topic pages even when older README searches could consume the 
   expect(db.query('SELECT id FROM repositories WHERE html_url = ?').get(item('new-marketplace').html_url)).toBeTruthy()
 })
 
+function historicalBacklog(db: Database, ids: string[]) {
+  for (const window of historicalWindows(at)) {
+    for (const query of repositorySearchQueries) {
+      const partition = ensureRepositorySearchPartition(db, query.queryId, window)
+      const order = ids.indexOf(query.queryId)
+      if (window.start === '2026-01-01' && order >= 0) {
+        if (order === ids.length - 1) continue // The last query has never been tried.
+        Object.assign(partition, { status: 'incomplete', last_attempt_at: `2026-10-2${order}T00:00:00Z` })
+      } else Object.assign(partition, { status: 'complete', last_completed_at: at })
+      saveRepositorySearchPartition(db, partition)
+    }
+  }
+}
+
+const busyQueries = ['readme_plugin', 'readme_marketplace', 'metadata_plugin', 'topic_claude_code_marketplace']
+
+async function scanBacklog(db: Database, limit: number, day = 0, unstable = false) {
+  const calls = new Map<string, number[]>()
+  const full = Array.from({ length: 100 }, () => item('existing'))
+  const run = day === 0 ? 'run' : `day-${day}`
+  const time = new Date(Date.parse(at) + day * 86_400_000).toISOString()
+  if (day > 0) beginRun(db, run, time)
+  const summary = await discoverRepositories(
+    db,
+    reader(async (query, number) => {
+      if (query.includes(' pushed:')) return page(full, 1000)
+      const { queryId } = requiredTestValue(repositorySearchQueries.find(({ queryText }) => query.startsWith(queryText)))
+      calls.set(queryId, [...(calls.get(queryId) ?? []), number])
+      return number < 10 ? page(full, 950) : page(full.slice(0, 50), 950, unstable)
+    }),
+    run,
+    undefined,
+    () => time,
+    undefined,
+    false,
+    undefined,
+    limit,
+  )
+  completeRun(db, run, time, 0)
+  return { calls, summary }
+}
+
+it('reserves a first page for every historical query before three long scans exhaust 30 requests', async () => {
+  const db = database()
+  historicalBacklog(db, busyQueries)
+  const { calls, summary } = await scanBacklog(db, 120)
+  expect(summary.pagesFetched).toBe(120)
+  expect([...calls.keys()]).toEqual(busyQueries)
+  expect([...calls.values()].flat()).toHaveLength(30)
+})
+
+it('shares five historical requests among competing queries with a 20-request cap', async () => {
+  const db = database()
+  historicalBacklog(db, busyQueries)
+  const { calls, summary } = await scanBacklog(db, 20)
+  expect(summary.pagesFetched).toBe(20)
+  expect([...calls.keys()]).toEqual(busyQueries)
+  expect([...calls.values()].flat()).toHaveLength(5)
+})
+
+it('rotates first access across runs even when final pages repeatedly return incomplete results', async () => {
+  const db = database()
+  const ids = repositorySearchQueries.map(({ queryId }) => queryId)
+  historicalBacklog(db, ids)
+  const first = new Set<string>()
+  const reachedFinalPage = new Set<string>()
+  for (let day = 0; day < 2 * ids.length; day++) {
+    const { calls, summary } = await scanBacklog(db, 20, day, true)
+    expect(summary.pagesFetched).toBe(20)
+    if (day < ids.length) first.add(requiredTestValue([...calls.keys()][0]))
+    for (const [id, pages] of calls) if (pages.includes(10)) reachedFinalPage.add(id)
+    expect([...calls.values()].flat().length).toBeLessThanOrEqual(10)
+  }
+  expect(first.size).toBe(ids.length)
+  expect(reachedFinalPage.size).toBe(ids.length)
+  for (const id of ids) expect(checkpoint(db, id, 'created:2026-01-01..2026-12-31')).toMatchObject({ status: 'incomplete' })
+})
+
+it('verifies a ten-page historical partition from page one when the normal reserve is only five', async () => {
+  const db = database()
+  historicalBacklog(db, ['readme_plugin'])
+  const key = 'created:2026-01-01..2026-12-31'
+  await scanBacklog(db, 20)
+  expect(checkpoint(db, 'readme_plugin', key)).toMatchObject({ status: 'incomplete', next_page: 6 })
+  const { calls, summary } = await scanBacklog(db, 20, 1)
+  expect(summary.pagesFetched).toBe(20)
+  expect(calls.get('readme_plugin')).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
+  expect(checkpoint(db, 'readme_plugin', key)).toMatchObject({ status: 'complete' })
+})
+
 it('returns unused historical request reserve to rolling work', async () => {
   const db = database()
   const now = '2008-06-01T12:00:00Z'
