@@ -99,6 +99,11 @@ jobs:
         run: bun run lint:ui
         working-directory: awesomeclaudeplugins.com
 
+      # Shared source, workspace config and lockfile already trigger app checks.
+      - name: Run shared package typecheck
+        run: bun run typecheck:shared
+        working-directory: awesomeclaudeplugins.com
+
       - name: Run shared package linter
         run: bun run lint:shared
         working-directory: awesomeclaudeplugins.com

@@ -18,6 +18,7 @@
     "test:snapshot": "bun run --filter @awesome-claude-plugins/catalog-snapshot test",
     "prepare:catalog": "bun run --filter awesome-claude-plugins prepare:catalog",
     "prepare": "cd .. && husky awesomeclaudeplugins.com/ui/.husky",
+    "typecheck:shared": "cd ui && bun --bun tsc --noEmit -p ../shared/tsconfig.json",
     "lint:shared": "cd shared && bun --bun biome lint --error-on-warnings .",
     "lint:scripts": "cd scripts && bun --bun biome lint --error-on-warnings ."
   },
