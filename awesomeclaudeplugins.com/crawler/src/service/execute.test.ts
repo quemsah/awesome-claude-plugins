@@ -748,9 +748,7 @@ it('reports periodic progress in each crawl phase and clears the interval after 
       expect.objectContaining({ event: 'crawl.progress_unavailable', category: 'progress_snapshot_mismatch', phase: 'startup' }),
     )
     expect(log).toHaveBeenCalledWith(expect.objectContaining({ event: 'crawl.progress_unavailable', category: 'progress_snapshot_failed' }))
-    expect(log).toHaveBeenCalledWith(
-      expect.objectContaining({ event: 'crawl.progress', phase: 'enrichment', rateBuckets }),
-    )
+    expect(log).toHaveBeenCalledWith(expect.objectContaining({ event: 'crawl.progress', phase: 'enrichment', rateBuckets }))
     expect(listRunErrors(db, 'periodic-progress')).toContainEqual(expect.objectContaining({ phase: 'notify', error_type: 'delivery_failed' }))
     expect(log).toHaveBeenCalledWith(expect.objectContaining({ event: 'crawl.progress', phase: 'enrichment' }))
     expect(log).toHaveBeenCalledWith(expect.objectContaining({ event: 'crawl.progress', phase: 'finalize' }))
@@ -777,7 +775,7 @@ it('records a publication failure after the crawl draft is complete', async () =
   }
   try {
     await expect(
-      executeCrawl(db, reader, 'publish-failure', { now, ranges: range, dryRun: false, git, writeEnabled: true, notifier: notify }),
+      executeCrawl(db, reader, 'publish-failure', { now, ranges: range, dryRun: false, git, notifier: notify }),
     ).rejects.toThrow()
     expect(getRun(db, 'publish-failure')).toMatchObject({ status: 'completed' })
     expect(listRunErrors(db, 'publish-failure')).toContainEqual(expect.objectContaining({ phase: 'publish' }))
