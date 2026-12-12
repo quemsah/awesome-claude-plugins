@@ -3,12 +3,14 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { openSqliteDatabase } from '@awesome-claude-plugins/catalog-snapshot/sqliteDatabase'
 import { deserializeBaseline, loadBaseline, saveBaseline, sendIndexNowBatch, serializeBaseline } from './indexnow-state.mjs'
 
 const url = 'https://awesomeclaudeplugins.com/org/repo'
 const INVALID_BASELINE_PATTERN = /Invalid IndexNow baseline/
 const INVALID_RECORD_PATTERN = /Invalid IndexNow baseline record/
 const API_FAILURE_PATTERN = /IndexNow rejected the request: 503 Service Unavailable - retry later/
+const INJECTED_FAILURE_PATTERN = /injected baseline failure/
 
 test('baseline roundtrips and filters to URLs confirmed in live sitemap', () => {
   const records = new Map([
@@ -35,6 +37,53 @@ test('sqlite baseline roundtrips and filters accurately', () => {
     saveBaseline(dbPath, records)
     const reloaded = loadBaseline(dbPath)
     assert.deepEqual([...reloaded], [...records])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('sqlite baseline replacement rolls back its delete and metadata update when a later insert fails', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'indexnow-rollback-test-'))
+  const dbPath = join(dir, 'indexnow-state.sqlite')
+  const previous = new Map([
+    ['org/repo', { fingerprint: 'old-fingerprint', url }],
+    ['org/other', { fingerprint: 'other-fingerprint', url: 'https://awesomeclaudeplugins.com/org/other' }],
+  ])
+
+  try {
+    saveBaseline(dbPath, previous)
+    const db = openSqliteDatabase(dbPath)
+    try {
+      const historicalUpdatedAt = '2000-01-01T00:00:00.000Z'
+      db.prepare("UPDATE metadata SET value = ? WHERE key = 'updated_at'").run(historicalUpdatedAt)
+      db.exec(`
+        CREATE TRIGGER reject_baseline_record
+        BEFORE INSERT ON records
+        WHEN NEW.key = 'org/rejected'
+        BEGIN
+          SELECT RAISE(ABORT, 'injected baseline failure');
+        END;
+      `)
+      const previousUpdatedAt = db.prepare("SELECT value FROM metadata WHERE key = 'updated_at'").get()
+      assert.equal(previousUpdatedAt.value, historicalUpdatedAt)
+
+      assert.throws(
+        () =>
+          saveBaseline(
+            db,
+            new Map([
+              ['org/repo', { fingerprint: 'new-fingerprint', url }],
+              ['org/rejected', { fingerprint: 'rejected-fingerprint', url: 'https://awesomeclaudeplugins.com/org/rejected' }],
+            ])
+          ),
+        INJECTED_FAILURE_PATTERN
+      )
+
+      assert.deepEqual([...loadBaseline(db)], [...previous])
+      assert.deepEqual(db.prepare("SELECT value FROM metadata WHERE key = 'updated_at'").get(), previousUpdatedAt)
+    } finally {
+      db.close(true)
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

@@ -9,6 +9,10 @@
       "import": "./src/index.js"
     }
   },
+  "scripts": {
+    "test": "bun test",
+    "test:coverage": "bun --config=../../bunfig.toml test --coverage --coverage-reporter=lcov --coverage-dir=coverage/test --reporter=junit --reporter-junit-suites=flat --reporter-outfile=coverage/test/junit.xml test/*.test.js"
+  },
   "dependencies": {
     "zod": "^4.4.3"
   }

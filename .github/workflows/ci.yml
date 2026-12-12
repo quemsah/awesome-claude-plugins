@@ -109,6 +109,11 @@ jobs:
         run: bun run typecheck:scripts
         working-directory: awesomeclaudeplugins.com
 
+      - name: Run shared catalog contract coverage
+        id: contract_coverage
+        run: bun run --filter @awesome-claude-plugins/catalog-contract test:coverage
+        working-directory: awesomeclaudeplugins.com
+
       - name: Run workspace scripts linter
         run: bun run lint:scripts
         working-directory: awesomeclaudeplugins.com
@@ -134,12 +139,13 @@ jobs:
         working-directory: awesomeclaudeplugins.com
 
       - name: Validate and summarize coverage reports
-        if: ${{ !cancelled() && (steps.ui_coverage.outcome == 'success' || steps.ui_coverage.outcome == 'failure' || steps.snapshot_coverage.outcome == 'success' || steps.snapshot_coverage.outcome == 'failure') }}
+        if: ${{ !cancelled() && (steps.ui_coverage.outcome == 'success' || steps.ui_coverage.outcome == 'failure' || steps.snapshot_coverage.outcome == 'success' || steps.snapshot_coverage.outcome == 'failure' || steps.contract_coverage.outcome == 'success' || steps.contract_coverage.outcome == 'failure') }}
         run: bun scripts/coverage-summary.ts app
         working-directory: awesomeclaudeplugins.com
         env:
           UI_COVERAGE_OUTCOME: ${{ steps.ui_coverage.outcome }}
           SNAPSHOT_COVERAGE_OUTCOME: ${{ steps.snapshot_coverage.outcome }}
+          CONTRACT_COVERAGE_OUTCOME: ${{ steps.contract_coverage.outcome }}
 
       - name: Upload catalog snapshot manifest artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
