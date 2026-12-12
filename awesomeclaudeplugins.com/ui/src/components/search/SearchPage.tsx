@@ -1,5 +1,3 @@
-/** biome-ignore-all lint/correctness/useExhaustiveDependencies: _replaceRetry reruns a failed replacement request. */
-
 'use client'
 
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
@@ -135,6 +133,7 @@ export function SearchPage({ initialPluginCount, initialRepos, initialSearchTerm
     updateSearchUrl(searchParams.get('q') ?? '', parseSortOption(rawSortOption), 'replace')
   }, [searchParams, updateSearchUrl])
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: _replaceRetry intentionally re-runs this effect after a retry.
   useEffect(() => {
     if (initialRequest.current) {
       initialRequest.current = false
@@ -151,36 +150,32 @@ export function SearchPage({ initialPluginCount, initialRepos, initialSearchTerm
     const params = new URLSearchParams({ page: '0', pageSize: `${CATALOG_PAGE_SIZE}`, q: searchTerm, sort: sortOption, view: 'cards' })
 
     ;(async () => {
-      try {
-        const response = await fetch(`/api/catalog?${params}`, { signal: controller.signal })
-        if (controller.signal.aborted) {
-          return
-        }
-        if (!response.ok) {
-          throw new Error(`Catalog request failed with status ${response.status}`)
-        }
-        const result = (await response.json()) as CatalogApiResponse
-        setRepos(result.repos)
-        setPluginsCount(result.pluginsCount)
-        setTotal(result.total)
-        setHasMore(result.hasMore)
-        setReplaceCompletion((current) => current + 1)
-        reportNoResults(searchTerm, result.total)
-      } catch {
+      const response = await fetch(`/api/catalog?${params}`, { signal: controller.signal })
+      if (controller.signal.aborted) {
+        return
+      }
+      if (!response.ok) {
+        throw new Error(`Catalog request failed with status ${response.status}`)
+      }
+      const result = (await response.json()) as CatalogApiResponse
+      setRepos(result.repos)
+      setPluginsCount(result.pluginsCount)
+      setTotal(result.total)
+      setHasMore(result.hasMore)
+      setReplaceCompletion((current) => current + 1)
+      reportNoResults(searchTerm, result.total)
+    })()
+      .catch(() => {
         if (!controller.signal.aborted) {
           setFailedLoad('replace')
         }
-      } finally {
+      })
+      .finally(() => {
         if (!controller.signal.aborted) {
           inFlightCatalogRequest.current = null
           setPendingLoad(null)
         }
-      }
-    })().catch(() => {
-      if (!controller.signal.aborted) {
-        setFailedLoad('replace')
-      }
-    })
+      })
 
     return () => {
       controller.abort()
