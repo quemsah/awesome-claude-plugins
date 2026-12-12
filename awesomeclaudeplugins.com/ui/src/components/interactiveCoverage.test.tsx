@@ -1,5 +1,5 @@
 /** biome-ignore-all lint/style/useNamingConvention: GitHub and React test environment fields. */
-import { afterAll, afterEach, beforeAll, beforeEach, expect, it, mock, spyOn } from 'bun:test'
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, mock, spyOn, vi } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import { AppRouterContext, type AppRouterInstance } from 'next/dist/shared/lib/app-router-context.shared-runtime'
 import { PathnameContext, SearchParamsContext } from 'next/dist/shared/lib/hooks-client-context.shared-runtime'
@@ -71,6 +71,26 @@ afterAll(async () => {
 
 function mockFetch(implementation: (...args: Parameters<typeof fetch>) => ReturnType<typeof fetch>) {
   return spyOn(globalThis, 'fetch').mockImplementation(Object.assign(implementation, { preconnect: () => {} }))
+}
+
+function isGitHubApiRequest(input: Parameters<typeof fetch>[0]) {
+  const url = new URL(input instanceof Request ? input.url : String(input), window.location.origin)
+  return url.hostname === 'api.github.com'
+}
+
+async function typeSearch(value: string) {
+  const input = host.querySelector<HTMLInputElement>('#search')
+  if (!input) throw new Error('Missing search field')
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, value)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+}
+
+async function advanceTimers(ms: number) {
+  await act(async () => {
+    vi.advanceTimersByTime(ms)
+  })
 }
 
 async function render(node: ReactNode, search = '') {
@@ -155,7 +175,7 @@ it('normalizes an unknown sort from the address bar and records history navigati
 
 it('renders a successful marketplace and then live repository metadata', async () => {
   const fetchMock = mockFetch(async (input) =>
-    String(input).includes('api.github.com')
+    isGitHubApiRequest(input)
       ? Response.json({ ...snapshot, description: 'Fresh GitHub description' })
       : Response.json({ name: 'catalog', owner: { name: 'team' }, plugins: [{ name: 'reviewer', source: './reviewer' }] })
   )
@@ -195,7 +215,7 @@ it('keeps catalog standalone summaries when the manifest request is temporarily 
 it('retries a failed marketplace request and reports a valid empty marketplace', async () => {
   let manifestRequests = 0
   mockFetch(async (input) => {
-    if (String(input).includes('api.github.com')) return Response.json(snapshot)
+    if (isGitHubApiRequest(input)) return Response.json(snapshot)
     manifestRequests++
     return manifestRequests === 1
       ? new Response(null, { status: 429 })
@@ -260,15 +280,30 @@ it('cancels a superseded append and ignores the stale response', async () => {
 })
 
 it('persists scroll on link navigation without letting a local search debounce override it', async () => {
-  await render(searchPage())
-  const anchor = document.createElement('a')
-  anchor.href = '/team/first'
-  anchor.addEventListener('click', (event) => event.preventDefault())
-  host.append(anchor)
-  window.scrollTo(0, 270)
-  await act(async () => anchor.click())
-  expect(JSON.parse(window.sessionStorage.getItem('catalog-scroll-positions') ?? '{}')).toHaveProperty('/', 270)
-  anchor.remove()
+  vi.useFakeTimers()
+  try {
+    const fetchMock = spyOn(globalThis, 'fetch').mockResolvedValue(
+      Response.json({ repos: [first], total: 1, pluginsCount: 1, hasMore: false })
+    )
+    await render(searchPage(1))
+    await typeSearch('reviewer')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain('q=reviewer')
+    expect(replace).not.toHaveBeenCalled()
+
+    const anchor = document.createElement('a')
+    anchor.href = '/team/first'
+    anchor.addEventListener('click', (event) => event.preventDefault())
+    host.append(anchor)
+    window.scrollTo(0, 270)
+    await act(async () => anchor.click())
+    expect(JSON.parse(window.sessionStorage.getItem('catalog-scroll-positions') ?? '{}')).toHaveProperty('/', 270)
+    await advanceTimers(550)
+    expect(replace).not.toHaveBeenCalled()
+    anchor.remove()
+  } finally {
+    vi.useRealTimers()
+  }
 })
 
 it('rearms intersection pagination only after scrolling beyond a settled load', async () => {
@@ -319,7 +354,7 @@ it('rearms intersection pagination only after scrolling beyond a settled load', 
 
 it('shows invalid manifest entries while keeping valid plugins available', async () => {
   mockFetch(async (input) =>
-    String(input).includes('api.github.com')
+    isGitHubApiRequest(input)
       ? Response.json(snapshot)
       : Response.json({
           name: 'catalog',
@@ -364,40 +399,46 @@ function Install({ verified }: { verified: boolean }) {
 }
 
 it('copies verified install commands and refuses unverified names', async () => {
-  const write = spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined)
-  await render(<Install verified={false} />)
-  await click('Copy')
-  expect(write).not.toHaveBeenCalled()
-  await render(<Install verified />)
-  await click('Copy')
-  expect(write).toHaveBeenCalledWith('/plugin install reviewer --marketplace team/first')
-  expect(host.textContent).toContain('Copied')
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 2100))
-  })
-  expect(host.textContent).not.toContain('Copied')
-  write.mockRejectedValueOnce(new Error('permission denied'))
-  await click('Copy')
-  expect(host.textContent).toContain('Unable to copy the install command')
+  vi.useFakeTimers()
+  try {
+    const write = spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined)
+    await render(<Install verified={false} />)
+    await click('Copy')
+    expect(write).not.toHaveBeenCalled()
+    await render(<Install verified />)
+    await click('Copy')
+    expect(write).toHaveBeenCalledWith('/plugin install reviewer --marketplace team/first')
+    expect(host.textContent).toContain('Copied')
+    await advanceTimers(1999)
+    expect(host.textContent).toContain('Copied')
+    await advanceTimers(1)
+    expect(host.textContent).not.toContain('Copied')
+    write.mockRejectedValueOnce(new Error('permission denied'))
+    await click('Copy')
+    expect(host.textContent).toContain('Unable to copy the install command')
+  } finally {
+    vi.useRealTimers()
+  }
 })
 
 it('focuses search from a fragment and applies typed text to the catalog and address bar', async () => {
-  window.history.replaceState(null, '', '/#search')
-  const fetchMock = spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ repos: [], total: 0, pluginsCount: 0, hasMore: false }))
-  await render(searchPage(1))
-  const input = host.querySelector<HTMLInputElement>('#search')
-  if (!input) throw new Error('Missing search field')
-  expect(document.activeElement).toBe(input)
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, 'reviewer')
-    input.dispatchEvent(new Event('input', { bubbles: true }))
-  })
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 300))
-  })
-  expect(String(fetchMock.mock.calls[0]?.[0])).toContain('q=reviewer')
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 550))
-  })
-  expect(replace).toHaveBeenCalledWith('/?q=reviewer', { scroll: false })
+  vi.useFakeTimers()
+  try {
+    window.history.replaceState(null, '', '/#search')
+    const fetchMock = spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ repos: [], total: 0, pluginsCount: 0, hasMore: false }))
+    await render(searchPage(1))
+    const input = host.querySelector<HTMLInputElement>('#search')
+    if (!input) throw new Error('Missing search field')
+    expect(document.activeElement).toBe(input)
+    await typeSearch('reviewer')
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain('q=reviewer')
+    expect(replace).not.toHaveBeenCalled()
+    await advanceTimers(499)
+    expect(replace).not.toHaveBeenCalled()
+    await advanceTimers(1)
+    expect(replace).toHaveBeenCalledWith('/?q=reviewer', { scroll: false })
+    expect(replace).toHaveBeenCalledTimes(1)
+  } finally {
+    vi.useRealTimers()
+  }
 })
