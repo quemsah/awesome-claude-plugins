@@ -6,6 +6,12 @@ import { proxy } from './proxy.ts'
 
 const ORIGIN = 'https://awesomeclaudeplugins.com'
 
+function firstRepoPageEndingInMd(): string {
+  const repoPath = REPO_PAGES_ENDING_IN_MD.at(0)
+  if (!repoPath) throw new Error('Expected at least one repository page ending in .md')
+  return repoPath
+}
+
 afterAll(closeMarkdownPathDatabase)
 
 function responseFor(pathname: string, accept?: string) {
@@ -51,7 +57,7 @@ describe('proxy', () => {
   })
 
   it('serves the html page of a repository whose name itself ends in .md', () => {
-    expect(passesThrough(`/${REPO_PAGES_ENDING_IN_MD[0]}`)).toBe(true)
+    expect(passesThrough(`/${firstRepoPageEndingInMd()}`)).toBe(true)
   })
 
   it('serves the markdown of a .md-named repository from the doubled suffix', () => {
@@ -60,7 +66,7 @@ describe('proxy', () => {
 
   it('resolves the markdown suffix without regard to case', () => {
     expect(rewrittenTo('/YKDOJO/CLAUDE-CODE-TIPS.MD')).toBe(`${ORIGIN}/api/markdown/YKDOJO/CLAUDE-CODE-TIPS`)
-    expect(passesThrough(`/${REPO_PAGES_ENDING_IN_MD[0].toUpperCase()}`)).toBe(true)
+    expect(passesThrough(`/${firstRepoPageEndingInMd().toUpperCase()}`)).toBe(true)
   })
 
   it('routes unknown markdown paths to the api so they are reported as missing there', () => {
@@ -100,7 +106,8 @@ describe('proxy', () => {
   })
 
   it('negotiates the canonical html path of a repository whose name ends in .md', () => {
-    expect(rewrittenTo(`/${REPO_PAGES_ENDING_IN_MD[0]}`, 'text/markdown')).toBe(`${ORIGIN}/api/markdown/${REPO_PAGES_ENDING_IN_MD[0]}`)
+    const repoPath = firstRepoPageEndingInMd()
+    expect(rewrittenTo(`/${repoPath}`, 'text/markdown')).toBe(`${ORIGIN}/api/markdown/${repoPath}`)
   })
 
   it('uses markdown for text wildcards but keeps html for an all-types wildcard', () => {

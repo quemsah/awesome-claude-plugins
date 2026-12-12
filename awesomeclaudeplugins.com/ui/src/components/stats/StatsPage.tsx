@@ -35,11 +35,17 @@ export function calculateTrend(filteredStats: StatsItem[]): {
     return { growth: 0, percentage: 0, periodDays: 0, averageDailyIncrease: 0 }
   }
 
-  const firstSize = filteredStats[0].size
-  const lastSize = filteredStats[filteredStats.length - 1].size
+  const firstStat = filteredStats.at(0)
+  const lastStat = filteredStats.at(-1)
+  if (!(firstStat && lastStat)) {
+    return { growth: 0, percentage: 0, periodDays: 0, averageDailyIncrease: 0 }
+  }
+
+  const firstSize = firstStat.size
+  const lastSize = lastStat.size
   const totalGrowth = lastSize - firstSize
-  const firstDate = new Date(filteredStats[0].date)
-  const lastDate = new Date(filteredStats[filteredStats.length - 1].date)
+  const firstDate = new Date(firstStat.date)
+  const lastDate = new Date(lastStat.date)
   const periodDays = Math.max(1, Math.round((lastDate.getTime() - firstDate.getTime()) / MILLISECONDS_IN_DAY))
 
   const percentage = firstSize > 0 ? Math.round((totalGrowth / firstSize) * 10000) / 100 : 0
@@ -66,12 +72,11 @@ export function fillMissingDates(stats: StatsItem[]): ChartStatsItem[] {
 
   const filledStats: ChartStatsItem[] = []
 
-  for (let i = 0; i < sortedStats.length; i++) {
-    const currentItem = sortedStats[i]
+  for (const [index, currentItem] of sortedStats.entries()) {
     filledStats.push({ id: currentItem.id, date: currentItem.date, interpolated: false, size: currentItem.size })
 
-    if (i < sortedStats.length - 1) {
-      const nextItem = sortedStats[i + 1]
+    const nextItem = sortedStats.at(index + 1)
+    if (nextItem) {
       const currentDate = currentItem.dateObj
       const nextDate = nextItem.dateObj
 
@@ -132,7 +137,10 @@ export function StatsPage({ stats }: StatsPageProps) {
   const trendData = useMemo(() => calculateTrend(displayStats), [displayStats])
 
   const activeRangeLabel = isEmptyRange ? timeRangeLabels.all : (timeRangeLabels[timeRange] ?? 'the selected period')
-  const latestSnapshotLabel = chartData.length > 0 ? chartData[chartData.length - 1].formattedDate : ''
+  const latestSnapshotLabel = chartData.at(-1)?.formattedDate ?? ''
+  const firstChartItem = chartData.at(0)
+  const lastChartItem = chartData.at(-1)
+  const chartDateRange = firstChartItem && lastChartItem ? ` (${firstChartItem.formattedDate} to ${lastChartItem.formattedDate})` : ''
 
   useEffect(() => {
     if (!chartRef.current) return
@@ -181,9 +189,7 @@ export function StatsPage({ stats }: StatsPageProps) {
             </CardTitle>
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">
-              {chartData.length > 0 ? chartData[chartData.length - 1].size.toLocaleString('en-US') : 0}
-            </div>
+            <div className="text-2xl font-bold">{chartData.at(-1)?.size.toLocaleString('en-US') ?? '0'}</div>
           </CardContent>
         </Card>
         <Card>
@@ -208,7 +214,7 @@ export function StatsPage({ stats }: StatsPageProps) {
           </CardTitle>
           <CardDescription>
             {activeRangeLabel}
-            {chartData.length > 0 ? ` (${chartData[0].formattedDate} to ${chartData[chartData.length - 1].formattedDate})` : ''}
+            {chartDateRange}
           </CardDescription>
         </CardHeader>
         <CardContent>
