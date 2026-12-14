@@ -184,7 +184,6 @@ it('counts source-attributed accepted, rejected and pending candidates once acro
   }
 })
 
-
 it('measures exact per-family intersections, unique ready coverage, and candidate states without extra API calls', () => {
   const db = new Database(':memory:')
   try {
