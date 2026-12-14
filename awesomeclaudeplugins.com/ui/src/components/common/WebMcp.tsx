@@ -1,18 +1,18 @@
 'use client'
 
 import { useEffect } from 'react'
-import { integer, objectSchema, registerTools, text } from '../../lib/webmcp-register.ts'
 import { sortOptionValues } from '../../lib/sortOptions.ts'
+import { integer, objectSchema, registerTools, text } from '../../lib/webmcp-register.ts'
 
 async function getPublicJson(path: string, params: Record<string, string>, signal?: AbortSignal) {
-  const response = await fetch(path + '?' + new URLSearchParams(params), {
+  const response = await fetch(`${path}?${new URLSearchParams(params)}`, {
     credentials: 'omit',
     redirect: 'error',
     headers: { Accept: 'application/json' },
-    signal,
+    signal: signal ?? null,
   })
-  if (!response.ok) throw new Error('Public API returned HTTP ' + response.status)
-  return { data: await response.json() as unknown }
+  if (!response.ok) throw new Error(`Public API returned HTTP ${response.status}`)
+  return { data: (await response.json()) as unknown }
 }
 
 const sort = { type: 'string', enum: [...sortOptionValues] }
@@ -22,17 +22,29 @@ const pagination = {
 }
 
 function sortValue(value: unknown): string {
-  if (typeof value !== 'string' || !sortOptionValues.some(option => option === value)) throw new Error('Invalid sort')
+  if (typeof value !== 'string' || !sortOptionValues.some((option) => option === value)) throw new Error('Invalid sort')
   return value
 }
 
+function fetchPlugins(query: string, input: Record<string, unknown>, signal?: AbortSignal) {
+  return getPublicJson(
+    '/api/catalog',
+    {
+      q: query,
+      sort: sortValue(input.sort === undefined ? sortOptionValues[0] : input.sort),
+      page: String(integer(input.page === undefined ? 0 : input.page, 0, 1000)),
+      pageSize: String(integer(input.pageSize === undefined ? 10 : input.pageSize, 1, 30)),
+    },
+    signal
+  )
+}
+
 export function searchPlugins(input: Record<string, unknown>, signal?: AbortSignal) {
-  return getPublicJson('/api/catalog', {
-    q: input.query === undefined ? '' : text(input.query, 32),
-    sort: sortValue(input.sort ?? sortOptionValues[0]),
-    page: String(integer(input.page ?? 0, 0, 1000)),
-    pageSize: String(integer(input.pageSize ?? 10, 1, 30)),
-  }, signal)
+  return fetchPlugins(text(input.query, 32), input, signal)
+}
+
+export function browsePlugins(input: Record<string, unknown>, signal?: AbortSignal) {
+  return fetchPlugins('', input, signal)
 }
 
 const tools = [
@@ -46,7 +58,7 @@ const tools = [
     name: 'browse_plugins',
     description: 'Browse the public plugin catalog ranked by stars, forks, plugin count or update time.',
     inputSchema: objectSchema({ sort, ...pagination }),
-    execute: (input: Record<string, unknown>, signal?: AbortSignal) => searchPlugins({ sort: input.sort, page: input.page, pageSize: input.pageSize }, signal),
+    execute: browsePlugins,
   },
 ]
 
