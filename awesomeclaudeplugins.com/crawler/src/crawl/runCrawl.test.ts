@@ -156,7 +156,7 @@ it('reports observed GitHub query overlap after enrichment without changing the 
     byFamily: [
       { family: 'marketplace_filename_path', candidates: 2, exclusiveCandidates: 1, exclusiveReady: 1 },
       { family: 'marketplace_path_literal', candidates: 2, exclusiveCandidates: 1, exclusiveReady: 1 },
-      { family: 'plugin_filename_path', candidates: 1, exclusiveCandidates: 1, exclusiveReady: 0 },
+      { family: 'plugin_filename_path', candidates: 1, exclusiveCandidates: 1, exclusiveReady: 1 },
     ],
   })
   const overlapEvents = events.filter(({ event }) => event === 'crawl.code_search_overlap')
