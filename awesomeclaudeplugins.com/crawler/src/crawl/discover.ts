@@ -558,7 +558,11 @@ type RootSearchContext = {
   countedUrls: Set<string>
 }
 
-async function searchCachedRootRange(context: RootSearchContext, queryFamily: DiscoveryQueryFamily, rootRange: SizeRange): Promise<boolean> {
+async function searchCachedRootRange(
+  context: RootSearchContext,
+  queryFamily: DiscoveryQueryFamily,
+  rootRange: SizeRange,
+): Promise<boolean> {
   const { db, reader, runId, writeDiscovery, summary, now, onProgress, log, metrics, countedUrls } = context
   const cachedRanges = listCachedDiscoveryRanges(db, queryFamily, rootRange) ?? [rootRange]
   const coverage: CoverageState = {
