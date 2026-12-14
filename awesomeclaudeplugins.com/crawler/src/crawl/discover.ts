@@ -122,7 +122,8 @@ async function searchPage(
   try {
     if (state.metrics) {
       state.metrics.pagesFetched++
-      const pages = (state.metrics.pagesByFamily ??= {})
+      const pages = state.metrics.pagesByFamily ?? {}
+      state.metrics.pagesByFamily = pages
       pages[state.queryFamily] = (pages[state.queryFamily] ?? 0) + 1
     }
     const result = await reader.searchCode(query, page)
