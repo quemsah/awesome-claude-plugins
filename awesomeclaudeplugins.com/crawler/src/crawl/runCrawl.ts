@@ -315,7 +315,8 @@ async function crawlAndComplete(
     phase: 'discovery',
     category: 'query_family_overlap',
     runId,
-    message: 'Observed Code Search family overlap after filtering and enrichment; exclusive results indicate coverage lost if a query is removed',
+    message:
+      'Observed Code Search family overlap after filtering and enrichment; exclusive results indicate coverage lost if a query is removed',
     codeSearchState: discovery.sources.code_search.state,
     codeSearchWarnings: discovery.sources.code_search.warnings,
     ...discovery.codeSearchOverlap,
