@@ -3,7 +3,7 @@ import { expect, it } from 'bun:test'
 import { sqlitePragma } from '@awesome-claude-plugins/catalog-snapshot/sqlitePragma'
 import { discover } from '../crawl/discover.js'
 import type { GitHubReader } from '../github/client.js'
-import { discoveryYield, recordDiscoveryCandidate } from './discoveryCandidates.js'
+import { codeSearchFamilyOverlap, discoveryYield, recordDiscoveryCandidate } from './discoveryCandidates.js'
 import { rebindCanonicalUrl, upsertDiscovery } from './repositories.js'
 import { beginRun } from './runs.js'
 import { initializeSchema } from './schema.js'
@@ -179,6 +179,60 @@ it('counts source-attributed accepted, rejected and pending candidates once acro
       rejectedCandidates: 2,
       pendingCandidates: 1,
     })
+  } finally {
+    db.close(true)
+  }
+})
+
+
+it('measures exact per-family intersections, unique ready coverage, and candidate states without extra API calls', () => {
+  const db = new Database(':memory:')
+  try {
+    initializeSchema(db)
+    beginRun(db, 'overlap', '2026-12-14T00:00:00Z')
+    const filename = 'marketplace_filename_path'
+    const literal = 'marketplace_path_literal'
+    const plugin = 'plugin_filename_path'
+    const fixtures = [
+      { name: 'filename-only', families: [filename], count: 2 },
+      { name: 'filename-rejected', families: [filename], count: 0 },
+      { name: 'literal-only', families: [literal], count: 2 },
+      { name: 'literal-pending', families: [literal], count: null },
+      { name: 'marketplace-both', families: [filename, literal], count: 2 },
+      { name: 'marketplace-deleted', families: [filename, literal], count: null, removed: true },
+      { name: 'plugin-only', families: [plugin], count: 1 },
+      { name: 'all-three', families: [filename, literal, plugin], count: 2 },
+    ]
+    for (const fixture of fixtures) {
+      const id = upsertDiscovery(db, `https://github.com/acme/${fixture.name}`, null)
+      for (const family of fixture.families) {
+        recordDiscoveryCandidate(db, 'overlap', id, 'code_search', family)
+        recordDiscoveryCandidate(db, 'overlap', id, 'code_search', family) // Duplicate pages do not inflate coverage.
+      }
+      recordDiscoveryCandidate(db, 'overlap', id, 'repo_search', 'readme_plugin')
+      if (fixture.removed) db.prepare('DELETE FROM repositories WHERE id = ?').run(id)
+      else db.prepare('UPDATE repositories SET plugins_count = ? WHERE id = ?').run(fixture.count, id)
+    }
+
+    const report = codeSearchFamilyOverlap(db, 'overlap')
+    expect(report).toMatchObject({
+      distinctCandidates: 8,
+      distinctReady: 5,
+      byFamily: [
+        { family: filename, candidates: 5, ready: 3, exclusiveCandidates: 2, exclusiveReady: 1 },
+        { family: literal, candidates: 5, ready: 3, exclusiveCandidates: 2, exclusiveReady: 1 },
+        { family: plugin, candidates: 2, ready: 2, exclusiveCandidates: 1, exclusiveReady: 1 },
+      ],
+      combinations: [
+        { families: [filename], candidates: 2, ready: 1, pending: 0, rejectedOrRemoved: 1 },
+        { families: [literal], candidates: 2, ready: 1, pending: 1, rejectedOrRemoved: 0 },
+        { families: [filename, literal], candidates: 2, ready: 1, pending: 0, rejectedOrRemoved: 1 },
+        { families: [plugin], candidates: 1, ready: 1, pending: 0, rejectedOrRemoved: 0 },
+        { families: [filename, literal, plugin], candidates: 1, ready: 1, pending: 0, rejectedOrRemoved: 0 },
+      ],
+    })
+    expect(report.byFamily[1]?.exampleExclusiveReadyRepository).toBe('https://github.com/acme/literal-only')
+    expect(codeSearchFamilyOverlap(db, 'another')).toMatchObject({ distinctCandidates: 0, distinctReady: 0, combinations: [] })
   } finally {
     db.close(true)
   }
