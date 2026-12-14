@@ -37,20 +37,24 @@ export function discoveryYield(db: Database, runId: string, source?: DiscoverySo
   }
 }
 
+function newlyReadyRepositories(ready: readonly ReadyRepositoryIdentity[], previousReady: readonly ReadyRepositoryIdentity[]) {
+  const previousIds = new Set(previousReady.map(({ id }) => id))
+  const previousUrls = new Set(previousReady.map(({ html_url }) => html_url?.toLowerCase()))
+  const previousNodes = new Set(previousReady.flatMap(({ github_node_id }) => (github_node_id ? [github_node_id] : [])))
+  return ready.filter(
+    ({ id, html_url, github_node_id }) =>
+      !previousIds.has(id) && !previousUrls.has(html_url?.toLowerCase()) && (!github_node_id || !previousNodes.has(github_node_id)),
+  )
+}
+
 /**
  * Observed Code Search overlap after filtering and enrichment. Each candidate
  * contributes to exactly one combination, independent of discovery order.
  * This intentionally does not query GitHub or change which candidates qualify.
  */
 export function codeSearchFamilyOverlap(db: Database, runId: string, previousReady: readonly ReadyRepositoryIdentity[]) {
-  const previousIds = new Set(previousReady.map(({ id }) => id))
-  const previousUrls = new Set(previousReady.map(({ html_url }) => html_url?.toLowerCase()))
-  const previousNodes = new Set(previousReady.flatMap(({ github_node_id }) => (github_node_id ? [github_node_id] : [])))
   const ready = listReadyRepositoryIdentities(db)
-  const newReady = ready.filter(
-    ({ id, html_url, github_node_id }) =>
-      !previousIds.has(id) && !previousUrls.has(html_url?.toLowerCase()) && (!github_node_id || !previousNodes.has(github_node_id)),
-  )
+  const newReady = newlyReadyRepositories(ready, previousReady)
   const readyIds = JSON.stringify(ready.map(({ id }) => id))
   const families = discoverySearchFamilies.map(({ queryFamily }) => queryFamily)
   const placeholders = families.map(() => '?').join(', ')
@@ -77,16 +81,7 @@ export function codeSearchFamilyOverlap(db: Database, runId: string, previousRea
       GROUP BY matches.mask
       ORDER BY matches.mask
     `)
-    .all(
-      ...families,
-      runId,
-      ...families,
-      readyIds,
-      JSON.stringify(newReady.map(({ id }) => id)),
-      readyIds,
-      readyIds,
-      readyIds,
-    ) as Array<{
+    .all(...families, runId, ...families, readyIds, JSON.stringify(newReady.map(({ id }) => id)), readyIds, readyIds, readyIds) as Array<{
     mask: number
     candidates: number
     ready: number

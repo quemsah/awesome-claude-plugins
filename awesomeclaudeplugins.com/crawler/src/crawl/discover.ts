@@ -545,6 +545,43 @@ async function searchRange(
   })
 }
 
+type RootSearchContext = {
+  db: Database
+  reader: GitHubReader
+  runId: string
+  writeDiscovery: DiscoveryWriter
+  summary: DiscoverySummary
+  now: () => string
+  onProgress: (() => void) | undefined
+  log: Log | undefined
+  metrics: CodeDiscoveryMetrics
+  countedUrls: Set<string>
+}
+
+async function searchCachedRootRange(context: RootSearchContext, queryFamily: DiscoveryQueryFamily, rootRange: SizeRange): Promise<boolean> {
+  const { db, reader, runId, writeDiscovery, summary, now, onProgress, log, metrics, countedUrls } = context
+  const cachedRanges = listCachedDiscoveryRanges(db, queryFamily, rootRange) ?? [rootRange]
+  const coverage: CoverageState = {
+    complete: true,
+    leaves: [],
+    ...(log === undefined ? {} : { log }),
+    metrics,
+  }
+  for (const range of cachedRanges) {
+    await searchRange(db, reader, runId, queryFamily, writeDiscovery, range, summary, now, coverage, onProgress, countedUrls)
+    if (reader.isCodeSearchCircuitOpen?.()) {
+      // Preserve cached coverage and defer every unvisited range to a later run.
+      coverage.complete = false
+      break
+    }
+  }
+  if (coverage.complete) {
+    runWhileActive(db, runId, () => replaceCachedDiscoveryRanges(db, queryFamily, rootRange, coverage.leaves))
+  }
+  onProgress?.()
+  return coverage.complete
+}
+
 export async function discover(
   db: Database,
   reader: GitHubReader,
@@ -575,6 +612,7 @@ export async function discover(
   const coverageByFamily: NonNullable<CodeDiscoveryMetrics['coverageByFamily']> = {}
   for (const { queryFamily } of discoverySearchFamilies) coverageByFamily[queryFamily] = 'not_attempted'
   metrics.coverageByFamily = coverageByFamily
+  const context = { db, reader, runId, writeDiscovery, summary, now, onProgress, log, metrics, countedUrls }
 
   try {
     discovery: for (const family of discoverySearchFamilies) {
@@ -583,25 +621,7 @@ export async function discover(
       let familyComplete = true
       const incompleteBefore = metrics.incompletePartitions
       for (const rootRange of ranges) {
-        const cachedRanges = listCachedDiscoveryRanges(db, family.queryFamily, rootRange) ?? [rootRange]
-        const coverage: CoverageState = {
-          complete: true,
-          leaves: [],
-          ...(log === undefined ? {} : { log }),
-          ...(metrics === undefined ? {} : { metrics }),
-        }
-        for (const range of cachedRanges) {
-          await searchRange(db, reader, runId, family.queryFamily, writeDiscovery, range, summary, now, coverage, onProgress, countedUrls)
-          if (reader.isCodeSearchCircuitOpen?.()) {
-            // Preserve cached coverage and defer every unvisited range to a later run.
-            coverage.complete = false
-            break
-          }
-        }
-        if (coverage.complete) {
-          runWhileActive(db, runId, () => replaceCachedDiscoveryRanges(db, family.queryFamily, rootRange, coverage.leaves))
-        } else familyComplete = false
-        onProgress?.()
+        if (!(await searchCachedRootRange(context, family.queryFamily, rootRange))) familyComplete = false
         if (reader.isCodeSearchCircuitOpen?.()) break discovery
       }
       if (familyComplete && metrics.incompletePartitions === incompleteBefore) coverageByFamily[family.queryFamily] = 'complete'

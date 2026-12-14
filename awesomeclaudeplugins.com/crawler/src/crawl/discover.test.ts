@@ -202,6 +202,13 @@ it('stops unvisited Code Search ranges after a shared circuit opens without clai
   expect(github.isCodeSearchCircuitOpen()).toBe(true)
   expect(requests).toHaveLength(4)
   expect(metrics.incompletePartitions).toBe(2)
+  expect(metrics).toMatchObject({
+    coverageByFamily: {
+      marketplace_filename_path: 'incomplete',
+      marketplace_path_literal: 'not_attempted',
+      plugin_filename_path: 'not_attempted',
+    },
+  })
   expect(result.warningCount).toBe(2)
   expect(result.warnings).toEqual([
     { range: firstRange, category: 'temporary-error', query_family: 'marketplace_filename_path' },
