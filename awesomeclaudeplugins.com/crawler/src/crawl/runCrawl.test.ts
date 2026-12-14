@@ -117,6 +117,51 @@ it('includes standalone Code Search coverage counters in the crawl report', asyn
   })
 })
 
+it('reports observed GitHub query overlap after enrichment without changing the three searches', async () => {
+  const db = database()
+  const queries: string[] = []
+  const events: Array<{ event?: string; [key: string]: unknown }> = []
+  const result = await runCrawlImpl(
+    db,
+    reader({
+      searchCode: async (query) => {
+        queries.push(query)
+        const urls = query.startsWith('filename:marketplace.json')
+          ? ['both', 'filename-only']
+          : query.startsWith('.claude-plugin/marketplace.json')
+            ? ['both', 'literal-only']
+            : ['plugin-only']
+        const path = query.startsWith('filename:plugin.json') ? '.claude-plugin/plugin.json' : '.claude-plugin/marketplace.json'
+        return {
+          items: urls.map((name) => ({
+            path,
+            repository: { html_url: `https://github.com/acme/${name}`, description: null },
+          })),
+          total_count: urls.length,
+          incomplete_results: false,
+        }
+      },
+    }),
+    'overlap-report',
+    { ranges: [firstRange], log: (event) => events.push(event) },
+  )
+  expect(queries).toHaveLength(3)
+  expect(result.discovery.codeSearchOverlap).toMatchObject({
+    distinctCandidates: 4,
+    byFamily: [
+      { family: 'marketplace_filename_path', candidates: 2, exclusiveCandidates: 1, exclusiveReady: 1 },
+      { family: 'marketplace_path_literal', candidates: 2, exclusiveCandidates: 1, exclusiveReady: 1 },
+      { family: 'plugin_filename_path', candidates: 1, exclusiveCandidates: 1, exclusiveReady: 0 },
+    ],
+  })
+  const overlapEvents = events.filter(({ event }) => event === 'crawl.code_search_overlap')
+  expect(overlapEvents).toHaveLength(1)
+  expect(overlapEvents[0]).toMatchObject({
+    codeSearchState: 'complete',
+    distinctCandidates: 4,
+  })
+})
+
 it('does not call Repository Search without explicit opt-in', async () => {
   const db = database()
   const client = reader({
