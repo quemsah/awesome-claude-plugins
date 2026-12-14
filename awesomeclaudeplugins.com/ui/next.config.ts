@@ -11,6 +11,9 @@ const scriptSource = [
   "'unsafe-inline'",
   ...(process.env.NODE_ENV === 'development' ? ["'unsafe-eval'"] : []),
   'https://scripts.simpleanalyticscdn.com',
+  // Cloudflare injects its beacon at the edge, including versioned paths in production.
+  'https://static.cloudflareinsights.com/beacon.min.js',
+  'https://static.cloudflareinsights.com/beacon.min.js/',
 ].join(' ')
 
 const GITHUB_RAW_URL = process.env.GITHUB_RAW_URL ?? 'https://raw.githubusercontent.com'
