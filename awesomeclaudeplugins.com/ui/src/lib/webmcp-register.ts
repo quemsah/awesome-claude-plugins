@@ -10,30 +10,45 @@ type Registrar = {
   registerTool: (tool: object, options: { signal: AbortSignal }) => void | Promise<void>
 }
 
+type ExecutionOptions = { signal?: AbortSignal }
+
+function reportRegistrationError(name: string, error: unknown): void {
+  if (process.env.NODE_ENV === 'development') {
+    console.warn(`WebMCP registration failed for ${name}`, error)
+  }
+}
+
 export function registerTools(tools: Tool[], signal: AbortSignal): void {
   if (typeof window === 'undefined' || signal.aborted) return
   const modern = (window as Window & { toolManager?: Registrar }).toolManager
   const legacyDocument = (document as Document & { modelContext?: Registrar }).modelContext
   const legacyNavigator = (navigator as Navigator & { modelContext?: Registrar }).modelContext
-  const registrar = [modern, legacyDocument, legacyNavigator].find(candidate => typeof candidate?.registerTool === 'function')
+  const registrar = [modern, legacyDocument, legacyNavigator].find((candidate) => typeof candidate?.registerTool === 'function')
   if (!registrar) return
   for (const { name, description, inputSchema, execute } of tools) {
-    const run = async (input: unknown, options?: { signal?: AbortSignal }) => {
+    const run = async (input: unknown, options?: ExecutionOptions) => {
       if (signal.aborted || options?.signal?.aborted) throw new Error('Tool execution cancelled')
       if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Expected object arguments')
       return execute(input as Record<string, unknown>, options?.signal)
     }
     const annotations = { readOnlyHint: true, untrustedContentHint: true }
-    const tool = registrar === modern
-      ? { name, naturalLanguageProperties: { description, inputSchema, outputSchema: { type: 'object' }, annotations }, execute: run }
-      : { name, description, inputSchema, annotations, execute: async (input: unknown) => ({
-          content: [{ type: 'text', text: JSON.stringify(await run(input)) }],
-        }) }
+    const tool =
+      registrar === modern
+        ? { name, naturalLanguageProperties: { description, inputSchema, outputSchema: { type: 'object' }, annotations }, execute: run }
+        : {
+            name,
+            description,
+            inputSchema,
+            annotations,
+            execute: async (input: unknown, options?: ExecutionOptions) => ({
+              content: [{ type: 'text', text: JSON.stringify(await run(input, options)) }],
+            }),
+          }
     try {
       // An unavailable or disabled experimental API must never break the app.
-      void Promise.resolve(registrar.registerTool(tool, { signal })).catch(() => undefined)
-    } catch {
-      // Older previews may reject registration synchronously.
+      Promise.resolve(registrar.registerTool(tool, { signal })).catch((error: unknown) => reportRegistrationError(name, error))
+    } catch (error) {
+      reportRegistrationError(name, error)
     }
   }
 }
