@@ -44,9 +44,7 @@ export function discoveryYield(db: Database, runId: string, source?: DiscoverySo
 export function codeSearchFamilyOverlap(db: Database, runId: string) {
   const families = discoverySearchFamilies.map(({ queryFamily }) => queryFamily)
   const placeholders = families.map(() => '?').join(', ')
-  const familyMask = families
-    .map((_, index) => `MAX(CASE WHEN query_id = ? THEN ${2 ** index} ELSE 0 END)`)
-    .join(' + ')
+  const familyMask = families.map((_, index) => `MAX(CASE WHEN query_id = ? THEN ${2 ** index} ELSE 0 END)`).join(' + ')
   const rows = db
     .prepare(`
       WITH matches AS (
@@ -75,7 +73,7 @@ export function codeSearchFamilyOverlap(db: Database, runId: string) {
     exampleReadyRepository: string | null
   }>
   const combinations = rows.map(({ mask, ...counts }) => ({
-    families: families.filter((_, index) => (mask & 2 ** index) !== 0),
+    families: families.filter((_, index) => (mask & (2 ** index)) !== 0),
     ...counts,
   }))
   const byFamily = families.map((family) => {
