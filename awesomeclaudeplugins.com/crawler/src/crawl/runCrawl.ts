@@ -46,6 +46,7 @@ export type RunCrawlOptions = {
 export type DiscoverySourceSummary = {
   state: 'complete' | 'incomplete' | 'not_due'
   pagesFetched: number
+  pagesByFamily?: Partial<Record<(typeof discoverySearchFamilies)[number]['queryFamily'], number>>
   totalResults: number
   queries: number
   partitions: number
