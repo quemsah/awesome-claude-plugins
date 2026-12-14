@@ -31,6 +31,8 @@ export type DiscoverySummary = {
 
 export type CodeDiscoveryMetrics = {
   pagesFetched: number
+  /** Logical search-page attempts, including application retries, per query family. */
+  pagesByFamily?: Partial<Record<DiscoveryQueryFamily, number>>
   totalResults: number
   partitions: number
   incompletePartitions: number
@@ -118,7 +120,11 @@ async function searchPage(
   state: RangeState,
 ): Promise<Awaited<ReturnType<GitHubReader['searchCode']>> | null> {
   try {
-    if (state.metrics) state.metrics.pagesFetched++
+    if (state.metrics) {
+      state.metrics.pagesFetched++
+      const pages = (state.metrics.pagesByFamily ??= {})
+      pages[state.queryFamily] = (pages[state.queryFamily] ?? 0) + 1
+    }
     const result = await reader.searchCode(query, page)
     if (state.metrics) state.metrics.totalResults += result.items.length
     return result
