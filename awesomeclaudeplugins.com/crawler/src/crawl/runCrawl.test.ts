@@ -153,6 +153,7 @@ it('reports observed GitHub query overlap after enrichment without changing the 
   })
   expect(result.discovery.codeSearchOverlap).toMatchObject({
     distinctCandidates: 4,
+    distinctNewReady: 4,
     byFamily: [
       { family: 'marketplace_filename_path', candidates: 2, exclusiveCandidates: 1, exclusiveReady: 1 },
       { family: 'marketplace_path_literal', candidates: 2, exclusiveCandidates: 1, exclusiveReady: 1 },
@@ -164,6 +165,13 @@ it('reports observed GitHub query overlap after enrichment without changing the 
   expect(overlapEvents[0]).toMatchObject({
     codeSearchState: 'complete',
     distinctCandidates: 4,
+    pagesByFamily: result.discovery.sources.code_search.pagesByFamily,
+    coverageByFamily: {
+      marketplace_filename_path: 'complete',
+      marketplace_path_literal: 'complete',
+      plugin_filename_path: 'complete',
+    },
+    families: result.discovery.families,
   })
 })
 
@@ -960,7 +968,16 @@ it('counts each incomplete Code Search leaf separately when cached partitions fa
     'cached-leaves',
     { ranges: [[0, 1]], now: () => new Date('2026-10-30T12:00:00Z') },
   )
-  expect(result.discovery.sources.code_search).toMatchObject({ state: 'incomplete', partitions: 4, incompletePartitions: 3 })
+  expect(result.discovery.sources.code_search).toMatchObject({
+    state: 'incomplete',
+    partitions: 4,
+    incompletePartitions: 3,
+    coverageByFamily: {
+      marketplace_filename_path: 'incomplete',
+      marketplace_path_literal: 'complete',
+      plugin_filename_path: 'incomplete',
+    },
+  })
 })
 
 it('does not count an existing accepted canonical marketplace as an addition when a merge changes its row id', async () => {

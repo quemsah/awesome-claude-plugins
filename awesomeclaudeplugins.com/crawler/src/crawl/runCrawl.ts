@@ -6,6 +6,7 @@ import type { SizeRange } from '../github/sizeRanges.js'
 import type { Log } from '../logging.js'
 import { ShutdownError, throwIfShutdown } from '../shutdown.js'
 import { codeSearchFamilyOverlap, discoveryYield } from '../storage/discoveryCandidates.js'
+import { listReadyRepositoryIdentities } from '../storage/repositories.js'
 import {
   beginRun,
   completeRun,
@@ -19,7 +20,7 @@ import {
   startRunPhase,
   terminateRun,
 } from '../storage/runs.js'
-import { type DiscoverySummary, discover } from './discover.js'
+import { type CodeDiscoveryMetrics, type DiscoverySummary, discover } from './discover.js'
 import { discoverRepositories } from './discoverRepositories.js'
 import {
   type EnrichmentCounts,
@@ -46,7 +47,8 @@ export type RunCrawlOptions = {
 export type DiscoverySourceSummary = {
   state: 'complete' | 'incomplete' | 'not_due'
   pagesFetched: number
-  pagesByFamily?: Partial<Record<(typeof discoverySearchFamilies)[number]['queryFamily'], number>>
+  pagesByFamily?: CodeDiscoveryMetrics['pagesByFamily']
+  coverageByFamily?: CodeDiscoveryMetrics['coverageByFamily']
   totalResults: number
   queries: number
   partitions: number
@@ -205,6 +207,7 @@ async function crawlAndComplete(
     if (!heartbeatRun(db, runId, now())) throw new CrawlError('run_not_active')
   }
   throwIfShutdown(options.signal)
+  const previousReady = listReadyRepositoryIdentities(db)
   const health = await healthCheck(db, reader, runId, heartbeat, now, options.log, options)
   startRunPhase(db, runId, 'discovery', now())
   options.onPhase?.('discovery')
@@ -308,7 +311,7 @@ async function crawlAndComplete(
 
   for (const source of ['code_search', 'repo_search'] as const) Object.assign(discovery.sources[source], discoveryYield(db, runId, source))
   discovery.uniqueCandidates = discoveryYield(db, runId).uniqueCandidates
-  discovery.codeSearchOverlap = codeSearchFamilyOverlap(db, runId)
+  discovery.codeSearchOverlap = codeSearchFamilyOverlap(db, runId, previousReady)
   options.log?.({
     level: 'info',
     event: 'crawl.code_search_overlap',
@@ -316,9 +319,12 @@ async function crawlAndComplete(
     category: 'query_family_overlap',
     runId,
     message:
-      'Observed Code Search family overlap after filtering and enrichment; exclusive results indicate coverage lost if a query is removed',
+      'Observed Code Search family overlap after filtering and enrichment; exclusive results are evidence of complementary coverage',
     codeSearchState: discovery.sources.code_search.state,
     codeSearchWarnings: discovery.sources.code_search.warnings,
+    pagesByFamily: discovery.sources.code_search.pagesByFamily,
+    coverageByFamily: discovery.sources.code_search.coverageByFamily,
+    families: discovery.families,
     ...discovery.codeSearchOverlap,
   })
   // A canonical merge can replace the row ID; a rename without a merge retains it.

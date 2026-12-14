@@ -33,6 +33,7 @@ export type CodeDiscoveryMetrics = {
   pagesFetched: number
   /** Logical search-page attempts, including application retries, per query family. */
   pagesByFamily?: Partial<Record<DiscoveryQueryFamily, number>>
+  coverageByFamily?: Partial<Record<DiscoveryQueryFamily, 'complete' | 'incomplete' | 'not_attempted'>>
   totalResults: number
   partitions: number
   incompletePartitions: number
@@ -571,9 +572,16 @@ export async function discover(
   }
   const writeDiscovery = createDiscoveryWriter(db)
   const countedUrls = new Set<string>()
+  const coverageByFamily: NonNullable<CodeDiscoveryMetrics['coverageByFamily']> = {}
+  for (const { queryFamily } of discoverySearchFamilies) coverageByFamily[queryFamily] = 'not_attempted'
+  metrics.coverageByFamily = coverageByFamily
 
   try {
     discovery: for (const family of discoverySearchFamilies) {
+      if (ranges.length === 0) continue
+      coverageByFamily[family.queryFamily] = 'incomplete'
+      let familyComplete = true
+      const incompleteBefore = metrics.incompletePartitions
       for (const rootRange of ranges) {
         const cachedRanges = listCachedDiscoveryRanges(db, family.queryFamily, rootRange) ?? [rootRange]
         const coverage: CoverageState = {
@@ -592,10 +600,11 @@ export async function discover(
         }
         if (coverage.complete) {
           runWhileActive(db, runId, () => replaceCachedDiscoveryRanges(db, family.queryFamily, rootRange, coverage.leaves))
-        }
+        } else familyComplete = false
         onProgress?.()
         if (reader.isCodeSearchCircuitOpen?.()) break discovery
       }
+      if (familyComplete && metrics.incompletePartitions === incompleteBefore) coverageByFamily[family.queryFamily] = 'complete'
     }
   } catch (error) {
     recordDiscoverySourceOutcome(
