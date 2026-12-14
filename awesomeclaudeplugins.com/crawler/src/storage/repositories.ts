@@ -325,13 +325,7 @@ export function hasCanonicalIdentity(row: PublishableRepository): boolean {
   return owner_url === `https://github.com/${owner}` && html_url === `${owner_url}/${repo_name}`
 }
 
-export function listCoreComplete(db: Database): PublishableRepository[] {
-  return db
-    .prepare(`
-    SELECT r.id, r.html_url, r.stargazers_count, r.forks_count, r.subscribers_count,
-           r.description, r.owner, r.owner_url, r.repo_name, r.plugins_count, r.plugins_json, r.catalog_updated_at,
-           r.repo_updated AS pushed_at, r.createdAt AS catalog_added_at, r.license, r.archived, r.manifest_kind
-    FROM repositories r
+const coreCompletePredicate = `
     WHERE r.html_url IS NOT NULL AND r.owner IS NOT NULL AND r.repo_name IS NOT NULL AND r.owner_url IS NOT NULL
       AND r.stargazers_count IS NOT NULL AND r.forks_count IS NOT NULL
       AND r.subscribers_count IS NOT NULL
@@ -341,6 +335,16 @@ export function listCoreComplete(db: Database): PublishableRepository[] {
         WHERE (b.html_url = r.html_url COLLATE NOCASE OR (r.github_node_id IS NOT NULL AND b.github_node_id = r.github_node_id))
           AND b.blocked_at IS NOT NULL
       )
+`
+
+export function listCoreComplete(db: Database): PublishableRepository[] {
+  return db
+    .prepare(`
+    SELECT r.id, r.html_url, r.stargazers_count, r.forks_count, r.subscribers_count,
+           r.description, r.owner, r.owner_url, r.repo_name, r.plugins_count, r.plugins_json, r.catalog_updated_at,
+           r.repo_updated AS pushed_at, r.createdAt AS catalog_added_at, r.license, r.archived, r.manifest_kind
+    FROM repositories r
+    ${coreCompletePredicate}
     ORDER BY r.id
     `)
     .all() as PublishableRepository[]
@@ -358,6 +362,21 @@ export function isPublishableRepository(row: PublishableRepository): boolean {
 
 export function listPublishable(db: Database): PublishableRepository[] {
   return listCoreComplete(db).filter(isPublishableRepository)
+}
+
+export type ReadyRepositoryIdentity = Pick<PublishableRepository, 'id' | 'html_url'> & { github_node_id: string | null }
+
+/** Same readiness checks as publication, without loading plugin payloads. */
+export function listReadyRepositoryIdentities(db: Database): ReadyRepositoryIdentity[] {
+  const rows = db
+    .prepare(`
+      SELECT r.id, r.html_url, r.github_node_id, r.stargazers_count, r.forks_count, r.subscribers_count,
+             r.description, r.owner, r.owner_url, r.repo_name, r.plugins_count, r.catalog_updated_at
+      FROM repositories r
+      ${coreCompletePredicate} AND r.plugins_count > 0
+    `)
+    .all() as Array<PublishableRepository & ReadyRepositoryIdentity>
+  return rows.filter(isPublishableRepository).map(({ id, html_url, github_node_id }) => ({ id, html_url, github_node_id }))
 }
 
 export const BLOCKED_REPOSITORY_RECHECK_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000
