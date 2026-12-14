@@ -146,6 +146,11 @@ it('reports observed GitHub query overlap after enrichment without changing the 
     { ranges: [firstRange], log: (event) => events.push(event) },
   )
   expect(queries).toHaveLength(3)
+  expect(result.discovery.sources.code_search.pagesByFamily).toEqual({
+    marketplace_filename_path: 1,
+    marketplace_path_literal: 1,
+    plugin_filename_path: 1,
+  })
   expect(result.discovery.codeSearchOverlap).toMatchObject({
     distinctCandidates: 4,
     byFamily: [
