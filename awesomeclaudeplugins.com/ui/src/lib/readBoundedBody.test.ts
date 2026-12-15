@@ -23,6 +23,29 @@ describe('readBoundedBody', () => {
     expect(await readBoundedBody(requestWithStream(stream), 4)).toBe('a€')
   })
 
+  it('returns on overflow without waiting for cancellation to settle', async () => {
+    let finishCancellation = () => {}
+    const cancellation = new Promise<void>((resolve) => {
+      finishCancellation = resolve
+    })
+    let cancelled = false
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array(5))
+      },
+      cancel() {
+        cancelled = true
+        return cancellation
+      },
+    })
+    try {
+      expect(await readBoundedBody(requestWithStream(stream), 4)).toBeNull()
+      expect(cancelled).toBe(true)
+    } finally {
+      finishCancellation()
+    }
+  })
+
   it('cancels the stream as soon as the byte limit is exceeded', async () => {
     let pulls = 0
     let cancelled = false
