@@ -1,6 +1,6 @@
 # Awesome Claude Code Plugins: Top 100 Repositories
 
-> Last updated: 14.12.2026 with 91990 total repositories indexed.
+> Last updated: 15.12.2026 with 94762 total repositories indexed.
 
 | # | Repo Name | Description | Stars | Watchers | Plugins |
 |---|-----------|-------------|-------|-------------|---------|
@@ -54,7 +54,7 @@
 | 48 | [obsidian-skills](https://github.com/obsidianmd/obsidian-skills) | Teach your agent to use Obsidian and open formats including Markdown, Bases, JSON Canvas. | 57725 | 252 | 1 |
 | 49 | [agent-browser](https://github.com/vercel-labs/agent-browser) | Browser automation CLI for AI agents | 55998 | 110 | 1 |
 | 50 | [shannon](https://github.com/KeygraphHQ/shannon) | Shannon is an AI pentester for web applications and APIs. It analyzes your source code, identifies attack vectors, and executes real exploits to prove vulnerabilities before they reach production. | 52771 | 233 | 1 |
-| 51 | [container](https://github.com/apple/container) | A tool for creating and running Linux containers using lightweight virtual machines on a Mac. It is written in Swift, and optimized for Apple silicon.  | 52231 | 197 | 1 |
+| 51 | [container](https://github.com/apple/container) | A tool for creating and running Linux containers using lightweight virtual machines on a Mac. It is written in Swift, and optimized for Apple silicon.  | 52344 | 191 | 1 |
 | 52 | [agentic-awesome-skills](https://github.com/sickn33/agentic-awesome-skills) | 3,000+ reusable AI agent skills for Claude Code, Codex, Cursor and Gemini CLI. AAS Core adds local catalog discovery, agent-owned selection and plan preview. CLI, MCP and plugins. | 51322 | 305 | 33 |
 | 53 | [slidev](https://github.com/slidevjs/slidev) | Presentation Slides for Developers | 49799 | 163 | 1 |
 | 54 | [codebase-memory-mcp](https://github.com/DeusData/codebase-memory-mcp) | Local code intelligence for developers and AI agents. Connect code, docs and infrastructure in a persistent graph, with CBM Lens, MCP tools, agent integrations and change-aware test selection. | 49714 | 170 | 1 |
@@ -62,7 +62,7 @@
 | 56 | [GitNexus](https://github.com/abhigyanpatwari/GitNexus) | GitNexus: The Zero-Server Code Intelligence Engine  | 49120 | 156 | 1 |
 | 57 | [iFixAi](https://github.com/ifixai-ai/iFixAi) | Independent Auditing of AI Agents. Run by human or the agent itself, to answer the most crucial question in the AI Agent Economy. Is the agent doing what is supposed to do? With iFixAi you can have this answer in less than 120 seconds. | 47512 | 506 | 1 |
 | 58 | [payload](https://github.com/payloadcms/payload) | Payload is the open-source, fullstack Next.js framework, giving you instant backend superpowers. Get a full TypeScript backend and admin panel instantly. Use Payload as a headless CMS or for building powerful applications. | 46199 | 169 | 1 |
-| 59 | [ccxt](https://github.com/ccxt/ccxt) | A unified trading API with more than 100 crypto exchanges and prediction markets in JavaScript / TypeScript / Python / C# / PHP / Go / Java / Rust | 45079 | 942 | 1 |
+| 59 | [ccxt](https://github.com/ccxt/ccxt) | A unified trading API with more than 100 crypto exchanges and prediction markets in JavaScript / TypeScript / Python / C# / PHP / Go / Java / Rust | 45223 | 944 | 1 |
 | 60 | [OpenViking](https://github.com/volcengine/OpenViking) | Self-evolving Context Database for AI Agents. Unify Agent Memory, Knowledge RAG and Skills. | 43630 | 115 | 1 |
 | 61 | [agents](https://github.com/wshobson/agents) | Plugins, agents, skills, and commands for Claude Code, Codex CLI, Cursor, OpenCode, Antigravity CLI, GitHub Copilot, and Pi, written once in Markdown and adapted to each tool by generators with validation and evals. | 43442 | 313 | 93 |
 | 62 | [daisyui](https://github.com/saadeghi/daisyui) | 🌼 🌼 🌼 🌼 🌼  The most popular, free and open-source Tailwind CSS component library | 43179 | 162 | 2 |
@@ -80,17 +80,17 @@
 | 74 | [context-mode](https://github.com/mksglu/context-mode) | Free, local plugin that keeps tool output out of your coding agent's context window. Sandbox and SQLite FTS5 search, 99% fewer bytes in context. Works with Claude Code, Codex, Pi, OMP, OpenCode, Gemini CLI, Copilot CLI and 4 more agents. Zero telemetry. | 35503 | 117 | 1 |
 | 75 | [astryx](https://github.com/meta/astryx) | An open source design system that's fully customizable and agent ready | 35424 | 106 | 1 |
 | 76 | [claude-seo](https://github.com/AgriciDaniel/claude-seo) | Universal SEO skill for Claude Code. 29 sub-skills + 20 sub-agents covering technical SEO, E-E-A-T, schema, GEO/AEO, agent readiness (Lighthouse Agentic Browsing, WebMCP, llms.txt), backlinks, local SEO, e-commerce, international SEO, Google APIs, and PDF/HTML/Excel reporting. 11 optional extensions for live SEO data. | 35409 | 176 | 2 |
-| 77 | [diffusers](https://github.com/huggingface/diffusers) | 🤗 Diffusers: State-of-the-art diffusion models for image, video, and audio generation in PyTorch. | 35016 | 241 | 1 |
-| 78 | [frontend-slides](https://github.com/zarazhangrui/frontend-slides) | Create beautiful slides on the web using a coding agent's frontend skills | 34287 | 126 | 1 |
-| 79 | [gbrain](https://github.com/garrytan/gbrain) | Garry's Opinionated OpenClaw/Hermes Agent Brain | 33867 | 135 | 3 |
+| 77 | [diffusers](https://github.com/huggingface/diffusers) | 🤗 Diffusers: State-of-the-art diffusion models for image, video, and audio generation in PyTorch. | 35106 | 236 | 1 |
+| 78 | [gbrain](https://github.com/garrytan/gbrain) | Garry's Opinionated OpenClaw/Hermes Agent Brain | 34362 | 135 | 3 |
+| 79 | [frontend-slides](https://github.com/zarazhangrui/frontend-slides) | Create beautiful slides on the web using a coding agent's frontend skills | 34287 | 126 | 1 |
 | 80 | [qmd](https://github.com/tobi/qmd) | mini cli search engine for your docs, knowledge bases, meeting notes, whatever. Tracking current sota approaches while being all local | 31964 | 107 | 1 |
 | 81 | [claude-skills](https://github.com/alirezarezvani/claude-skills) | 410 Claude Code skills & agent skills & plugins (120+ Agents, custom commands, 410+ skills, customizable references, scripts)for Claude Code, Codex, Gemini CLI, Cursor, and 8 more coding agents — engineering, marketing, product, compliance, C-level advisory, research, business operations, commercial & finance, and your daily productivity skills. | 31163 | 237 | 121 |
 | 82 | [agentmemory](https://github.com/rohitg00/agentmemory) | #1 Persistent memory for AI coding agents based on real-world benchmarks | 30852 | 79 | 1 |
-| 83 | [sim](https://github.com/simstudioai/sim) | Sim is the collaborative workspace to build, deploy, and monitor AI agents and workflows. Used by 100,000+ builders. | 30260 | 124 | 1 |
-| 84 | [modern-web-guidance](https://github.com/GoogleChrome/modern-web-guidance) | Keep your coding agent up to date with the latest web best practices | 30140 | 113 | 1 |
-| 85 | [repomix](https://github.com/yamadashy/repomix) | 📦 Repomix is a powerful tool that packs your entire repository into a single, AI-friendly file. Perfect for when you need to feed your codebase to Large Language Models (LLMs) or other AI tools like Claude, ChatGPT, DeepSeek, Perplexity, Gemini, Gemma, Llama, Grok, and more. | 29775 | 74 | 3 |
-| 86 | [watermarks-remover](https://github.com/guillaumemeyer/watermarks-remover) | A privacy-first app that strips AI watermarks from content you own. | 29629 | 135 | 1 |
-| 87 | [open-seo](https://github.com/every-app/open-seo) | Open source alternative to Semrush and Ahrefs | 29582 | 91 | 1 |
+| 83 | [open-seo](https://github.com/every-app/open-seo) | Open source alternative to Semrush and Ahrefs | 30670 | 97 | 1 |
+| 84 | [watermarks-remover](https://github.com/guillaumemeyer/watermarks-remover) | A privacy-first app that strips AI watermarks from content you own. | 30544 | 138 | 1 |
+| 85 | [sim](https://github.com/simstudioai/sim) | Sim is the collaborative workspace to build, deploy, and monitor AI agents and workflows. Used by 100,000+ builders. | 30260 | 124 | 1 |
+| 86 | [modern-web-guidance](https://github.com/GoogleChrome/modern-web-guidance) | Keep your coding agent up to date with the latest web best practices | 30140 | 113 | 1 |
+| 87 | [repomix](https://github.com/yamadashy/repomix) | 📦 Repomix is a powerful tool that packs your entire repository into a single, AI-friendly file. Perfect for when you need to feed your codebase to Large Language Models (LLMs) or other AI tools like Claude, ChatGPT, DeepSeek, Perplexity, Gemini, Gemma, Llama, Grok, and more. | 29775 | 74 | 3 |
 | 88 | [beads](https://github.com/gastownhall/beads) | Beads - A memory upgrade for your coding agent | 29543 | 91 | 1 |
 | 89 | [claude-hud](https://github.com/jarrodwatts/claude-hud) | A Claude Code plugin that shows what's happening - context usage, active tools, running agents, and todo progress | 29368 | 37 | 1 |
 | 90 | [mlflow](https://github.com/mlflow/mlflow) | The open source AI engineering platform for agents, LLMs, and ML models. MLflow enables teams of all sizes to debug, evaluate, monitor, and optimize production-quality AI applications while controlling costs and managing access to models and data. | 29185 | 344 | 1 |
