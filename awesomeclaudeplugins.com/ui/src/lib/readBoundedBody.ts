@@ -21,7 +21,7 @@ export async function readBoundedBody(request: Request, maxBytes: number): Promi
       bytes += value.byteLength
       if (bytes > maxBytes) {
         // Do not wait for an upstream cancellation to finish before responding.
-        void reader.cancel().catch(() => {})
+        reader.cancel().catch(() => {})
         return null
       }
       body += decoder.decode(value, { stream: true })
