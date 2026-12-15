@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { getRateLimitKey, RateLimiter } from '../../../lib/rateLimit.ts'
+import { readBoundedBody } from '../../../lib/readBoundedBody.ts'
 import { toRouteTemplate } from '../../../lib/webVitalsPath.ts'
 
 const MAX_REPORTS_PER_MINUTE = 30
@@ -23,7 +24,12 @@ export async function POST(request: Request) {
     return new NextResponse(null, { status: 413 })
   }
 
-  const payload = await parsePayload(request)
+  const body = await readBoundedBody(request, MAX_BODY_BYTES)
+  if (body === null) {
+    return new NextResponse(null, { status: 413 })
+  }
+
+  const payload = parsePayload(body)
   if (!isWebVital(payload)) {
     return new NextResponse(null, { status: 400 })
   }
@@ -49,12 +55,7 @@ export async function POST(request: Request) {
   return new NextResponse(null, { status: 204 })
 }
 
-async function parsePayload(request: Request): Promise<unknown> {
-  const body = await request.text()
-  if (body.length > MAX_BODY_BYTES) {
-    return null
-  }
-
+function parsePayload(body: string): unknown {
   try {
     return JSON.parse(body)
   } catch (error) {
