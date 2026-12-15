@@ -136,6 +136,18 @@ describe('CSP report input boundaries', () => {
     expect(info).not.toHaveBeenCalled()
   })
 
+  it('rejects oversized UTF-8 bodies without a declared length', async () => {
+    const info = mockInfo()
+    const response = await POST(
+      new Request('http://localhost/api/reports', {
+        method: 'POST',
+        body: JSON.stringify('€'.repeat(6_000)),
+      })
+    )
+    expect(response.status).toBe(413)
+    expect(info).not.toHaveBeenCalled()
+  })
+
   it('ignores malformed JSON and unrelated reports', async () => {
     const info = mockInfo()
     const response = await POST(
