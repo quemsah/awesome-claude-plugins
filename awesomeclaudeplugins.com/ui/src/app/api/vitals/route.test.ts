@@ -133,7 +133,7 @@ describe('web vital input boundaries', () => {
     const info = mockInfo()
     const cases = [
       { body: '{}', length: '4097', status: 413 },
-      { body: 'x'.repeat(4097), length: '2', status: 400 },
+      { body: 'x'.repeat(4097), length: '2', status: 413 },
       { body: '{', length: '1', status: 400 },
       { body: 'null', length: '4', status: 400 },
     ]
@@ -147,6 +147,18 @@ describe('web vital input boundaries', () => {
       )
       expect(response.status).toBe(status)
     }
+    expect(info).not.toHaveBeenCalled()
+  })
+
+  it('rejects oversized UTF-8 bodies without a declared length', async () => {
+    const info = mockInfo()
+    const response = await POST(
+      new Request('http://localhost/api/vitals', {
+        method: 'POST',
+        body: JSON.stringify('€'.repeat(1_500)),
+      })
+    )
+    expect(response.status).toBe(413)
     expect(info).not.toHaveBeenCalled()
   })
 
