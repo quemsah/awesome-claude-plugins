@@ -7,6 +7,7 @@ type RateLimitEntry = {
 
 export class RateLimiter {
   private readonly entries = new Map<string, RateLimitEntry>()
+  private nextCapacityWarningAt = Number.NEGATIVE_INFINITY
 
   constructor(
     private readonly maxEntries: number,
@@ -25,7 +26,14 @@ export class RateLimiter {
     }
 
     this.entries.delete(key)
-    if (this.maxRequests <= 0 || !this.reclaimCapacity(now)) {
+    if (this.maxRequests <= 0) {
+      return true
+    }
+    if (!this.reclaimCapacity(now)) {
+      if (now >= this.nextCapacityWarningAt) {
+        this.nextCapacityWarningAt = now + this.windowMs
+        console.warn(JSON.stringify({ event: 'rate_limit_capacity', maxEntries: this.maxEntries }))
+      }
       return true
     }
 
