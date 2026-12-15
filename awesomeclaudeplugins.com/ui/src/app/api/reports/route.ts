@@ -34,10 +34,8 @@ export async function POST(request: Request) {
   }
 
   const payload = parseJson(body)
-  const reports = Array.isArray(payload) ? payload : [payload]
-  if (reports.length > MAX_REPORTS_PER_REQUEST) {
-    return new NextResponse(null, { status: 413 })
-  }
+  // Keep the first reports from oversized batches without unbounded normalization or logging.
+  const reports = Array.isArray(payload) ? payload.slice(0, MAX_REPORTS_PER_REQUEST) : [payload]
   const seen = new Set<string>()
   for (const report of reports) {
     const normalized = normalizeReport(report)
