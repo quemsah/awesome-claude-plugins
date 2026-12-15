@@ -3,6 +3,7 @@ import type { Metadata, Viewport } from 'next'
 import Link from 'next/link'
 import { Header } from '../components/common/Header.tsx'
 import { SimpleAnalytics } from '../components/common/SimpleAnalytics.tsx'
+import { WebMcp } from '../components/common/WebMcp.tsx'
 import { WebVitals } from '../components/common/WebVitals.tsx'
 import { shouldLoadAnalytics } from '../lib/analytics.ts'
 import { getCatalogCanonicalCount } from '../lib/catalog.ts'
@@ -122,6 +123,7 @@ export default function RootLayout({
         </Providers>
         <SimpleAnalytics enabled={analyticsEnabled} />
         <WebVitals />
+        <WebMcp />
       </body>
     </html>
   )
