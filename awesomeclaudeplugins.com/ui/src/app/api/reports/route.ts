@@ -4,6 +4,7 @@ import { toRouteTemplate } from '../../../lib/webVitalsPath.ts'
 
 const MAX_REPORTS_PER_MINUTE = 30
 const MAX_BODY_BYTES = 16_384
+const MAX_REPORTS_PER_REQUEST = 10
 const MAX_FIELD_LENGTH = 128
 const BLOCKED_SCHEME_PATTERN = /^[a-z][a-z0-9+.-]{0,31}:?$/i
 const TRAILING_SCHEME_COLON_PATTERN = /:$/
@@ -34,6 +35,9 @@ export async function POST(request: Request) {
 
   const payload = parseJson(body)
   const reports = Array.isArray(payload) ? payload : [payload]
+  if (reports.length > MAX_REPORTS_PER_REQUEST) {
+    return new NextResponse(null, { status: 413 })
+  }
   const seen = new Set<string>()
   for (const report of reports) {
     const normalized = normalizeReport(report)
