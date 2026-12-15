@@ -121,7 +121,7 @@ function parseEvent(info: ReturnType<typeof mockInfo>) {
 async function post(payload: Record<string, unknown>, clientIp = '198.51.100.1') {
   const request = new Request('http://localhost/api/vitals', {
     method: 'POST',
-    headers: { 'content-type': 'application/json', 'x-forwarded-for': clientIp },
+    headers: { 'content-type': 'application/json', 'x-real-ip': clientIp },
     body: JSON.stringify(payload),
   })
 
@@ -141,7 +141,7 @@ describe('web vital input boundaries', () => {
       const response = await POST(
         new Request('http://localhost/api/vitals', {
           method: 'POST',
-          headers: { 'content-length': length, 'x-forwarded-for': '198.51.100.30' },
+          headers: { 'content-length': length, 'x-real-ip': '198.51.100.30' },
           body,
         })
       )
