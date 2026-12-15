@@ -1,3 +1,5 @@
+import { isIP } from 'node:net'
+
 type RateLimitEntry = {
   count: number
   resetAt: number
@@ -5,6 +7,7 @@ type RateLimitEntry = {
 
 export class RateLimiter {
   private readonly entries = new Map<string, RateLimitEntry>()
+  private nextCapacityWarningAt = Number.NEGATIVE_INFINITY
 
   constructor(
     private readonly maxEntries: number,
@@ -14,59 +17,50 @@ export class RateLimiter {
 
   isRateLimited(key: string, now = Date.now()): boolean {
     const existing = this.entries.get(key)
-    const active = existing && existing.resetAt > now ? existing : undefined
+    if (existing && existing.resetAt > now) {
+      if (existing.count >= this.maxRequests) {
+        return true
+      }
+      existing.count++
+      return false
+    }
 
-    if (active && active.count >= this.maxRequests) {
+    this.entries.delete(key)
+    if (this.maxRequests <= 0) {
+      return true
+    }
+    if (!this.reclaimCapacity(now)) {
+      if (now >= this.nextCapacityWarningAt) {
+        this.nextCapacityWarningAt = now + this.windowMs
+        console.warn(JSON.stringify({ event: 'rate_limit_capacity', maxEntries: this.maxEntries }))
+      }
       return true
     }
 
-    if (!active) {
-      this.evictIfNeeded(now)
-    }
-
-    // Re-inserting keeps the Map ordered by last activity so eviction drops the stalest client.
-    this.entries.delete(key)
-    this.entries.set(key, {
-      count: active ? active.count + 1 : 1,
-      resetAt: active ? active.resetAt : now + this.windowMs,
-    })
+    this.entries.set(key, { count: 1, resetAt: now + this.windowMs })
     return false
   }
 
-  // Expired entries are reclaimed lazily under capacity pressure so a single request never
-  // pays for a full scan of the map.
-  private evictIfNeeded(now: number) {
+  // Fixed windows stay in insertion order. Reclaim expired entries only; when all
+  // slots are active, reject new clients rather than resetting existing quotas.
+  private reclaimCapacity(now: number): boolean {
     while (this.entries.size >= this.maxEntries) {
       const oldest = this.entries.entries().next()
-      if (oldest.done) {
-        return
+      if (oldest.done || oldest.value[1].resetAt > now) {
+        return false
       }
-
-      const [oldestKey, oldestEntry] = oldest.value
-      this.entries.delete(oldestKey)
-      if (oldestEntry.resetAt > now) {
-        return
-      }
+      this.entries.delete(oldest.value[0])
     }
+    return true
   }
 }
 
 /**
- * Derives a rate-limit key from headers the hosting platform is known to control.
- *
- * `cf-connecting-ip` is only honored when the deployment explicitly declares that it sits behind
- * Cloudflare: any client can send that header straight to an origin that is not fronted by
- * Cloudflare and thereby mint an unlimited number of fresh buckets.
+ * Railway's public HTTP ingress overwrites X-Real-IP. Trust no fallback header:
+ * the origin has a public Railway domain as well as a custom domain.
+ * Private-network callers must be trusted separately.
  */
-export function getRateLimitKey(headers: Headers, env: Record<string, string | undefined> = process.env): string {
-  const trustedHeaders = env.TRUST_CF_CONNECTING_IP === 'true' ? ['cf-connecting-ip', 'x-real-ip'] : ['x-vercel-forwarded-for', 'x-real-ip']
-
-  for (const header of trustedHeaders) {
-    const value = headers.get(header)?.split(',')[0]?.trim()
-    if (value) {
-      return value
-    }
-  }
-
-  return headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown'
+export function getRateLimitKey(headers: Headers): string {
+  const value = headers.get('x-real-ip')?.trim()
+  return value && isIP(value) ? value : 'unknown'
 }
