@@ -18,18 +18,56 @@ function reportRegistrationError(name: string, error: unknown): void {
   }
 }
 
+function combineSignals(lifecycle: AbortSignal, execution?: AbortSignal): { signal: AbortSignal; cleanup: () => void } {
+  if (!execution) return { signal: lifecycle, cleanup: () => {} }
+  if (typeof AbortSignal.any === 'function') {
+    return { signal: AbortSignal.any([lifecycle, execution]), cleanup: () => {} }
+  }
+  const controller = new AbortController()
+  const onLifecycleAbort = () => controller.abort(lifecycle.reason)
+  const onExecutionAbort = () => controller.abort(execution.reason)
+  lifecycle.addEventListener('abort', onLifecycleAbort, { once: true })
+  execution.addEventListener('abort', onExecutionAbort, { once: true })
+  return {
+    signal: controller.signal,
+    cleanup: () => {
+      lifecycle.removeEventListener('abort', onLifecycleAbort)
+      execution.removeEventListener('abort', onExecutionAbort)
+    },
+  }
+}
+
 export function registerTools(tools: Tool[], signal: AbortSignal): void {
-  if (typeof window === 'undefined' || signal.aborted) return
-  const modern = (window as Window & { toolManager?: Registrar }).toolManager
-  const legacyDocument = (document as Document & { modelContext?: Registrar }).modelContext
-  const legacyNavigator = (navigator as Navigator & { modelContext?: Registrar }).modelContext
+  if (signal.aborted) return
+  const modern = typeof window !== 'undefined' ? (window as Window & { toolManager?: Registrar }).toolManager : undefined
+  const legacyDocument = typeof document !== 'undefined' ? (document as Document & { modelContext?: Registrar }).modelContext : undefined
+  const legacyNavigator =
+    typeof navigator !== 'undefined' ? (navigator as Navigator & { modelContext?: Registrar }).modelContext : undefined
   const registrar = [modern, legacyDocument, legacyNavigator].find((candidate) => typeof candidate?.registerTool === 'function')
   if (!registrar) return
   for (const { name, description, inputSchema, execute } of tools) {
     const run = async (input: unknown, options?: ExecutionOptions) => {
       if (signal.aborted || options?.signal?.aborted) throw new Error('Tool execution cancelled')
-      if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Expected object arguments')
-      return execute(input as Record<string, unknown>, options?.signal)
+      const rawInput = input ?? {}
+      if (typeof rawInput !== 'object' || Array.isArray(rawInput)) throw new Error('Expected object arguments')
+      const args = rawInput as Record<string, unknown>
+      const properties = inputSchema.properties
+      if (inputSchema.additionalProperties === false && properties && typeof properties === 'object') {
+        for (const key of Object.keys(args)) {
+          if (!Object.hasOwn(properties, key)) throw new Error(`Unexpected argument: ${key}`)
+        }
+      }
+      if (Array.isArray(inputSchema.required)) {
+        for (const key of inputSchema.required) {
+          if (typeof key === 'string' && args[key] === undefined) throw new Error(`Missing required argument: ${key}`)
+        }
+      }
+      const { signal: executionSignal, cleanup } = combineSignals(signal, options?.signal)
+      try {
+        return await execute(args, executionSignal)
+      } finally {
+        cleanup()
+      }
     }
     const annotations = { readOnlyHint: true, untrustedContentHint: true }
     const tool =
@@ -58,8 +96,10 @@ export function objectSchema(properties: Record<string, unknown>, required: stri
 }
 
 export function text(value: unknown, max: number): string {
-  if (typeof value !== 'string' || !value.trim() || value.length > max) throw new Error('Invalid text argument')
-  return value.trim()
+  if (typeof value !== 'string') throw new Error('Invalid text argument')
+  const trimmed = value.trim()
+  if (!trimmed || trimmed.length > max) throw new Error('Invalid text argument')
+  return trimmed
 }
 
 export function integer(value: unknown, min: number, max: number): number {

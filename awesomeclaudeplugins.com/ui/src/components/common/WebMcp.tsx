@@ -8,17 +8,31 @@ async function getPublicJson(path: string, params: Record<string, string>, signa
   const response = await fetch(`${path}?${new URLSearchParams(params)}`, {
     credentials: 'omit',
     redirect: 'error',
-    headers: { Accept: 'application/json' },
+    headers: { accept: 'application/json' },
     signal: signal ?? null,
   })
   if (!response.ok) throw new Error(`Public API returned HTTP ${response.status}`)
   return { data: (await response.json()) as unknown }
 }
 
-const sort = { type: 'string', enum: [...sortOptionValues] }
+const sort = {
+  type: 'string',
+  enum: [...sortOptionValues],
+  description: 'Sort order for matching repositories (defaults to stars-desc).',
+}
 const pagination = {
-  page: { type: 'integer', minimum: 0, maximum: 1000 },
-  pageSize: { type: 'integer', minimum: 1, maximum: 30 },
+  page: {
+    type: 'integer',
+    minimum: 0,
+    maximum: 1000,
+    description: '0-based page index (defaults to 0).',
+  },
+  pageSize: {
+    type: 'integer',
+    minimum: 1,
+    maximum: 30,
+    description: 'Number of repositories per page, from 1 to 30 (defaults to 10).',
+  },
 }
 
 function sortValue(value: unknown): string {
@@ -40,18 +54,31 @@ function fetchPlugins(query: string, input: Record<string, unknown>, signal?: Ab
 }
 
 export function searchPlugins(input: Record<string, unknown>, signal?: AbortSignal) {
-  return fetchPlugins(text(input.query, 32), input, signal)
+  const args = input ?? {}
+  return fetchPlugins(text(args.query, 32), args, signal)
 }
 
-export function browsePlugins(input: Record<string, unknown>, signal?: AbortSignal) {
-  return fetchPlugins('', input, signal)
+export function browsePlugins(input: Record<string, unknown> = {}, signal?: AbortSignal) {
+  return fetchPlugins('', input ?? {}, signal)
 }
 
 const tools = [
   {
     name: 'search_plugins',
     description: 'Search the public Claude Code plugin catalog. Returns matching repositories and available plugin names and descriptions.',
-    inputSchema: objectSchema({ query: { type: 'string', minLength: 1, maxLength: 32 }, sort, ...pagination }, ['query']),
+    inputSchema: objectSchema(
+      {
+        query: {
+          type: 'string',
+          minLength: 1,
+          maxLength: 32,
+          description: 'Search query (trimmed, 1-32 characters; requires at least one 2+ character token or multiple tokens to match).',
+        },
+        sort,
+        ...pagination,
+      },
+      ['query']
+    ),
     execute: searchPlugins,
   },
   {
@@ -62,11 +89,13 @@ const tools = [
   },
 ]
 
+export function installWebMcp() {
+  const controller = new AbortController()
+  registerTools(tools, controller.signal)
+  return () => controller.abort()
+}
+
 export function WebMcp() {
-  useEffect(() => {
-    const controller = new AbortController()
-    registerTools(tools, controller.signal)
-    return () => controller.abort()
-  }, [])
+  useEffect(installWebMcp, [])
   return null
 }
