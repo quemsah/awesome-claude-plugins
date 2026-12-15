@@ -40,6 +40,19 @@ describe('POST /api/reports', () => {
     expect(String(info.mock.calls[0]?.[0])).not.toContain('token=secret')
   })
 
+  it('accepts ten reports and ignores excess reports before logging', async () => {
+    const info = mockInfo()
+    const reports = Array.from({ length: 10 }, (_, index) => cspReport('https://awesomeclaudeplugins.com/', `directive-${index}`))
+
+    expect((await post(reports)).status).toBe(204)
+    expect(info).toHaveBeenCalledTimes(10)
+    info.mockClear()
+
+    expect((await post([...reports, cspReport('https://awesomeclaudeplugins.com/', 'ignored-directive')])).status).toBe(204)
+    expect(info).toHaveBeenCalledTimes(10)
+    expect(JSON.stringify(info.mock.calls)).not.toContain('ignored-directive')
+  })
+
   it('identifies browser extension reports without logging the extension id', async () => {
     const info = mockInfo()
     await post(cspReport('https://awesomeclaudeplugins.com/', 'script-src-elem', 'chrome-extension'))
