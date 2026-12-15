@@ -110,7 +110,7 @@ function parseLogEntry(entry: unknown) {
 async function post(payload: unknown, clientIp = '198.51.100.1') {
   const request = new Request('http://localhost/api/reports', {
     method: 'POST',
-    headers: { 'content-type': 'application/reports+json', 'x-forwarded-for': clientIp },
+    headers: { 'content-type': 'application/reports+json', 'x-real-ip': clientIp },
     body: JSON.stringify(payload),
   })
 
@@ -127,7 +127,7 @@ describe('CSP report input boundaries', () => {
       const response = await POST(
         new Request('http://localhost/api/reports', {
           method: 'POST',
-          headers: { 'content-length': length, 'x-forwarded-for': '198.51.100.20' },
+          headers: { 'content-length': length, 'x-real-ip': '198.51.100.20' },
           body,
         })
       )
@@ -141,7 +141,7 @@ describe('CSP report input boundaries', () => {
     const response = await POST(
       new Request('http://localhost/api/reports', {
         method: 'POST',
-        headers: { 'x-forwarded-for': '198.51.100.21' },
+        headers: { 'x-real-ip': '198.51.100.21' },
         body: '{',
       })
     )
