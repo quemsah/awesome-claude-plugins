@@ -173,6 +173,41 @@ it('reports observed GitHub query overlap after enrichment without changing the 
     },
     families: result.discovery.families,
   })
+  expect(
+    events
+      .filter(
+        ({ event }) =>
+          event === 'crawl.phase_completed' ||
+          event === 'crawl.standalone_discovery_coverage' ||
+          event === 'crawl.code_search_overlap' ||
+          event === 'crawl.discovery_yield',
+      )
+      .map(({ phase, event }) => [phase, event]),
+  ).toEqual([
+    ['discovery', 'crawl.standalone_discovery_coverage'],
+    ['discovery', 'crawl.phase_completed'],
+    ['enrichment', 'crawl.phase_completed'],
+    ['discovery', 'crawl.code_search_overlap'],
+    ['discovery', 'crawl.discovery_yield'],
+  ])
+})
+
+it('counts a repository rediscovered after Health Check as a catalog addition while retaining its prior Code Search readiness', async () => {
+  const db = database()
+  await runCrawlImpl(db, reader(), 'previous-crawl', { ranges: [firstRange] })
+  const result = await runCrawlImpl(
+    db,
+    reader({ checkRepository: async () => ({ kind: 'not-found' }) }),
+    'rediscovered-after-health-check',
+    { ranges: [firstRange] },
+  )
+
+  expect(result.healthCheck).toMatchObject({ checked: 1, deleted: 1 })
+  expect(result.discovery).toMatchObject({
+    uniqueCatalogAdditions: 1,
+    sources: { code_search: { acceptedMarketplaces: 1 } },
+    codeSearchOverlap: { distinctReady: 1, distinctNewReady: 0 },
+  })
 })
 
 it('does not call Repository Search without explicit opt-in', async () => {

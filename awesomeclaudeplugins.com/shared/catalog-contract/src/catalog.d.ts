@@ -48,3 +48,7 @@ export declare const RepoSchema: z.ZodType<Repo>
 export declare const ReposArraySchema: z.ZodType<Repo[]>
 export declare const PublishedRepoSchema: z.ZodType<CatalogRecord>
 export declare const PublishedReposArraySchema: z.ZodType<CatalogRecord[]>
+export declare function extractPluginSummaries(
+  repo: Pick<Repo, 'plugins' | 'plugin_summaries' | 'plugin_name' | 'plugin_description'>
+): PluginSummary[] | undefined
+export declare function withPluginSummaries<T extends Repo>(repo: T): Omit<T, 'plugins'> & Pick<Repo, 'plugins'>

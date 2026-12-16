@@ -1,7 +1,15 @@
 import type { CatalogRecord, Repo } from './catalog.js'
 import type { MarketplacePluginIssue } from './marketplace.js'
 
-export { PluginSummarySchema, PublishedRepoSchema, PublishedReposArraySchema, RepoSchema, ReposArraySchema } from './catalog.js'
+export {
+  extractPluginSummaries,
+  PluginSummarySchema,
+  PublishedRepoSchema,
+  PublishedReposArraySchema,
+  RepoSchema,
+  ReposArraySchema,
+  withPluginSummaries,
+} from './catalog.js'
 export {
   encodeGitHubPath,
   GITHUB_SEGMENT_PATTERN,

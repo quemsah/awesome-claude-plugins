@@ -1,9 +1,9 @@
 import { expect, it } from 'bun:test'
-import { sqliteGetCatalogMetadata } from '../../../lib/sqliteCatalogStore.ts'
+import { getSqliteReader } from '../../../lib/sqliteCatalogStore.ts'
 import { GET } from './route.ts'
 
 it('returns the active snapshot identity without allowing a stale cached version', async () => {
-  const metadata = sqliteGetCatalogMetadata()
+  const metadata = getSqliteReader().getCatalogMetadata()
   const response = GET()
   expect(response.status).toBe(200)
   expect(response.headers.get('cache-control')).toBe('no-store')

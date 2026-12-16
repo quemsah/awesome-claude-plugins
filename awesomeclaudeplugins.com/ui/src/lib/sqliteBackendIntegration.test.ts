@@ -6,7 +6,6 @@ import { GET as getFeedJson } from '../app/feed.json/route.ts'
 import { GET as getLlmsTxt } from '../app/llms.txt/route.ts'
 import {
   findCatalogRepo,
-  getCatalogBackend,
   getCatalogCanonicalCount,
   getCatalogLastModified,
   getPublishedCatalogSummary,
@@ -15,16 +14,13 @@ import {
 } from './catalog.ts'
 import { closeMarkdownPathDatabase, isRepoPageEndingInMd } from './markdownPaths.ts'
 import { getSitemapEntryCount, getSitemapShard, getSitemapShardCount } from './sitemap.ts'
-import { sqliteCloseCatalog, sqliteGetCatalogVersionHash } from './sqliteCatalogStore.ts'
+import { getSqliteReader, sqliteCloseCatalog } from './sqliteCatalogStore.ts'
 
 const SHA256_HEX_REGEX = /^[a-f0-9]{64}$/
 const SITEMAP_URL_REGEX = /^https:\/\/awesomeclaudeplugins\.com\//
 
-describe('CATALOG_BACKEND=sqlite full UI integration tests', () => {
-  const originalBackend = process.env.CATALOG_BACKEND
-
+describe('SQLite Catalog full UI integration tests', () => {
   beforeAll(async () => {
-    process.env.CATALOG_BACKEND = 'sqlite'
     const dbPath = join(process.cwd(), 'src/data/catalog.sqlite')
     if (!existsSync(dbPath)) {
       const { prepareCatalog } = await import('../../scripts/prepare-catalog.mjs')
@@ -36,20 +32,8 @@ describe('CATALOG_BACKEND=sqlite full UI integration tests', () => {
     try {
       sqliteCloseCatalog()
     } finally {
-      try {
-        closeMarkdownPathDatabase()
-      } finally {
-        if (originalBackend !== undefined) {
-          process.env.CATALOG_BACKEND = originalBackend
-        } else {
-          delete process.env.CATALOG_BACKEND
-        }
-      }
+      closeMarkdownPathDatabase()
     }
-  })
-
-  it('verifies active backend is sqlite', () => {
-    expect(getCatalogBackend()).toBe('sqlite')
   })
 
   it('returns canonical catalog count from SQLite without loading legacy array', () => {
@@ -76,7 +60,7 @@ describe('CATALOG_BACKEND=sqlite full UI integration tests', () => {
     expect(response.status).toBe(200)
     const json = await response.json()
     expect(json.sha256).toMatch(SHA256_HEX_REGEX)
-    expect(json.sha256).toBe(sqliteGetCatalogVersionHash())
+    expect(json.sha256).toBe(getSqliteReader().getCatalogMetadata().catalog_fingerprint)
   })
 
   it('serves /feed.json route using SQLite catalog summary', async () => {

@@ -19,6 +19,10 @@ import { pipeline } from 'node:stream/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { buildPublicCatalog, GENERATOR_VERSION, SCHEMA_VERSION } from '@awesome-claude-plugins/catalog-snapshot/build'
 import { calculateCatalogFingerprint } from '@awesome-claude-plugins/catalog-snapshot/fingerprint'
+import {
+  findReleasePointerMismatch,
+  validateReleasePointer as validateReleasePointerForSchema,
+} from '@awesome-claude-plugins/catalog-snapshot/releasePointer'
 import { openSqliteDatabase } from '@awesome-claude-plugins/catalog-snapshot/sqliteDatabase'
 import { sqlitePragma } from '@awesome-claude-plugins/catalog-snapshot/sqlitePragma'
 
@@ -40,37 +44,8 @@ function hashFileSha256(filePath) {
   }
 }
 
-function validatePointerStrings(pointer) {
-  if (typeof pointer.snapshotId !== 'string' || !pointer.snapshotId.trim()) {
-    throw new Error('Invalid catalog release pointer: missing or invalid snapshotId')
-  }
-  if (typeof pointer.catalogFingerprint !== 'string' || !pointer.catalogFingerprint.trim()) {
-    throw new Error('Invalid catalog release pointer: missing or invalid catalogFingerprint')
-  }
-  if (typeof pointer.artifactSha256 !== 'string' || !SHA256_HEX.test(pointer.artifactSha256)) {
-    throw new Error(`Invalid catalog release pointer: invalid artifactSha256 (expected 64-char hex, got "${pointer.artifactSha256}")`)
-  }
-  if (!Number.isInteger(pointer.schemaVersion) || pointer.schemaVersion !== SCHEMA_VERSION) {
-    throw new Error(`Invalid catalog release pointer: unsupported schemaVersion ${pointer.schemaVersion} (expected ${SCHEMA_VERSION})`)
-  }
-}
-
-function validatePointerCounts(pointer) {
-  const counts = ['recordCount', 'canonicalCount', 'pluginsCount', 'statsCount']
-  for (const field of counts) {
-    if (!Number.isInteger(pointer[field]) || pointer[field] < 0) {
-      throw new Error(`Invalid catalog release pointer: missing or invalid ${field}`)
-    }
-  }
-}
-
 export function validateReleasePointer(pointer) {
-  if (!pointer || typeof pointer !== 'object' || Array.isArray(pointer)) {
-    throw new Error('Invalid catalog release pointer: expected a JSON object')
-  }
-  validatePointerStrings(pointer)
-  validatePointerCounts(pointer)
-  return pointer
+  return validateReleasePointerForSchema(pointer, SCHEMA_VERSION)
 }
 
 function verifyExistingManifest(outputPath, manifestPath, snapshotId) {
@@ -276,27 +251,20 @@ function readMetadataFromSqlite(outputPath) {
   }
 }
 
-function verifyPointerMatchesMetadata(pointer, metadataRow) {
+function verifyPointerMatchesMetadata(pointer, metadataRow, sha256) {
   if (!pointer) return
-  if (metadataRow.snapshot_id !== pointer.snapshotId) {
-    throw new Error(`Artifact snapshotId mismatch with pointer: expected ${pointer.snapshotId}, got ${metadataRow.snapshot_id}`)
+  const expected = {
+    snapshotId: metadataRow.snapshot_id,
+    catalogFingerprint: metadataRow.catalog_fingerprint,
+    artifactSha256: sha256,
+    recordCount: metadataRow.record_count,
+    canonicalCount: metadataRow.canonical_count,
+    pluginsCount: metadataRow.plugins_count,
+    statsCount: metadataRow.stats_count,
   }
-  if (metadataRow.catalog_fingerprint !== pointer.catalogFingerprint) {
-    throw new Error(
-      `Artifact catalogFingerprint mismatch with pointer: expected ${pointer.catalogFingerprint}, got ${metadataRow.catalog_fingerprint}`
-    )
-  }
-  if (metadataRow.record_count !== pointer.recordCount) {
-    throw new Error(`Artifact recordCount mismatch with pointer: expected ${pointer.recordCount}, got ${metadataRow.record_count}`)
-  }
-  if (metadataRow.canonical_count !== pointer.canonicalCount) {
-    throw new Error(`Artifact canonicalCount mismatch with pointer: expected ${pointer.canonicalCount}, got ${metadataRow.canonical_count}`)
-  }
-  if (metadataRow.plugins_count !== pointer.pluginsCount) {
-    throw new Error(`Artifact pluginsCount mismatch with pointer: expected ${pointer.pluginsCount}, got ${metadataRow.plugins_count}`)
-  }
-  if (metadataRow.stats_count !== pointer.statsCount) {
-    throw new Error(`Artifact statsCount mismatch with pointer: expected ${pointer.statsCount}, got ${metadataRow.stats_count}`)
+  const mismatch = findReleasePointerMismatch(pointer, expected)
+  if (mismatch) {
+    throw new Error(`Artifact ${mismatch} mismatch with pointer: expected ${pointer[mismatch]}, got ${expected[mismatch]}`)
   }
 }
 
@@ -310,7 +278,7 @@ export function verifySqliteArtifact(outputPath, manifestPath, pointer, { writeM
   }
 
   const metadataRow = readMetadataFromSqlite(outputPath)
-  verifyPointerMatchesMetadata(pointer, metadataRow)
+  verifyPointerMatchesMetadata(pointer, metadataRow, sha256)
 
   const manifest = {
     schemaVersion: metadataRow.schema_version,

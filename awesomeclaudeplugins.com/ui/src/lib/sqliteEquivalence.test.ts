@@ -2,9 +2,10 @@
 
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
 import type { Repo } from '../schemas/repo.schema.ts'
-import { type CatalogRepo, compareCatalogRepos, findCatalogRepo, searchCatalogRepos } from './catalog.ts'
+import { compareCatalogRepos } from '../test/catalogReference.ts'
+import { type CatalogRepo, findCatalogRepo, searchCatalogRepos } from './catalog.ts'
 import { closeMarkdownPathDatabase, isRepoPageEndingInMd } from './markdownPaths.ts'
-import { getSqliteReader, sqliteCloseCatalog, sqliteGetCatalogMetadata } from './sqliteCatalogStore.ts'
+import { getSqliteReader, sqliteCloseCatalog } from './sqliteCatalogStore.ts'
 
 const WHITESPACE_REGEX = /\s+/
 
@@ -99,7 +100,7 @@ describe('SQLite catalog migration regression and equivalence gate', () => {
       const ref = referenceSearch(allRecords, query, sort, page, pageSize)
 
       if (query === '') {
-        const metadata = sqliteGetCatalogMetadata()
+        const metadata = reader.getCatalogMetadata()
         expect(sqliteFull.total).toBe(metadata.canonical_count)
         expect(sqliteFull.pluginsCount).toBe(metadata.plugins_count)
         expect(sqliteFull.hasMore).toBe((page + 1) * pageSize < metadata.canonical_count)

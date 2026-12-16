@@ -37,6 +37,18 @@ const fixtureRepos = [
             : `description for plugin ${i + 1}`,
     })),
   },
+  {
+    id: 999_003,
+    owner: 'catalog-fixture',
+    repo_name: 'legacy-plugin-toolkit',
+    description: 'Repository with legacy metadata',
+    stargazers_count: 7,
+    forks_count: 1,
+    subscribers_count: 1,
+    plugins_count: 1,
+    plugin_summaries: [{ name: '  legacy-projection-tool  ', description: '  A legacy plugin  ' }],
+    plugin_name: '  ignored-fallback  ',
+  },
   ...Array.from({ length: 24 }, (_, i) => ({
     id: 999_100 + i,
     html_url: `https://github.com/cache-fixture/cache-entry-${i}`,
@@ -82,7 +94,7 @@ try {
 process.env.CATALOG_SQLITE_PATH = fixtureDbPath
 process.env.CATALOG_MANIFEST_PATH = fixtureManifestPath
 
-import { sqliteCloseCatalog } from '../../../lib/sqliteCatalogStore.ts'
+import { getSqliteReader, sqliteCloseCatalog } from '../../../lib/sqliteCatalogStore.ts'
 
 afterAll(() => {
   try {
@@ -96,7 +108,7 @@ afterAll(() => {
   }
 })
 
-import { searchCatalogRepos } from '../../../lib/catalog.ts'
+import { findCatalogRepo, searchCatalogRepos } from '../../../lib/catalog.ts'
 import { GET } from './route.ts'
 
 type Plugin = { description?: string; name?: string }
@@ -127,6 +139,25 @@ function serverSearch(query: string): CatalogPayload {
 }
 
 describe('/api/catalog plugin metadata search', () => {
+  it('projects the same legacy summaries for paged and point reads', async () => {
+    const path = 'catalog-fixture/legacy-plugin-toolkit'
+    const raw = getSqliteReader().getRepoByPath(path)
+    expect(raw).toBeDefined()
+    expect(raw?.plugins).toBeUndefined()
+
+    const full = await apiSearch('legacy projection tool')
+    const detail = findCatalogRepo(path)
+    if (!detail) throw new Error('Expected the matching Repository in the Catalog Snapshot')
+    expect(full.repos).toEqual([detail])
+    expect(full.repos[0]?.plugins).toEqual([{ name: 'legacy-projection-tool', description: 'A legacy plugin' }])
+
+    const cards = await apiSearch('legacy projection tool', 'cards')
+    expect(cards.repos[0]?.id).toBe(999_003)
+    for (const field of ['plugins', 'plugin_summaries', 'plugin_name', 'plugin_description']) {
+      expect(cards.repos[0]).not.toHaveProperty(field)
+    }
+  })
+
   it('does not load plugin details for card-only API responses', async () => {
     const cards = await apiSearch('zerogravityplugin', 'cards')
     expect(cards.total).toBe(1)

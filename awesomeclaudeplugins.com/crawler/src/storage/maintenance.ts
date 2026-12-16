@@ -1,5 +1,6 @@
 import type { Database } from 'bun:sqlite'
 import { sqlitePragma } from '@awesome-claude-plugins/catalog-snapshot/sqlitePragma'
+import { deleteRunReport } from './runReports.js'
 
 export const RUN_DIAGNOSTIC_RETENTION_DAYS = 90
 
@@ -45,7 +46,7 @@ export function runMaintenance(db: Database, now: Date = new Date(), retentionDa
   const detachStats = db.prepare('UPDATE stats SET run_id = NULL WHERE run_id = ?')
   const deleteErrors = db.prepare('DELETE FROM run_errors WHERE run_id = ?')
   const deleteCandidates = db.prepare('DELETE FROM discovery_candidates WHERE run_id = ?')
-  const deleteSettings = db.prepare('DELETE FROM settings WHERE key IN (?, ?, ?, ?)')
+  const deleteSettings = db.prepare('DELETE FROM settings WHERE key IN (?, ?, ?)')
   const deleteRun = db.prepare('DELETE FROM runs WHERE run_id = ?')
 
   const counts = db
@@ -60,8 +61,8 @@ export function runMaintenance(db: Database, now: Date = new Date(), retentionDa
         statsDetached += detachStats.run(runId).changes
         errorsDeleted += deleteErrors.run(runId).changes
         deleteCandidates.run(runId)
+        settingsDeleted += deleteRunReport(db, runId)
         settingsDeleted += deleteSettings.run(
-          `run_report_${runId}`,
           `run_rate_metrics_${runId}`,
           `schedule_alert_active_run_${runId}`,
           `schedule_alert_publication_locked_${runId}`,
