@@ -1,6 +1,5 @@
-import { CATALOG_PAGE_SIZE } from './catalogPagination.ts'
+import { catalogApiContract } from './catalogApi.ts'
 import { BASE_URL } from './constants.ts'
-import { sortOptionValues } from './sortOptions.ts'
 
 /** RFC 9727 §4.2: the linkset SHOULD declare this profile to signal conformance. */
 export const API_CATALOG_PROFILE_URI = 'https://www.rfc-editor.org/info/rfc9727'
@@ -14,15 +13,6 @@ export interface ApiCatalogLink {
   title: string
 }
 
-export interface CatalogApiContract {
-  defaultPageSize: number
-  maxPageSize: number
-  maxQueryLength: number
-  requestsPerMinute: number
-  responseFields: readonly string[]
-  sortOptions: readonly string[]
-}
-
 /**
  * Single source of truth for the machine-readable surface: `/.well-known/api-catalog` serializes
  * these as a linkset, and both agent documents (`/llms.txt`, `/SKILL.md`) render from them.
@@ -30,7 +20,7 @@ export interface CatalogApiContract {
 export const apiCatalogLinks: readonly ApiCatalogLink[] = [
   {
     rel: 'item',
-    href: `${BASE_URL}/api/catalog`,
+    href: `${BASE_URL}${catalogApiContract.path}`,
     type: 'application/json',
     title: 'Paged catalog search over every indexed repository',
   },
@@ -90,16 +80,6 @@ export const apiCatalogLinks: readonly ApiCatalogLink[] = [
   },
 ]
 
-/** Mirrors the limits enforced in `src/app/api/catalog/route.ts`, which its contract tests pin. */
-export const catalogApiContract: CatalogApiContract = {
-  defaultPageSize: CATALOG_PAGE_SIZE,
-  maxPageSize: 100,
-  maxQueryLength: 32,
-  requestsPerMinute: 100,
-  responseFields: ['repos', 'total', 'hasMore', 'pluginsCount'],
-  sortOptions: sortOptionValues,
-}
-
 export function buildApiCatalogLinkset(): { linkset: Record<string, unknown>[] } {
   const grouped = new Map<string, { href: string; type: string; title: string }[]>()
 
@@ -121,9 +101,9 @@ export function renderCatalogResourceLinks(): string {
 export function renderCatalogApiContract(): string {
   const contract = catalogApiContract
 
-  return `- \`GET ${BASE_URL}/api/catalog\` returns one page of repositories as \`application/json\`.
+  return `- \`GET ${BASE_URL}${contract.path}\` returns one page of repositories as \`application/json\`.
 - Query parameters: \`q\` (free text, matched fuzzily and truncated to ${contract.maxQueryLength} characters), \`sort\` (${contract.sortOptions.join(' | ')}), \`page\` (zero-based), \`pageSize\` (1-${contract.maxPageSize}, default ${contract.defaultPageSize}).
 - Response fields: ${contract.responseFields.map((field) => `\`${field}\``).join(', ')} — \`repos\` is the page, \`total\` the number of matches, \`hasMore\` whether a next page exists and \`pluginsCount\` the plugins reported across all matches. Repository records in \`repos\` include available plugin names and descriptions (\`plugins\`) when present in the catalog.
-- Errors: \`400\` with \`{ "message": "Invalid pagination parameters" }\` for out-of-range \`page\` or \`pageSize\`, \`429\` with \`Retry-After\` beyond ${contract.requestsPerMinute} requests per minute.
+- Errors: \`400\` with \`{ "message": "${contract.invalidPagination}" }\` for out-of-range \`page\` or \`pageSize\`, \`429\` with \`Retry-After\` beyond ${contract.requestsPerMinute} requests per minute.
 - Unknown \`sort\` values fall back to the default order instead of failing, and a request that is valid but matches nothing returns an empty \`repos\` array with \`total: 0\`.`
 }
