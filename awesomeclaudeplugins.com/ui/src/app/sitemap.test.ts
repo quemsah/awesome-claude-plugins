@@ -1,17 +1,15 @@
 /** biome-ignore-all lint/style/useNamingConvention: external catalog fields */
 import { describe, expect, it } from 'bun:test'
-import { getCatalogLastModified, getIndexableCatalogRepos, getRepoCanonicalPath } from '../lib/catalog.ts'
+import { getCatalogLastModified } from '../lib/catalog.ts'
 import { BASE_URL } from '../lib/constants.ts'
-import {
-  buildSitemapEntries,
-  getRepoSitemapLastModified,
-  getSitemapShard,
-  getSitemapShardCount,
-  SITEMAP_SHARD_SIZE,
-} from '../lib/sitemap.ts'
+import { getRepoCanonicalPath } from '../lib/repositoryIdentity.ts'
+import { getSitemapEntryCount, getSitemapShard, getSitemapShardCount, SITEMAP_SHARD_SIZE } from '../lib/sitemap.ts'
+import { getCanonicalCatalogRepos } from '../test/catalogReference.ts'
 
-const entries = buildSitemapEntries()
+const shards = Array.from({ length: getSitemapShardCount() }, (_, id) => getSitemapShard(id))
+const entries = shards.flat()
 const urls = entries.map((entry) => entry.url)
+const indexable = getCanonicalCatalogRepos().filter((repo) => repo.plugins_count !== null)
 const BROWSE_PREFIX = `${BASE_URL}/browse/`
 
 describe('sitemap', () => {
@@ -20,7 +18,7 @@ describe('sitemap', () => {
   })
 
   it('orders repository urls by stars descending', () => {
-    const expectedRepoUrls = [...getIndexableCatalogRepos()]
+    const expectedRepoUrls = [...indexable]
       .sort(
         (left, right) =>
           (right.stargazers_count ?? 0) - (left.stargazers_count ?? 0) ||
@@ -35,25 +33,21 @@ describe('sitemap', () => {
   it('uses each repository catalog timestamp for lastmod', () => {
     const catalogTimestamp = getCatalogLastModified().getTime()
     const timestampByUrl = new Map(entries.map((entry) => [entry.url, entry.lastModified ? new Date(entry.lastModified).getTime() : null]))
-    const datedRepo = getIndexableCatalogRepos().find((repo) => repo.catalog_updated_at)
-    const legacyRepo = getIndexableCatalogRepos().find((repo) => !repo.catalog_updated_at)
+    const datedRepo = indexable.find((repo) => repo.catalog_updated_at)
+    const legacyRepo = indexable.find((repo) => !repo.catalog_updated_at)
 
-    expect(getIndexableCatalogRepos().length).toBeGreaterThan(0)
-    if (datedRepo) {
-      expect(timestampByUrl.get(`${BASE_URL}/${getRepoCanonicalPath(datedRepo)}`)).toBe(
-        new Date(datedRepo.catalog_updated_at as string).getTime()
-      )
-    }
-    if (legacyRepo) {
-      expect(timestampByUrl.get(`${BASE_URL}/${getRepoCanonicalPath(legacyRepo)}`)).toBe(catalogTimestamp)
-    }
-    expect(getRepoSitemapLastModified({ catalog_updated_at: '2025-02-03T04:05:06.789Z' })).toEqual(new Date('2025-02-03T04:05:06.789Z'))
+    if (!(datedRepo?.catalog_updated_at && legacyRepo)) throw new Error('Expected both dated and undated catalog records')
+    expect(timestampByUrl.get(`${BASE_URL}/${getRepoCanonicalPath(datedRepo)}`)).toBe(new Date(datedRepo.catalog_updated_at).getTime())
+    expect(timestampByUrl.get(`${BASE_URL}/${getRepoCanonicalPath(legacyRepo)}`)).toBe(catalogTimestamp)
   })
 
   it('splits the full sitemap into bounded shards without dropping urls', () => {
-    const shards = Array.from({ length: getSitemapShardCount() }, (_, id) => getSitemapShard(id))
-
     expect(shards.every((shard) => shard.length <= SITEMAP_SHARD_SIZE)).toBe(true)
-    expect(shards.flat().map((entry) => entry.url)).toEqual(urls)
+    expect(entries).toHaveLength(getSitemapEntryCount())
+    expect(new Set(urls).size).toBe(entries.length)
+    expect(urls.slice(0, 4)).toEqual([`${BASE_URL}/`, `${BASE_URL}/stats`, `${BASE_URL}/about`, `${BASE_URL}/privacy`])
+    for (const id of [-1, 0.5, Number.MAX_SAFE_INTEGER]) {
+      expect(getSitemapShard(id)).toEqual([])
+    }
   })
 })

@@ -2,9 +2,10 @@ import assert from 'node:assert/strict'
 import { writeFileSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
 import { parseArgs } from 'node:util'
-import { getCanonicalCatalogRepos, searchCatalogRepos } from '../src/lib/catalog.ts'
+import { searchCatalogRepos } from '../src/lib/catalog.ts'
 import { normalizeSearchQuery } from '../src/lib/searchQuery.ts'
 import { sortOptionValues } from '../src/lib/sortOptions.ts'
+import { getCanonicalCatalogRepos } from '../src/test/catalogReference.ts'
 
 // Run from ui with Bun: bun scripts/benchmark-catalog-search.mjs --url http://127.0.0.1:3001 --out .local/search-proof.json
 // No result cache is involved. HTTP requests use separate simulated clients to respect the per-client rate limit.

@@ -1,10 +1,9 @@
-import { afterAll, vi } from 'bun:test'
+import { afterAll } from 'bun:test'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { SnapshotInput } from '@awesome-claude-plugins/catalog-snapshot'
 import { buildPublicCatalog } from '@awesome-claude-plugins/catalog-snapshot/build'
-import type { Repo } from '../schemas/repo.schema.ts'
 import fixtureRepos from './fixtures/repos.json' with { type: 'json' }
 
 const fixtureDirectory = mkdtempSync(join(tmpdir(), 'bun-test-catalog-fixture-'))
@@ -58,15 +57,3 @@ try {
   cleanupFixtureFiles()
   throw error
 }
-
-vi.mock('../lib/catalogStore.ts', async () => {
-  const repos = fixtureRepos as unknown as Repo[]
-  return {
-    getCatalog: () => repos,
-    getRepoDetails: (id: number) => repos.find((r) => r.id === id) ?? null,
-    hydrateCatalogRepo: <T extends { id: number }>(repo: T): T => {
-      const found = repos.find((r) => r.id === repo.id)
-      return (found ? { ...repo, ...found } : repo) as T
-    },
-  }
-})

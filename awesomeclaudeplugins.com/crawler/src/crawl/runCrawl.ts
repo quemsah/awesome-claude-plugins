@@ -1,12 +1,6 @@
 import type { Database } from 'bun:sqlite'
 import { GitHubFatalError, type GitHubReader, GitHubTemporaryError } from '../github/client.js'
-import { repositorySearchQueries } from '../github/repositorySearchQueries.js'
-import { discoverySearchFamilies } from '../github/searchFamilies.js'
-import type { SizeRange } from '../github/sizeRanges.js'
-import type { Log } from '../logging.js'
 import { ShutdownError, throwIfShutdown } from '../shutdown.js'
-import { codeSearchFamilyOverlap, discoveryYield } from '../storage/discoveryCandidates.js'
-import { listReadyRepositoryIdentities } from '../storage/repositories.js'
 import {
   beginRun,
   completeRun,
@@ -20,8 +14,7 @@ import {
   startRunPhase,
   terminateRun,
 } from '../storage/runs.js'
-import { type CodeDiscoveryMetrics, type DiscoverySummary, discover } from './discover.js'
-import { discoverRepositories } from './discoverRepositories.js'
+import { type CrawlDiscoverySummary, type DiscoveryOptions, prepareDiscovery } from './discovery.js'
 import {
   type EnrichmentCounts,
   enrichRepositories,
@@ -30,46 +23,14 @@ import {
 } from './enrich.js'
 import { type HealthCheckSummary, healthCheck } from './healthCheck.js'
 
-export type RunCrawlOptions = {
-  ranges?: readonly SizeRange[]
+export type { CrawlDiscoverySummary, DiscoverySourceSummary } from './discovery.js'
+
+export type RunCrawlOptions = DiscoveryOptions & {
   now?: () => Date
-  signal?: AbortSignal
   started?: boolean
-  repositorySearchEnabled?: boolean
-  repositorySearchMaxRequests?: number
-  reconcileExpiredGaps?: boolean
   enrichmentMaxPendingCandidates?: number
   readyRefreshMaxCandidates?: number
-  log?: Log
   onPhase?: (phase: 'discovery' | 'enrichment') => void
-}
-
-export type DiscoverySourceSummary = {
-  state: 'complete' | 'incomplete' | 'not_due'
-  pagesFetched: number
-  pagesByFamily?: CodeDiscoveryMetrics['pagesByFamily']
-  coverageByFamily?: CodeDiscoveryMetrics['coverageByFamily']
-  totalResults: number
-  queries: number
-  partitions: number
-  incompletePartitions: number
-  uniqueCandidates: number
-  newUrls: number
-  acceptedMarketplaces: number
-  acceptedStandalonePlugins: number
-  rejectedCandidates: number
-  pendingCandidates: number
-  saturatedPartitions: number
-  warnings: string[]
-}
-
-export type CrawlDiscoverySummary = DiscoverySummary & {
-  /** Post-enrichment overlap of the actual Code Search candidates, not an index-wide guarantee. */
-  codeSearchOverlap?: ReturnType<typeof codeSearchFamilyOverlap>
-  coverageScope: 'configured_query_catalog'
-  sources: Record<'code_search' | 'repo_search', DiscoverySourceSummary>
-  uniqueCandidates: number
-  uniqueCatalogAdditions: number
 }
 
 export type CrawlSummary = {
@@ -133,68 +94,6 @@ function beginCrawl(db: Database, runId: string, now: () => string): void {
   }
 }
 
-type RepositorySearchResult = Awaited<ReturnType<typeof discoverRepositories>>
-
-async function discoverOptionalRepositories(
-  db: Database,
-  reader: GitHubReader,
-  runId: string,
-  options: RunCrawlOptions,
-  heartbeat: () => void,
-  now: () => string,
-): Promise<RepositorySearchResult> {
-  const emptyRepo = {
-    state: 'not_due' as const,
-    totalResults: 0,
-    partitions: 0,
-    saturatedPartitions: 0,
-    incompleteRollingPartitions: 0,
-    warnings: [] as string[],
-    pagesFetched: 0,
-    uniqueCandidates: 0,
-    newUrls: 0,
-    existingUrls: 0,
-    completedPartitions: 0,
-    incompletePartitions: 0,
-  }
-  let repo: RepositorySearchResult = emptyRepo
-  if (options.reconcileExpiredGaps && !options.repositorySearchEnabled) throw new Error('Gap replay requires Repository Search')
-  if (options.repositorySearchEnabled) {
-    const partial: { current: RepositorySearchResult | null } = { current: null }
-    try {
-      repo = await discoverRepositories(
-        db,
-        reader,
-        runId,
-        heartbeat,
-        now,
-        options.log,
-        options.reconcileExpiredGaps,
-        (summary) => {
-          partial.current = summary
-        },
-        options.repositorySearchMaxRequests,
-      )
-    } catch (error) {
-      if (error instanceof ShutdownError || error instanceof RunNotActiveError || options.signal?.aborted) throw error
-      if (!(error instanceof GitHubFatalError || error instanceof GitHubTemporaryError)) throw error
-      options.log?.({
-        level: 'warn',
-        event: 'crawl.repository_search.optional_failure',
-        phase: 'discovery',
-        category: 'optional_source_failed',
-        runId,
-        message: 'Repository Search failed; continuing with Code Search results',
-        reason: error.message,
-      })
-      repo = partial.current
-        ? { ...partial.current, state: 'incomplete', warnings: [...new Set([...partial.current.warnings, 'optional-source-error'])] }
-        : { ...emptyRepo, state: 'incomplete', incompletePartitions: 1, warnings: ['optional-source-error'] }
-    }
-  }
-  return repo
-}
-
 async function crawlAndComplete(
   db: Database,
   reader: GitHubReader,
@@ -207,75 +106,11 @@ async function crawlAndComplete(
     if (!heartbeatRun(db, runId, now())) throw new CrawlError('run_not_active')
   }
   throwIfShutdown(options.signal)
-  const previousReady = listReadyRepositoryIdentities(db)
+  const runDiscovery = prepareDiscovery(db, reader, runId, options, heartbeat, now)
   const health = await healthCheck(db, reader, runId, heartbeat, now, options.log, options)
   startRunPhase(db, runId, 'discovery', now())
   options.onPhase?.('discovery')
-  const acceptedRepositories = () =>
-    db.prepare('SELECT id, html_url FROM repositories WHERE plugins_count > 0').all() as { id: number; html_url: string | null }[]
-  const previousAccepted = acceptedRepositories()
-  const previousAcceptedIds = new Set(previousAccepted.map(({ id }) => id))
-  const previousAcceptedUrls = new Set(previousAccepted.map(({ html_url }) => html_url?.toLowerCase()))
-  const codeMetrics = {
-    pagesFetched: 0,
-    totalResults: 0,
-    partitions: 0,
-    incompletePartitions: 0,
-    pluginSearchHits: 0,
-    pluginNonRootHits: 0,
-    pluginSaturatedPages: 0,
-  }
-  const code = await discover(db, reader, runId, options.ranges ?? [[0, 400_000]], heartbeat, now, options.log, codeMetrics)
-  const repo = await discoverOptionalRepositories(db, reader, runId, options, heartbeat, now)
-  options.log?.({
-    level: 'info',
-    event: 'crawl.standalone_discovery_coverage',
-    phase: 'discovery',
-    category: 'standalone_discovery_coverage',
-    runId,
-    message: `Standalone discovery examined ${codeMetrics.pluginSearchHits} hits, excluded ${codeMetrics.pluginNonRootHits} non-root paths, and encountered ${codeMetrics.pluginSaturatedPages} capped pages`,
-    pluginSearchHits: codeMetrics.pluginSearchHits,
-    pluginNonRootHits: codeMetrics.pluginNonRootHits,
-    pluginSaturatedPages: codeMetrics.pluginSaturatedPages,
-  })
-  const emptyYield = {
-    uniqueCandidates: 0,
-    acceptedMarketplaces: 0,
-    acceptedStandalonePlugins: 0,
-    rejectedCandidates: 0,
-    pendingCandidates: 0,
-  }
-  const discovery: CrawlDiscoverySummary = {
-    ...code,
-    coverageScope: 'configured_query_catalog',
-    uniqueCandidates: 0,
-    uniqueCatalogAdditions: 0,
-    sources: {
-      code_search: {
-        ...codeMetrics,
-        ...emptyYield,
-        state: codeMetrics.incompletePartitions ? 'incomplete' : codeMetrics.partitions ? 'complete' : 'not_due',
-        queries: discoverySearchFamilies.length,
-        newUrls: code.newUrls,
-        saturatedPartitions: code.warnings.filter(({ category }) => category === 'saturated').length,
-        warnings: [...new Set(code.warnings.map(({ category }) => category))],
-      },
-      repo_search: { ...repo, ...emptyYield, uniqueCandidates: repo.uniqueCandidates, queries: repositorySearchQueries.length },
-    },
-  }
-  options.log?.({
-    level: 'info',
-    event: 'crawl.phase_completed',
-    phase: 'discovery',
-    category: 'phase_completed',
-    runId,
-    message: `Code Search completed: ${discovery.newUrls} new, ${discovery.existingUrls} existing, ${discovery.warningCount} warnings`,
-    newRepositories: discovery.newUrls,
-    existingRepositories: discovery.existingUrls,
-    successfulRanges: discovery.successfulRanges,
-    warningCount: discovery.warningCount,
-    families: discovery.families,
-  })
+  const discovery = await runDiscovery()
   heartbeat()
   const enrichmentTotal = (db.prepare('SELECT COUNT(*) AS count FROM repositories').get() as { count: number }).count
   startRunPhase(db, runId, 'enrichment', now(), enrichmentTotal)
@@ -302,54 +137,21 @@ async function crawlAndComplete(
     ...enrichment,
   })
   heartbeat()
-  // Either discovery channel can sustain the run; Repository Search may be bounded/incomplete if it returned candidates.
-  if (discovery.successfulRanges === 0 && repo.completedPartitions === 0 && repo.uniqueCandidates === 0)
-    throw new CrawlError('no_successful_ranges')
+  if (!discovery.searchSucceeded) throw new CrawlError('no_successful_ranges')
   // An empty completed search has nothing to enrich; fail only when enrichment ran but no repository was conclusive.
   if (enrichment.conclusive === 0 && (enrichment.newIncomplete > 0 || enrichment.unchangedOnError > 0))
     throw new CrawlError('no_conclusive_enrichment')
 
-  for (const source of ['code_search', 'repo_search'] as const) Object.assign(discovery.sources[source], discoveryYield(db, runId, source))
-  discovery.uniqueCandidates = discoveryYield(db, runId).uniqueCandidates
-  discovery.codeSearchOverlap = codeSearchFamilyOverlap(db, runId, previousReady)
-  options.log?.({
-    level: 'info',
-    event: 'crawl.code_search_overlap',
-    phase: 'discovery',
-    category: 'query_family_overlap',
-    runId,
-    message: 'Observed Code Search family overlap after filtering and enrichment; exclusive results are evidence of complementary coverage',
-    codeSearchState: discovery.sources.code_search.state,
-    codeSearchWarnings: discovery.sources.code_search.warnings,
-    pagesByFamily: discovery.sources.code_search.pagesByFamily,
-    coverageByFamily: discovery.sources.code_search.coverageByFamily,
-    families: discovery.families,
-    ...discovery.codeSearchOverlap,
-  })
-  // A canonical merge can replace the row ID; a rename without a merge retains it.
-  discovery.uniqueCatalogAdditions = acceptedRepositories().filter(
-    ({ id, html_url }) => !previousAcceptedIds.has(id) && !previousAcceptedUrls.has(html_url?.toLowerCase()),
-  ).length
-  options.log?.({
-    level: 'info',
-    event: 'crawl.discovery_yield',
-    phase: 'discovery',
-    category: 'accepted_marketplaces',
-    runId,
-    coverageScope: discovery.coverageScope,
-    sources: discovery.sources,
-    uniqueCandidates: discovery.uniqueCandidates,
-    uniqueCatalogAdditions: discovery.uniqueCatalogAdditions,
-  })
+  const discoveryReport = discovery.completeReport()
   const errors = listRunErrors(db, runId)
   const errorCategories: Record<string, number> = {}
   for (const error of errors) {
     const previousCount = Object.hasOwn(errorCategories, error.error_type) ? errorCategories[error.error_type] : undefined
     errorCategories[error.error_type] = (previousCount ?? 0) + 1
   }
-  const warningCount = errors.length + Number(repo.state === 'incomplete')
+  const warningCount = errors.length + Number(discovery.repositorySearchIncomplete)
   if (!completeRun(db, runId, now(), warningCount)) throw new CrawlError('run_not_active')
-  return { runId, status: 'completed', discovery, enrichment, healthCheck: health, warningCount, errorCategories }
+  return { runId, status: 'completed', discovery: discoveryReport, enrichment, healthCheck: health, warningCount, errorCategories }
 }
 
 function failCrawl(db: Database, runId: string, error: unknown, category: CrawlFailureCategory, now: () => string): CrawlError {

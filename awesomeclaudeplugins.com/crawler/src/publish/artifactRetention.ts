@@ -2,7 +2,7 @@ import type { Database } from 'bun:sqlite'
 import { lstatSync, readdirSync, realpathSync, rmdirSync, unlinkSync } from 'node:fs'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { Log } from '../logging.js'
-import type { ArtifactPublicationRow, CatalogReleasePointer } from './artifactPublisher.js'
+import { type ArtifactPublicationRow, type CatalogReleasePointer, matchesPublicationIdentity } from './artifactPublisher.js'
 
 export const ARTIFACT_ROOT = '/data/catalog-artifacts'
 export const RETAIN_PUBLISHED_ARTIFACTS = 3
@@ -15,9 +15,7 @@ function isConfirmed(row: ArtifactPublicationRow): boolean {
   try {
     const pointer = JSON.parse(row.release_pointer) as CatalogReleasePointer
     return (
-      pointer.snapshotId === row.snapshot_id &&
-      pointer.catalogFingerprint === row.catalog_fingerprint &&
-      pointer.artifactSha256 === row.artifact_sha256 &&
+      matchesPublicationIdentity(pointer, row) &&
       pointer.artifactUrl === row.artifact_url &&
       /^https:\/\/github\.com\/[^/]+\/[^/]+\/releases\/download\/[^/]+\/catalog\.sqlite$/.test(row.artifact_url)
     )

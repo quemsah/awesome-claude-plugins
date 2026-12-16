@@ -1,16 +1,9 @@
-import { sqliteGetCatalogMetadata } from '../../../lib/sqliteCatalogStore.ts'
+import { getCatalogVersion } from '../../../lib/catalog.ts'
 
 export const dynamic = 'force-static'
 
 export function GET() {
-  const metadata = sqliteGetCatalogMetadata()
-  return new Response(
-    JSON.stringify({
-      sha256: metadata.catalog_fingerprint,
-      snapshotId: metadata.snapshot_id,
-    }),
-    {
-      headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
-    }
-  )
+  return new Response(JSON.stringify(getCatalogVersion()), {
+    headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
+  })
 }

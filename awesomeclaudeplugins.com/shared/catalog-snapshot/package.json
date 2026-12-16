@@ -20,6 +20,10 @@
       "types": "./src/fingerprint.d.ts",
       "import": "./src/fingerprint.js"
     },
+    "./releasePointer": {
+      "types": "./src/releasePointer.d.ts",
+      "import": "./src/releasePointer.js"
+    },
     "./sqlitePragma": {
       "types": "./src/sqlitePragma.d.ts",
       "import": "./src/sqlitePragma.js"

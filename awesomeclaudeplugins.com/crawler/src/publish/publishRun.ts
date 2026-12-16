@@ -31,6 +31,7 @@ import {
   getArtifactPublication,
   markArtifactFailed,
   markArtifactUploaded,
+  matchesPublicationIdentity,
   prepareArtifactPublication,
   writeReleasePointer,
 } from './artifactPublisher.js'
@@ -438,11 +439,7 @@ function attachArtifactToDraft(
         try {
           const pointerRaw = readFileSync(paths.pointerPath, 'utf8')
           const pointer = JSON.parse(pointerRaw) as Partial<CatalogReleasePointer>
-          if (
-            pointer.snapshotId === existingPub.snapshot_id &&
-            pointer.catalogFingerprint === existingPub.catalog_fingerprint &&
-            pointer.artifactSha256 === existingPub.artifact_sha256
-          ) {
+          if (matchesPublicationIdentity(pointer, existingPub)) {
             snapshot.files.catalogReleaseJson = pointerRaw
             preserved = true
           }
@@ -492,11 +489,7 @@ function readCheckedPointerRaw(
 function validatePointerMatchesPublication(pointerRaw: string, publication: ArtifactPublicationRow): void {
   try {
     const pointer = JSON.parse(pointerRaw) as Partial<CatalogReleasePointer>
-    const matches =
-      pointer.snapshotId === publication.snapshot_id &&
-      pointer.catalogFingerprint === publication.catalog_fingerprint &&
-      pointer.artifactSha256 === publication.artifact_sha256
-    if (!matches) throw new Error('Pointer mismatch')
+    if (!matchesPublicationIdentity(pointer, publication)) throw new Error('Pointer mismatch')
   } catch {
     throw new PublicationError('snapshot_invalid', undefined, { stage: 'verify_pointer', code: 'POINTER_INVALID' })
   }
@@ -766,9 +759,7 @@ function verifyFinalPublication(
     }
     const pointer = JSON.parse(readFileSync(paths.pointerPath, 'utf8')) as Partial<CatalogReleasePointer>
     if (
-      pointer.snapshotId !== finalPublication.snapshot_id ||
-      pointer.catalogFingerprint !== finalPublication.catalog_fingerprint ||
-      pointer.artifactSha256 !== finalPublication.artifact_sha256 ||
+      !matchesPublicationIdentity(pointer, finalPublication) ||
       (finalPublication.artifact_url && pointer.artifactUrl !== finalPublication.artifact_url)
     ) {
       throw new ArtifactPublicationError('Pointer mismatch', 'POINTER_MISMATCH')
@@ -822,11 +813,7 @@ async function uploadPublicationAsset(
       pointer.sourceProvenance = `github-release:${tagName}/${assetName}`
       writeFileSync(paths.pointerPath, `${JSON.stringify(pointer, null, 2)}\n`, 'utf8')
     }
-    if (
-      pointer.snapshotId !== publication.snapshot_id ||
-      pointer.catalogFingerprint !== publication.catalog_fingerprint ||
-      pointer.artifactSha256 !== publication.artifact_sha256
-    ) {
+    if (!matchesPublicationIdentity(pointer, publication)) {
       throw new ArtifactPublicationError('Release pointer mismatch', 'POINTER_MISMATCH')
     }
     markArtifactUploaded(db, runId, now().toISOString(), {

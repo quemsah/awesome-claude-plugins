@@ -3,12 +3,12 @@
 import { describe, expect, it } from 'bun:test'
 import { GET as feedJson } from '../app/feed.json/route.ts'
 import { GET as llmsTxt } from '../app/llms.txt/route.ts'
-import { getCanonicalCatalogRepos, searchCatalogRepos } from './catalog.ts'
+import { searchCatalogRepos } from './catalog.ts'
 import { getCatalogSummary } from './llmsText.ts'
 
 describe('catalog totals the machine surfaces publish', () => {
   it('deduplicates repository paths case-insensitively even when given raw-style records', () => {
-    const repo = getCanonicalCatalogRepos()[0]
+    const repo = searchCatalogRepos('', 'stars-desc', 0, 1).repos[0]
     if (!(repo?.owner && repo.repo_name)) {
       throw new Error('Expected the canonical catalog to contain a repository')
     }

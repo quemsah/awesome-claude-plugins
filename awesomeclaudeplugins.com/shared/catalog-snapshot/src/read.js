@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs'
+import { withPluginSummaries } from '@awesome-claude-plugins/catalog-contract'
 import { openSqliteDatabase } from './sqliteDatabase.js'
 import { sqlitePragma } from './sqlitePragma.js'
 import {
@@ -74,33 +75,6 @@ function toCardRecord(record) {
   delete card.plugin_name
   delete card.plugin_description
   return card
-}
-
-function formatFullRecord(record) {
-  // Match catalog.ts:formatCatalogRepo for a full API page without mutating
-  // the published record stored in SQLite.
-  const clean = (candidate) => {
-    const result = {}
-    if (typeof candidate?.name === 'string' && candidate.name.trim()) {
-      result.name = candidate.name.trim()
-    }
-    if (typeof candidate?.description === 'string' && candidate.description.trim()) {
-      result.description = candidate.description.trim()
-    }
-    return Object.keys(result).length > 0 ? result : null
-  }
-  let summaries
-  if (Array.isArray(record.plugins) && record.plugins.length > 0) {
-    summaries = record.plugins.map(clean).filter(Boolean)
-  }
-  if (!summaries?.length && Array.isArray(record.plugin_summaries) && record.plugin_summaries.length > 0) {
-    summaries = record.plugin_summaries.map(clean).filter(Boolean)
-  }
-  if (!summaries?.length && (typeof record.plugin_name === 'string' || typeof record.plugin_description === 'string')) {
-    const standalone = clean({ name: record.plugin_name, description: record.plugin_description })
-    summaries = standalone ? [standalone] : []
-  }
-  return summaries?.length ? { ...record, plugins: summaries } : record
 }
 
 function openDatabase(path) {
@@ -334,7 +308,7 @@ export function openPublicCatalog(path, expected = {}) {
       if (view === 'cards') {
         items = items.map(toCardRecord)
       } else {
-        items = items.map(formatFullRecord)
+        items = items.map(withPluginSummaries)
       }
 
       const total = metadata.canonical_count
@@ -401,7 +375,7 @@ export function openPublicCatalog(path, expected = {}) {
         matches = rows.map((row) => {
           const item = JSON.parse(row.record_json)
           return {
-            item: view === 'cards' ? toCardRecord(item) : formatFullRecord(item),
+            item: view === 'cards' ? toCardRecord(item) : withPluginSummaries(item),
             score: row.score,
           }
         })

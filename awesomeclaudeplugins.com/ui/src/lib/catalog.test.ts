@@ -1,7 +1,8 @@
 /** biome-ignore-all lint/style/useNamingConvention: Test assertion mirrors catalog field names. */
 
 import { describe, expect, it } from 'bun:test'
-import { type CatalogRepo, compareCatalogRepos, formatCatalogRepo, getCanonicalCatalogRepos, searchCatalogRepos } from './catalog.ts'
+import { compareCatalogRepos, getCanonicalCatalogRepos } from '../test/catalogReference.ts'
+import { type CatalogRepo, searchCatalogRepos } from './catalog.ts'
 import { createCatalogSearchIndex } from './fuzzySearch.ts'
 import { isArchivedRepo } from './repoMetadata.ts'
 
@@ -23,7 +24,7 @@ function pluginSignal(repo: CatalogRepo) {
 
 describe('searchCatalogRepos', () => {
   it('uses the small catalog fixture in unit tests', () => {
-    const repos = getCanonicalCatalogRepos()
+    const repos = searchCatalogRepos('', 'stars-desc', 0, 100).repos
 
     expect(repos.length).toBeLessThan(100)
     expect(repos).toEqual(expect.arrayContaining([expect.objectContaining({ owner: 'ykdojo', repo_name: 'claude-code-tips' })]))
@@ -113,75 +114,6 @@ describe('searchCatalogRepos', () => {
   })
 })
 
-describe('formatCatalogRepo', () => {
-  it('formats plugin names and descriptions when plugins array is provided', () => {
-    const rawRepo: CatalogRepo = {
-      id: 999,
-      owner: 'example',
-      repo_name: 'repo',
-      description: 'Test repository',
-      stargazers_count: 10,
-      forks_count: 2,
-      subscribers_count: 1,
-      plugins_count: 1,
-      plugins: [{ name: 'my-plugin', description: 'Plugin description' }],
-    }
-
-    const formatted = formatCatalogRepo(rawRepo)
-    expect(formatted.plugins).toEqual([{ name: 'my-plugin', description: 'Plugin description' }])
-  })
-
-  it('normalizes single plugin metadata fields into plugins array', () => {
-    const rawRepo: CatalogRepo = {
-      id: 999,
-      owner: 'example',
-      repo_name: 'repo',
-      description: 'Test repository',
-      stargazers_count: 10,
-      forks_count: 2,
-      subscribers_count: 1,
-      plugins_count: 1,
-      plugin_name: 'single-plugin',
-      plugin_description: 'Single description',
-    }
-
-    const formatted = formatCatalogRepo(rawRepo)
-    expect(formatted.plugins).toEqual([{ name: 'single-plugin', description: 'Single description' }])
-  })
-
-  it('leaves repos without plugin metadata unchanged without adding empty plugins', () => {
-    const rawRepo: CatalogRepo = {
-      id: 999,
-      owner: 'example',
-      repo_name: 'repo',
-      description: 'Test repository',
-      stargazers_count: 10,
-      forks_count: 2,
-      subscribers_count: 1,
-      plugins_count: null,
-    }
-
-    const formatted = formatCatalogRepo(rawRepo)
-    expect(formatted.plugins).toBeUndefined()
-  })
-
-  it('never guesses a missing license, but preserves an explicitly provided license state', () => {
-    const repo: CatalogRepo = {
-      id: 999,
-      owner: 'example',
-      repo_name: 'repo',
-      description: 'No license information collected yet',
-      stargazers_count: 1,
-      forks_count: 0,
-      subscribers_count: 0,
-      plugins_count: null,
-    }
-    expect(formatCatalogRepo(repo)).not.toHaveProperty('license')
-    expect(formatCatalogRepo({ ...repo, license: null })).toHaveProperty('license', null)
-    expect(formatCatalogRepo({ ...repo, license: 'MIT' })).toHaveProperty('license', 'MIT')
-  })
-})
-
 describe('archived-aware sorting', () => {
   it('recognizes archived repositories from either source', () => {
     const repo = { description: '[Archived] retired', archived: null } as CatalogRepo
@@ -225,7 +157,7 @@ describe('metadata sorting on representative records', () => {
   })
 })
 
-describe('legacy plugin metadata and ordering fallbacks', () => {
+describe('ordering fallbacks', () => {
   const base: CatalogRepo = {
     id: 1000,
     owner: 'demo',
@@ -236,25 +168,6 @@ describe('legacy plugin metadata and ordering fallbacks', () => {
     subscribers_count: 0,
     plugins_count: 1,
   }
-
-  it('normalizes legacy summaries when current plugin metadata is empty', () => {
-    const legacy = {
-      ...base,
-      plugins: [{ name: ' ' }],
-      plugin_summaries: [null, 42, { name: '  plugin  ', description: '  summary  ' }, { name: ' ' }],
-    }
-    expect(formatCatalogRepo(legacy as unknown as CatalogRepo).plugins).toEqual([{ name: 'plugin', description: 'summary' }])
-  })
-
-  it('prefers useful current plugin metadata over legacy summaries', () => {
-    const current = { ...base, plugins: [{ name: ' current ', description: ' ' }], plugin_summaries: [{ name: 'legacy' }] }
-    expect(formatCatalogRepo(current).plugins).toEqual([{ name: 'current' }])
-  })
-
-  it('falls back to a single legacy plugin after discarding empty summaries', () => {
-    const legacy = { ...base, plugin_summaries: [{ name: ' ' }], plugin_description: ' useful description ' }
-    expect(formatCatalogRepo(legacy).plugins).toEqual([{ description: 'useful description' }])
-  })
 
   it('orders by forks, weighted plugin count, and description when stars tie', () => {
     expect(compareCatalogRepos(base, { ...base, forks_count: 3 }, 'forks-desc')).toBeGreaterThan(0)

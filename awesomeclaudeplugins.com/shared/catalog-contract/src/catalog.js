@@ -86,3 +86,37 @@ export const PublishedRepoSchema = z
   .strict()
 
 export const PublishedReposArraySchema = z.array(PublishedRepoSchema)
+
+function cleanPluginSummary(candidate) {
+  if (typeof candidate !== 'object' || candidate === null) return undefined
+
+  const name = typeof candidate.name === 'string' ? candidate.name.trim() : ''
+  const description = typeof candidate.description === 'string' ? candidate.description.trim() : ''
+  if (!name && !description) return undefined
+
+  return {
+    ...(name ? { name } : {}),
+    ...(description ? { description } : {}),
+  }
+}
+
+function cleanPluginList(list) {
+  if (!Array.isArray(list)) return undefined
+  const summaries = list.map(cleanPluginSummary).filter(Boolean)
+  return summaries.length ? summaries : undefined
+}
+
+/** Use the first source with usable summaries, including the two legacy record shapes. */
+export function extractPluginSummaries(repo) {
+  const summaries = cleanPluginList(repo.plugins) ?? cleanPluginList(repo.plugin_summaries)
+  if (summaries) return summaries
+
+  const standalone = cleanPluginSummary({ name: repo.plugin_name, description: repo.plugin_description })
+  return standalone ? [standalone] : undefined
+}
+
+/** Project a full Repository read without altering its published record. */
+export function withPluginSummaries(repo) {
+  const plugins = extractPluginSummaries(repo)
+  return plugins ? { ...repo, plugins } : repo
+}

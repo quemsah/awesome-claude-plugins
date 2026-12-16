@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 import { BASE_URL } from '../lib/constants.ts'
-import { buildSitemapEntries, getSitemapShardCount, SITEMAP_SHARD_SIZE } from '../lib/sitemap.ts'
+import { getSitemapShardCount, getSitemapShard as readSitemapShard, SITEMAP_SHARD_SIZE } from '../lib/sitemap.ts'
 import { GET as getSitemapShard } from './sitemap/[id]/route.ts'
 import { GET as getSitemapIndex } from './sitemap.xml/route.ts'
 
@@ -40,7 +40,8 @@ describe('sitemap routes', () => {
       shardUrls.push(...urls)
     }
 
-    expect(shardUrls).toEqual(buildSitemapEntries().map((entry) => entry.url))
+    const expectedEntries = Array.from({ length: getSitemapShardCount() }, (_, id) => readSitemapShard(id)).flat()
+    expect(shardUrls).toEqual(expectedEntries.map((entry) => entry.url))
     expect(shardUrls.some((url) => new URL(url).pathname.startsWith('/browse/'))).toBe(false)
   })
 

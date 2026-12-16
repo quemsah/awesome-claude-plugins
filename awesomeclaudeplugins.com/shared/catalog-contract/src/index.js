@@ -1,4 +1,12 @@
-export { PluginSummarySchema, PublishedRepoSchema, PublishedReposArraySchema, RepoSchema, ReposArraySchema } from './catalog.js'
+export {
+  extractPluginSummaries,
+  PluginSummarySchema,
+  PublishedRepoSchema,
+  PublishedReposArraySchema,
+  RepoSchema,
+  ReposArraySchema,
+  withPluginSummaries,
+} from './catalog.js'
 export {
   encodeGitHubPath,
   GITHUB_SEGMENT_PATTERN,

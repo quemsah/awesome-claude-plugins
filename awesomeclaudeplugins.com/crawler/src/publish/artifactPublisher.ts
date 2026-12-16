@@ -3,6 +3,11 @@ import { createHash } from 'node:crypto'
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { openPublicCatalog, type SnapshotManifest } from '@awesome-claude-plugins/catalog-snapshot'
+import {
+  type CatalogReleasePointer,
+  createReleasePointer,
+  findReleasePointerMismatch,
+} from '@awesome-claude-plugins/catalog-snapshot/releasePointer'
 import { type BuildPublicCatalogOptions, buildPublicCatalogFromCrawler } from '../output/publicCatalog.js'
 import { getRun } from '../storage/runs.js'
 
@@ -21,23 +26,7 @@ export interface ArtifactPublicationRow {
   release_pointer?: string | null
 }
 
-export interface CatalogReleasePointer {
-  snapshotId: string
-  catalogFingerprint: string
-  artifactSha256: string
-  canonicalCount: number
-  pluginsCount: number
-  statsCount: number
-  recordCount: number
-  schemaVersion: number
-  generatorVersion: string
-  createdAt: string
-  artifactUrl?: string
-  releaseId?: number
-  assetId?: number
-  byteSize?: number
-  sourceProvenance?: string
-}
+export type { CatalogReleasePointer } from '@awesome-claude-plugins/catalog-snapshot/releasePointer'
 
 export class ArtifactPublicationError extends Error {
   constructor(
@@ -50,17 +39,19 @@ export class ArtifactPublicationError extends Error {
 }
 
 export function verifyReleasePointer(pointer: CatalogReleasePointer, manifest: SnapshotManifest): void {
-  if (
-    pointer.snapshotId !== manifest.snapshotId ||
-    pointer.artifactSha256 !== manifest.artifactSha256 ||
-    pointer.catalogFingerprint !== manifest.catalogFingerprint ||
-    pointer.recordCount !== manifest.recordCount ||
-    pointer.canonicalCount !== manifest.canonicalCount ||
-    pointer.pluginsCount !== manifest.pluginsCount ||
-    pointer.statsCount !== manifest.statsCount
-  ) {
+  if (findReleasePointerMismatch(pointer, manifest)) {
     throw new ArtifactPublicationError('Release pointer disagrees with manifest metadata', 'POINTER_MISMATCH')
   }
+}
+
+export function matchesPublicationIdentity(pointer: Partial<CatalogReleasePointer>, publication: ArtifactPublicationRow): boolean {
+  return (
+    findReleasePointerMismatch(pointer, {
+      snapshotId: publication.snapshot_id,
+      catalogFingerprint: publication.catalog_fingerprint,
+      artifactSha256: publication.artifact_sha256,
+    }) === undefined
+  )
 }
 
 export function getArtifactPublication(db: Database, runId: string): ArtifactPublicationRow | null {
@@ -214,19 +205,7 @@ function registerNewPublication(
     verifyDraftStatsMatch(options.outputPath, options.draftStats)
   }
 
-  const initialPointer: CatalogReleasePointer = {
-    snapshotId: manifest.snapshotId,
-    catalogFingerprint: manifest.catalogFingerprint,
-    artifactSha256: manifest.artifactSha256,
-    canonicalCount: manifest.canonicalCount,
-    pluginsCount: manifest.pluginsCount,
-    statsCount: manifest.statsCount,
-    recordCount: manifest.recordCount,
-    schemaVersion: manifest.schemaVersion,
-    generatorVersion: manifest.generatorVersion,
-    createdAt: manifest.createdAt,
-  }
-  const initialPointerJson = JSON.stringify(initialPointer, null, 2)
+  const initialPointerJson = JSON.stringify(createReleasePointer(manifest), null, 2)
 
   const insertSql = `
     INSERT INTO artifact_publications (
@@ -343,11 +322,7 @@ function tryWriteStoredPointer(
     return false
   }
   if (!stored || typeof stored !== 'object') return false
-  if (
-    stored.snapshotId === publication.snapshot_id &&
-    stored.catalogFingerprint === publication.catalog_fingerprint &&
-    stored.artifactSha256 === publication.artifact_sha256
-  ) {
+  if (matchesPublicationIdentity(stored, publication)) {
     if (publication.artifact_url && stored.artifactUrl !== publication.artifact_url) {
       stored.artifactUrl = publication.artifact_url
       syncDb(publication.artifact_url, stored)
@@ -373,11 +348,7 @@ function tryWriteExistingPointer(
   }
   if (!existing || typeof existing !== 'object') return false
   const urlMatches = !publication.artifact_url || existing.artifactUrl === publication.artifact_url
-  if (
-    existing.snapshotId === publication.snapshot_id &&
-    existing.catalogFingerprint === publication.catalog_fingerprint &&
-    existing.artifactSha256 === publication.artifact_sha256
-  ) {
+  if (matchesPublicationIdentity(existing, publication)) {
     if (urlMatches) {
       if (existing.artifactUrl && !publication.artifact_url) syncDb(existing.artifactUrl, existing)
       return true
@@ -452,31 +423,8 @@ export function writeReleasePointer(
   artifactUrl?: string,
   extra?: { releaseId?: number; assetId?: number; byteSize?: number; sourceProvenance?: string },
 ): CatalogReleasePointer {
-  mkdirSync(dirname(pointerPath), { recursive: true })
-
-  const pointer: CatalogReleasePointer = {
-    snapshotId: manifest.snapshotId,
-    catalogFingerprint: manifest.catalogFingerprint,
-    artifactSha256: manifest.artifactSha256,
-    canonicalCount: manifest.canonicalCount,
-    pluginsCount: manifest.pluginsCount,
-    statsCount: manifest.statsCount,
-    recordCount: manifest.recordCount,
-    schemaVersion: manifest.schemaVersion,
-    generatorVersion: manifest.generatorVersion,
-    createdAt: manifest.createdAt,
-    ...(artifactUrl ? { artifactUrl } : {}),
-    ...(extra?.releaseId !== undefined ? { releaseId: extra.releaseId } : {}),
-    ...(extra?.assetId !== undefined ? { assetId: extra.assetId } : {}),
-    ...(extra?.byteSize !== undefined ? { byteSize: extra.byteSize } : {}),
-    ...(extra?.sourceProvenance !== undefined ? { sourceProvenance: extra.sourceProvenance } : {}),
-  }
-
+  const pointer = createReleasePointer(manifest, { ...extra, ...(artifactUrl ? { artifactUrl } : {}) })
   verifyReleasePointer(pointer, manifest)
-
-  const tmpPath = `${pointerPath}.tmp.${process.pid}.${Date.now()}`
-  writeFileSync(tmpPath, `${JSON.stringify(pointer, null, 2)}\n`, 'utf8')
-  renameSync(tmpPath, pointerPath)
-
+  writePointerFileAtomically(pointerPath, pointer)
   return pointer
 }

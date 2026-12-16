@@ -6,6 +6,7 @@ import {
   parseMarketplace,
   parseStandalonePlugin,
   toStandaloneCatalogManifest,
+  withPluginSummaries,
 } from '../src/index.js'
 
 const publishedRepo = {
@@ -39,6 +40,32 @@ it('requires published crawler fields and preserves nullable and optional values
     manifest_kind: 'marketplace',
   })
   expect(PublishedRepoSchema.safeParse({ ...publishedRepo, html_url: 'https://github.com/octocat/hello-world' }).success).toBe(false)
+})
+
+it('projects the first usable Plugin summary source without mutating the Repository', () => {
+  const legacy = {
+    ...publishedRepo,
+    plugins: [{ name: ' ' }],
+    plugin_summaries: [null, 42, { name: '  plugin  ', description: '  summary  ' }, { name: ' ' }],
+    plugin_name: '  standalone  ',
+  }
+  expect(withPluginSummaries(legacy).plugins).toEqual([{ name: 'plugin', description: 'summary' }])
+  expect(legacy.plugins).toEqual([{ name: ' ' }])
+
+  const current = { ...legacy, plugins: [{ name: ' current ', description: ' ' }] }
+  expect(withPluginSummaries(current).plugins).toEqual([{ name: 'current' }])
+
+  const standalone = { ...legacy, plugin_summaries: [{ name: ' ' }], plugin_description: ' useful description ' }
+  expect(withPluginSummaries(standalone).plugins).toEqual([{ name: 'standalone', description: 'useful description' }])
+  expect(withPluginSummaries({ ...standalone, plugin_name: '' }).plugins).toEqual([{ description: 'useful description' }])
+})
+
+it('keeps absent summaries and unmodified Repository metadata intact', () => {
+  expect(withPluginSummaries(publishedRepo)).toBe(publishedRepo)
+  const repo = { ...publishedRepo, plugin_name: ' plugin ' }
+  expect(withPluginSummaries(repo)).not.toHaveProperty('license')
+  expect(withPluginSummaries({ ...repo, license: null })).toHaveProperty('license', null)
+  expect(withPluginSummaries({ ...repo, license: 'MIT' })).toHaveProperty('license', 'MIT')
 })
 
 it('keeps GitHub path segments intact while rejecting traversal and encoding unsafe path characters', () => {

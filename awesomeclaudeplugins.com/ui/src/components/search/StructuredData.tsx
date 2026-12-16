@@ -1,9 +1,9 @@
 /** biome-ignore-all lint/security/noDangerouslySetInnerHtml: <Used to inject ld+json> */
 
-import { getRepoCanonicalPath } from '../../lib/catalog.ts'
 import { BASE_URL } from '../../lib/constants.ts'
 import { HOME_PAGE_DESCRIPTION } from '../../lib/homePageMetadata.ts'
 import { serializeJsonLd } from '../../lib/jsonLd.ts'
+import { getRepoCanonicalPath } from '../../lib/repositoryIdentity.ts'
 import type { Repo } from '../../schemas/repo.schema.ts'
 
 interface StructuredDataProps {

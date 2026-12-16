@@ -7,7 +7,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { prepareCatalog, validateDownloadUrl, validateReleasePointer } from '../../scripts/prepare-catalog.mjs'
+import { createReleasePointer } from '@awesome-claude-plugins/catalog-snapshot/releasePointer'
+import { prepareCatalog, validateDownloadUrl, validateReleasePointer, verifySqliteArtifact } from '../../scripts/prepare-catalog.mjs'
 
 const MISSING_STATS_PATTERN = /Catalog statistics dataset not found/
 const ARTIFACT_MISMATCH_PATTERN = /published SHA-256/
@@ -82,17 +83,7 @@ describe('prepareCatalog script', () => {
   it('validates existing sqlite against release pointer', async () => {
     writeSample()
     const first = await prepareCatalog({ dataDir: tempDir })
-    const pointer = {
-      schemaVersion: first.schemaVersion,
-      generatorVersion: first.generatorVersion,
-      snapshotId: first.snapshotId,
-      catalogFingerprint: first.catalogFingerprint,
-      artifactSha256: first.artifactSha256,
-      recordCount: first.recordCount,
-      canonicalCount: first.canonicalCount,
-      pluginsCount: first.pluginsCount,
-      statsCount: first.statsCount,
-    }
+    const pointer = createReleasePointer(first)
     writeFileSync(join(tempDir, 'catalog-release.json'), JSON.stringify(pointer))
     // Remove repos.json so it only has catalog.sqlite and catalog-release.json
     rmSync(join(tempDir, 'repos.json'))
@@ -100,6 +91,9 @@ describe('prepareCatalog script', () => {
 
     const validated = await prepareCatalog({ dataDir: tempDir })
     expect(validated.artifactSha256).toBe(first.artifactSha256)
+    expect(() => verifySqliteArtifact(first.outputPath, join(tempDir, 'catalog.manifest.json'), { ...pointer, recordCount: 2 })).toThrow(
+      'Artifact recordCount mismatch with pointer: expected 2, got 1'
+    )
   })
 
   it('refreshes stale sqlite and manifest when pointer advances to a newer release', async () => {

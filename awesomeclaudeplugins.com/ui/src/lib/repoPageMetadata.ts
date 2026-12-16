@@ -1,4 +1,6 @@
-import { type CatalogRepo, extractPluginSummaries, getRepoCanonicalPath } from './catalog.ts'
+import { extractPluginSummaries } from '@awesome-claude-plugins/catalog-contract'
+import type { CatalogRepo } from './catalog.ts'
+import { getRepoCanonicalPath } from './repositoryIdentity.ts'
 
 const MINIMUM_MEANINGFUL_PLUGIN_DESCRIPTION_LENGTH = 40
 
