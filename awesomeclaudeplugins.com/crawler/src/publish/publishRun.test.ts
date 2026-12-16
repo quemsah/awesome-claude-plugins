@@ -825,6 +825,62 @@ it('uploads and verifies release asset before creating and committing release po
   expect(artifactRow.state).toBe('uploaded')
 })
 
+it('refuses a corrupted local artifact before any Git request and resumes after the verified file is restored', async () => {
+  const db = fixture()
+  const git = new Branch()
+  const directory = mkdtempSync(join(tmpdir(), 'publish-corrupt-'))
+  directories.push(directory)
+  const paths = { artifactOutputPath: join(directory, 'catalog.sqlite'), releasePointerPath: join(directory, 'pointer.json') }
+  prepareDraft(db, 'r1', timestamp, paths)
+  const original = readFileSync(paths.artifactOutputPath)
+  writeFileSync(paths.artifactOutputPath, 'corrupted')
+
+  await expect(publishRun(db, git, 'r1', { writeEnabled: true, ...paths })).rejects.toMatchObject({
+    category: 'snapshot_invalid',
+    diagnostic: { stage: 'upload_asset', code: 'ASSET_SHA_MISMATCH' },
+  })
+  expect(git.events).toEqual([])
+  expect(getArtifactPublication(db, 'r1')?.state).toBe('failed')
+
+  writeFileSync(paths.artifactOutputPath, original)
+  const commit = await publishRun(db, git, 'r1', { writeEnabled: true, ...paths })
+  expect(commit).toBe(git.head)
+  expect(git.uploadedAssets).toHaveLength(1)
+})
+
+it('rechecks the catalog after upload and reuses the uploaded artifact when resuming the original draft', async () => {
+  const db = fixture()
+  const git = new Branch()
+  const directory = mkdtempSync(join(tmpdir(), 'publish-interrupted-'))
+  directories.push(directory)
+  const paths = { artifactOutputPath: join(directory, 'catalog.sqlite'), releasePointerPath: join(directory, 'pointer.json') }
+  prepareDraft(db, 'r1', timestamp, paths)
+  const original = requiredTestValue(listPublishable(db)[0]).catalog_updated_at
+  const upload = requiredTestValue(git.uploadReleaseAsset)
+  git.uploadReleaseAsset = async (...args) => {
+    const uploaded = await upload(...args)
+    // Change the catalog fingerprint without affecting the README.
+    db.prepare("UPDATE repositories SET catalog_updated_at = '2020-01-01T00:00:00.000Z' WHERE id = 18").run()
+    return uploaded
+  }
+
+  await expect(publishRun(db, git, 'r1', { writeEnabled: true, ...paths })).rejects.toMatchObject({ category: 'snapshot_changed' })
+  expect(git.events).toEqual([expect.stringMatching(/^POST release-asset /)])
+  expect(getArtifactPublication(db, 'r1')?.state).toBe('uploaded')
+  expect(getRun(db, 'r1')).toMatchObject({ status: 'completed', pending_commit_sha: null })
+  expect(publicationLease(db)).toBeUndefined()
+  expect(db.prepare("SELECT id FROM stats WHERE run_id = 'r1'").all()).toEqual([])
+
+  db.prepare('UPDATE repositories SET catalog_updated_at = ? WHERE id = 18').run(original ?? null)
+  rmSync(paths.releasePointerPath)
+  const commit = await publishRun(db, git, 'r1', { writeEnabled: true, ...paths })
+  expect(commit).toBe(git.head)
+  expect(git.uploadedAssets).toHaveLength(1)
+  expect(git.patches).toBe(1)
+  expect(requiredTestValue(git.files[0]).catalogReleaseJson).toBe(readFileSync(paths.releasePointerPath, 'utf8'))
+  expect(db.prepare("SELECT id FROM stats WHERE run_id = 'r1'").all()).toEqual([{ id: 265 }])
+})
+
 it('fails publication if release asset upload fails, marking artifact failed and creating no commit', async () => {
   const db = fixture()
   const git = new Branch()

@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import type { components } from '@octokit/openapi-types'
 import type { FetchTransport } from '../fetch.js'
 import { isValidGitBranch, isValidGitHubOwner, isValidGitHubRepositoryName, isValidGitSha } from '../github/identifiers.js'
-import { buildRepoDetailsShards, buildSearchIndex, type CatalogRecordInput } from '../output/splitCatalog.js'
+import { type DraftFiles, legacyDataFiles } from '../output/catalogSnapshot.js'
 import { throwIfShutdown } from '../shutdown.js'
 
 // Bound Git Trees requests. The canonical repos.json blob may already exceed
@@ -12,13 +12,7 @@ const MAX_TREE_REQUEST_BYTES = 4 * 1024 * 1024
 
 export type GitBranchHead = { sha: string; treeSha: string }
 
-export type GitSnapshotFiles = {
-  readme: string
-  catalogReleaseJson?: string
-  reposJson?: string
-  statsJson?: string
-  markdownPathsJson?: string
-}
+export type GitSnapshotFiles = DraftFiles
 
 export type UploadedReleaseAsset = {
   downloadUrl: string
@@ -199,30 +193,13 @@ export class GitHubGitClient implements GitHubGit {
     } else if (typeof files.reposJson === 'string') {
       // Publish all legacy snapshot parts in intermediate trees without moving the ref.
       // Only a fully constructed final tree can be committed atomically.
-      let repositories: CatalogRecordInput[]
       try {
-        repositories = JSON.parse(files.reposJson) as CatalogRecordInput[]
-        if (!Array.isArray(repositories)) throw new Error('Invalid catalog')
-      } catch {
-        throw new GitHubGitError('Invalid repository snapshot JSON')
-      }
-      const dataPath = 'awesomeclaudeplugins.com/ui/src/data'
-      const details = buildRepoDetailsShards(repositories)
-      entries.push(
-        { path: `${dataPath}/repos.json`, mode: '100644', type: 'blob', content: files.reposJson },
-        { path: `${dataPath}/search-index.json`, mode: '100644', type: 'blob', content: buildSearchIndex(repositories, files.reposJson) },
-        ...Object.entries(details).map(([name, content]) => ({
-          path: `${dataPath}/repo-details/${name}`,
-          mode: '100644' as const,
-          type: 'blob' as const,
-          content,
-        })),
-      )
-      if (typeof files.statsJson === 'string') {
-        entries.push({ path: `${dataPath}/stats.json`, mode: '100644', type: 'blob', content: files.statsJson })
-      }
-      if (typeof files.markdownPathsJson === 'string') {
-        entries.push({ path: `${dataPath}/markdown-paths.json`, mode: '100644', type: 'blob', content: files.markdownPathsJson })
+        for (const { path, content } of legacyDataFiles(files)) {
+          entries.push({ path: `awesomeclaudeplugins.com/ui/src/data/${path}`, mode: '100644', type: 'blob', content })
+        }
+      } catch (error) {
+        if (error instanceof SyntaxError) throw new GitHubGitError('Invalid repository snapshot JSON')
+        throw error
       }
     }
 
@@ -441,11 +418,10 @@ export class GitHubGitClient implements GitHubGit {
 
   async uploadReleaseAsset(tagName: string, assetName: string, filePath: string): Promise<UploadedReleaseAsset> {
     throwIfShutdown(this.signal)
-    const { releaseId, uploadUrlTemplate } = await this.getOrCreateRelease(tagName)
-
+    // Capture the bytes immediately after draft verification, before any network wait.
     const fileBytes = readFileSync(filePath)
     const fileSha = createHash('sha256').update(fileBytes).digest('hex')
-
+    const { releaseId, uploadUrlTemplate } = await this.getOrCreateRelease(tagName)
     const existingAsset = await this.findReleaseAsset(releaseId, assetName)
     if (existingAsset) {
       return await this.verifyExistingAsset(existingAsset, tagName, assetName, fileSha, releaseId)
