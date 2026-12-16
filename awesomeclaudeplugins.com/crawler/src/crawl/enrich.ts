@@ -15,32 +15,21 @@ import { STANDALONE_PLUGIN_PARSER_VERSION } from '../github/standalonePlugin.js'
 import type { Log } from '../logging.js'
 import { recordRejectedCandidate } from '../storage/rejectedCandidates.js'
 import {
-  BLOCKED_REPOSITORY_RECHECK_INTERVAL_MS,
   clearRepositoryBlocked,
   deleteById,
   deleteCanonicalRows,
   type EnrichmentFields,
   getRepositoryById,
-  isBlockedRepositoryCandidate,
-  listForEnrichment,
   markRepositoryBlocked,
   prepareEnrichedUpdate,
   type RepositoryRow,
   rebindCanonicalUrl,
   updateEnriched,
 } from '../storage/repositories.js'
-import {
-  advanceRunPhase,
-  getRun,
-  getSetting,
-  prepareRunErrorWriter,
-  recordRunError,
-  runWhileActive,
-  setSetting,
-  startRunPhase,
-} from '../storage/runs.js'
+import { prepareRunErrorWriter, recordRunError, runWhileActive } from '../storage/runs.js'
+import { type EnrichmentProgress, type EnrichmentQueueCounts, runEnrichmentQueues } from './enrichmentQueues.js'
 
-export type EnrichmentCounts = {
+export type EnrichmentCounts = EnrichmentQueueCounts & {
   updated: number
   unchangedOnError: number
   newReady: number
@@ -49,193 +38,11 @@ export type EnrichmentCounts = {
   deletedBlankUrl: number
   conclusive: number
   warnings: number
-  deferredCandidates: number
-  readyRefreshSelected: number
-  readyRefreshSkipped: number
-  pendingQueueBefore: number
-  pendingQueueSelected: number
-  pendingQueueAfter: number
-  /** Discovery timestamp, not time spent waiting for enrichment. */
-  oldestPendingCreatedAt: string | null
-  pendingQueueHealth?: PendingQueueHealth
   knownInvalidSkipped?: number
 }
 
 export const MAX_PENDING_CANDIDATES_PER_RUN = 3000
 export const MAX_READY_REFRESH_CANDIDATES_PER_RUN = 10000
-const PENDING_CANDIDATE_CURSOR_SETTING = 'enrichment_pending_candidate_cursor'
-const READY_REFRESH_CURSOR_SETTING = 'enrichment_ready_refresh_cursor'
-
-/**
- * Refresh a bounded, rotating cohort of already-enriched repositories each day.
- * The persistent cursor prevents permanently failing low-id repositories from
- * starving the rest of the catalog. New/incomplete rows have a separate budget.
- */
-function selectReadyRefreshIds(db: Database, cursor: number, limit: number): number[] {
-  if (limit === 0) return []
-  const after = db
-    .prepare('SELECT id FROM repositories WHERE plugins_count IS NOT NULL AND id > ? ORDER BY id LIMIT ?')
-    .all(cursor, limit) as Array<{ id: number }>
-  const ids = after.map(({ id }) => id)
-  const remaining = limit - ids.length
-  if (remaining > 0 && cursor > 0) {
-    const before = db
-      .prepare('SELECT id FROM repositories WHERE plugins_count IS NOT NULL AND id <= ? ORDER BY id LIMIT ?')
-      .all(cursor, remaining) as Array<{ id: number }>
-    ids.push(...before.map(({ id }) => id))
-  }
-  return ids
-}
-
-// Use the same identity and strict TTL boundary as isBlockedRepositoryCandidate.
-// Materialize blocked identities once per query instead of scanning them for every pending row.
-const BLOCKED_PENDING = `
-  (COALESCE(r.html_url COLLATE NOCASE IN (
-    SELECT b.html_url FROM repositories b
-    WHERE b.blocked_at IS NOT NULL AND julianday(b.blocked_at) > julianday(?) AND b.html_url IS NOT NULL
-  ), 0) OR COALESCE(r.github_node_id IN (
-    SELECT b.github_node_id FROM repositories b
-    WHERE b.blocked_at IS NOT NULL AND julianday(b.blocked_at) > julianday(?) AND b.github_node_id IS NOT NULL
-  ), 0))
-`
-const KNOWN_INVALID_MARKETPLACE = `
-  r.marketplace_failed_oid IS NOT NULL AND r.marketplace_failed_parser_version IS NOT NULL
-    AND r.marketplace_failed_parser_version = ?
-`
-// A known-invalid standalone manifest has a bounded cooldown, not permanent exclusion.
-// Its parser version and conditional validator are checked again after the cooldown.
-const STANDALONE_INVALID_RECHECK_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000
-const KNOWN_INVALID_STANDALONE = `
-  r.plugin_manifest_failed_parser_version IS NOT NULL AND r.plugin_manifest_failed_parser_version = ?
-    AND COALESCE(julianday(r.plugin_manifest_failed_checked_at) > julianday(?), 0)
-`
-const ACTIVE_PENDING = `
-  r.plugins_count IS NULL AND NOT (${BLOCKED_PENDING}) AND NOT (${KNOWN_INVALID_MARKETPLACE})
-    AND NOT (${KNOWN_INVALID_STANDALONE})
-`
-
-function pendingQueueBindings(at: string): [string, string, number, number, string] {
-  const blockedCutoff = new Date(Date.parse(at) - BLOCKED_REPOSITORY_RECHECK_INTERVAL_MS).toISOString()
-  return [
-    blockedCutoff,
-    blockedCutoff,
-    MARKETPLACE_INVALID_CONTENT_CACHE_VERSION,
-    STANDALONE_PLUGIN_PARSER_VERSION,
-    new Date(Date.parse(at) - STANDALONE_INVALID_RECHECK_INTERVAL_MS).toISOString(),
-  ]
-}
-
-function selectPendingCandidateIds(db: Database, cursor: number, limit: number, at: string): number[] {
-  if (limit === 0) return []
-  const bindings = pendingQueueBindings(at)
-  const after = db
-    .prepare(`SELECT r.id FROM repositories r WHERE ${ACTIVE_PENDING} AND r.id > ? ORDER BY r.id LIMIT ?`)
-    .all(...bindings, cursor, limit) as Array<{ id: number }>
-  const ids = after.map(({ id }) => id)
-  const remaining = limit - ids.length
-  if (remaining > 0 && cursor > 0) {
-    const before = db
-      .prepare(`SELECT r.id FROM repositories r WHERE ${ACTIVE_PENDING} AND r.id <= ? ORDER BY r.id LIMIT ?`)
-      .all(...bindings, cursor, remaining) as Array<{ id: number }>
-    ids.push(...before.map(({ id }) => id))
-  }
-  return ids
-}
-
-/** Count exactly the active pool eligible for the rotating per-run cap. */
-function snapshotPendingCandidateQueue(db: Database, at: string): { count: number; oldestCreatedAt: string | null } {
-  return db
-    .prepare(`SELECT COUNT(*) AS count, MIN(r.createdAt) AS oldestCreatedAt FROM repositories r WHERE ${ACTIVE_PENDING}`)
-    .get(...pendingQueueBindings(at)) as { count: number; oldestCreatedAt: string | null }
-}
-
-type PendingQueueHealth = {
-  blockedCooldown: number
-  knownInvalidMarketplace: number
-  knownInvalidStandalone: number
-  oldestActivePendingSince: string | null
-  oldestActivePendingAgeDays: number | null
-  p50PendingAgeDays: number | null
-  p95PendingAgeDays: number | null
-  pendingOlderThan30Days: number
-  pendingAgeEstimated: number
-  oldestActiveCandidates: Array<{
-    id: number
-    repositoryUrl: string | null
-    createdAt: string
-    pendingSince: string | null
-    pendingSinceEstimated: number
-    recentErrors: Array<{ errorType: string; occurredAt: string }>
-  }>
-}
-
-type PendingCooldownCounts = Pick<PendingQueueHealth, 'blockedCooldown' | 'knownInvalidMarketplace' | 'knownInvalidStandalone'>
-
-function pendingCooldownCounts(db: Database, at: string): PendingCooldownCounts {
-  const buckets = db
-    .prepare(`
-      SELECT CASE
-        WHEN ${BLOCKED_PENDING} THEN 'blockedCooldown'
-        WHEN ${KNOWN_INVALID_MARKETPLACE} THEN 'knownInvalidMarketplace'
-        WHEN ${KNOWN_INVALID_STANDALONE} THEN 'knownInvalidStandalone'
-        ELSE 'active'
-      END AS bucket, COUNT(*) AS count
-      FROM repositories r WHERE r.plugins_count IS NULL
-      GROUP BY bucket
-    `)
-    .all(...pendingQueueBindings(at)) as Array<{ bucket: keyof PendingCooldownCounts | 'active'; count: number }>
-  const counts: PendingCooldownCounts = { blockedCooldown: 0, knownInvalidMarketplace: 0, knownInvalidStandalone: 0 }
-  for (const { bucket, count } of buckets) {
-    if (bucket !== 'active') counts[bucket] = count
-  }
-  return counts
-}
-
-function pendingQueueHealth(db: Database, at: string): PendingQueueHealth {
-  const bindings = pendingQueueBindings(at)
-  const oldest = db
-    .prepare(`
-      SELECT r.id, r.html_url AS repositoryUrl, r.createdAt, r.pending_since AS pendingSince,
-        r.pending_since_estimated AS pendingSinceEstimated
-      FROM repositories r WHERE ${ACTIVE_PENDING}
-      ORDER BY julianday(r.pending_since), r.id LIMIT 20
-    `)
-    .all(...bindings) as Array<{
-    id: number
-    repositoryUrl: string | null
-    createdAt: string
-    pendingSince: string | null
-    pendingSinceEstimated: number
-  }>
-  const recentErrors = db.prepare(`
-    SELECT error_type AS errorType, occurred_at AS occurredAt FROM run_errors
-    WHERE repository_id = ? AND phase = 'enrich' ORDER BY id DESC LIMIT 3
-  `)
-  const ages = db
-    .prepare(`
-      SELECT MAX(0, julianday(?) - julianday(r.pending_since)) AS ageDays, r.pending_since_estimated AS estimated
-      FROM repositories r WHERE ${ACTIVE_PENDING} AND julianday(r.pending_since) IS NOT NULL
-      ORDER BY ageDays
-    `)
-    .all(at, ...bindings) as Array<{ ageDays: number; estimated: number }>
-  const percentile = (fraction: number) => {
-    const age = ages[Math.ceil(ages.length * fraction) - 1]?.ageDays
-    return age === undefined ? null : Math.round(age * 100) / 100
-  }
-  return {
-    ...pendingCooldownCounts(db, at),
-    oldestActivePendingSince: oldest[0]?.pendingSince ?? null,
-    oldestActivePendingAgeDays: percentile(1),
-    p50PendingAgeDays: percentile(0.5),
-    p95PendingAgeDays: percentile(0.95),
-    pendingOlderThan30Days: ages.filter(({ ageDays }) => ageDays > 30).length,
-    pendingAgeEstimated: ages.filter(({ estimated }) => estimated === 1).length,
-    oldestActiveCandidates: oldest.map((row) => ({
-      ...row,
-      recentErrors: recentErrors.all(row.id) as Array<{ errorType: string; occurredAt: string }>,
-    })),
-  }
-}
 
 type EnrichmentWriteBatch = {
   operations: Array<() => void>
@@ -659,14 +466,6 @@ type RestAttemptPolicy = {
   maxAttempts: number
   retryCountOffset: number
   deferTransient: boolean
-}
-type RetryTask = { row: RepositoryRow; run: () => Promise<void> }
-type RetryQueue = { tasks: RetryTask[]; deferredIds: Set<number> }
-
-function queueRetry(queue: RetryQueue | undefined, row: RepositoryRow, run: () => Promise<void>): void {
-  if (!queue) return
-  queue.deferredIds.add(row.id)
-  queue.tasks.push({ row, run })
 }
 
 const FIRST_PASS_REST: RestAttemptPolicy = { maxAttempts: 1, retryCountOffset: 0, deferTransient: true }
@@ -1918,7 +1717,7 @@ async function enrichOne(
   removedIds: Set<number>,
   now: () => string,
   policy: RestAttemptPolicy,
-  retryQueue: RetryQueue | undefined,
+  defer: EnrichmentProgress['defer'] | undefined,
   onProgress?: () => void,
   log?: Log,
   marketplacePolicy?: RestAttemptPolicy,
@@ -1955,8 +1754,7 @@ async function enrichOne(
   onProgress?.()
   const loaded = await loadRepository(db, reader, runId, row, identity, previouslyReady, counts, now, policy, log, writes)
   if (isRetryLater(loaded)) {
-    queueRetry(retryQueue, row, async () => {
-      if (removedIds.has(row.id)) return
+    defer?.(row.id, async () => {
       await beginDeferredRetry(reader, loaded)
       await enrichOne(db, reader, runId, row, counts, removedIds, now, RETRY_PASS_REST, undefined, onProgress, log, FRESH_REST)
     })
@@ -1978,8 +1776,7 @@ async function enrichOne(
     writes,
   )
   if (isRetryLater(marketplace)) {
-    queueRetry(retryQueue, row, async () => {
-      if (removedIds.has(row.id)) return
+    defer?.(row.id, async () => {
       await beginDeferredRetry(reader, marketplace)
       const retried = await loadLegacyMarketplace(db, reader, runId, row, loaded, counts, removedIds, now, RETRY_PASS_REST, log)
       if (!retried || isRetryLater(retried)) return
@@ -2053,14 +1850,14 @@ async function enrichGraphQLOne(
   removedIds: Set<number>,
   now: () => string,
   policy: RestAttemptPolicy,
-  retryQueue: RetryQueue | undefined,
+  defer: EnrichmentProgress['defer'] | undefined,
   onProgress?: () => void,
   log?: Log,
   writes?: EnrichmentWriteBatch,
 ): Promise<void> {
   if (removedIds.has(row.id)) return
   if (data === null) {
-    await enrichOne(db, reader, runId, row, counts, removedIds, now, policy, retryQueue, onProgress, log, undefined, writes)
+    await enrichOne(db, reader, runId, row, counts, removedIds, now, policy, defer, onProgress, log, undefined, writes)
     return
   }
   if (data.private) {
@@ -2125,8 +1922,7 @@ async function enrichGraphQLOne(
       )
     : await loadLegacyMarketplace(db, reader, runId, row, loaded, counts, removedIds, now, policy, log, writes)
   if (isRetryLater(marketplace)) {
-    queueRetry(retryQueue, row, async () => {
-      if (removedIds.has(row.id)) return
+    defer?.(row.id, async () => {
       await beginDeferredRetry(reader, marketplace)
       return enrichGraphQLOne(
         db,
@@ -2165,67 +1961,36 @@ async function enrichGraphQLOne(
 }
 
 type GraphQLBatchState = { size: number; stableBatches: number }
-type RepositoryProcessed = (row: RepositoryRow) => void
 
-async function enrichLegacyBatch(
-  db: Database,
-  reader: GitHubReader,
-  runId: string,
-  rows: RepositoryRow[],
-  counts: EnrichmentCounts,
-  removedIds: Set<number>,
-  now: () => string,
-  policy: RestAttemptPolicy,
-  retryQueue: RetryQueue | undefined,
-  onProgress?: () => void,
-  log?: Log,
-  onRepositoryProcessed?: RepositoryProcessed,
-): Promise<void> {
+type EnrichmentPageContext = {
+  db: Database
+  reader: GitHubReader
+  runId: string
+  counts: EnrichmentCounts
+  removedIds: Set<number>
+  progress: EnrichmentProgress
+  batchState: GraphQLBatchState
+  now: () => string
+  onProgress: (() => void) | undefined
+  log: Log | undefined
+}
+
+async function enrichLegacyBatch(rows: RepositoryRow[], context: EnrichmentPageContext): Promise<void> {
+  const { db, reader, runId, counts, removedIds, now, progress, onProgress, log } = context
   for (const row of rows) {
-    await enrichOne(db, reader, runId, row, counts, removedIds, now, policy, retryQueue, onProgress, log)
-    if (!retryQueue?.deferredIds.has(row.id)) onRepositoryProcessed?.(row)
+    await enrichOne(db, reader, runId, row, counts, removedIds, now, FIRST_PASS_REST, progress.defer, onProgress, log)
+    progress.committed(row.id)
   }
 }
 
-async function recoverGraphQLBatch(
-  db: Database,
-  reader: GitHubReader,
-  runId: string,
-  rows: RepositoryRow[],
-  counts: EnrichmentCounts,
-  removedIds: Set<number>,
-  state: GraphQLBatchState,
-  now: () => string,
-  policy: RestAttemptPolicy,
-  retryQueue: RetryQueue | undefined,
-  onProgress?: () => void,
-  log?: Log,
-  onRepositoryProcessed?: RepositoryProcessed,
-): Promise<void> {
-  state.stableBatches = 0
-  if (rows.length <= 10) {
-    await enrichLegacyBatch(db, reader, runId, rows, counts, removedIds, now, policy, retryQueue, onProgress, log, onRepositoryProcessed)
-    return
-  }
+async function recoverGraphQLBatch(rows: RepositoryRow[], context: EnrichmentPageContext): Promise<void> {
+  context.batchState.stableBatches = 0
+  if (rows.length <= 10) return enrichLegacyBatch(rows, context)
 
   const smallerSize = rows.length > 25 ? 25 : 10
-  state.size = smallerSize
+  context.batchState.size = smallerSize
   for (let offset = 0; offset < rows.length; offset += smallerSize) {
-    await enrichGraphQLBatch(
-      db,
-      reader,
-      runId,
-      rows.slice(offset, offset + smallerSize),
-      counts,
-      removedIds,
-      state,
-      now,
-      policy,
-      retryQueue,
-      onProgress,
-      log,
-      onRepositoryProcessed,
-    )
+    await enrichGraphQLBatch(rows.slice(offset, offset + smallerSize), context)
   }
 }
 
@@ -2372,25 +2137,10 @@ async function loadGraphQLMarketplaceBlobs(
   return blobs
 }
 
-async function enrichGraphQLBatch(
-  db: Database,
-  reader: GitHubReader,
-  runId: string,
-  rows: RepositoryRow[],
-  counts: EnrichmentCounts,
-  removedIds: Set<number>,
-  state: GraphQLBatchState,
-  now: () => string,
-  policy: RestAttemptPolicy,
-  retryQueue: RetryQueue | undefined,
-  onProgress?: () => void,
-  log?: Log,
-  onRepositoryProcessed?: RepositoryProcessed,
-): Promise<void> {
+async function enrichGraphQLBatch(rows: RepositoryRow[], context: EnrichmentPageContext): Promise<void> {
+  const { db, reader, runId, counts, removedIds, now, progress, batchState, onProgress, log } = context
   const getBatch = reader.getRepositoriesByNodeId
-  if (!getBatch) {
-    return enrichLegacyBatch(db, reader, runId, rows, counts, removedIds, now, policy, retryQueue, onProgress, log, onRepositoryProcessed)
-  }
+  if (!getBatch) return enrichLegacyBatch(rows, context)
 
   const ids = rows.map((row) => row.github_node_id as string)
   onProgress?.()
@@ -2435,25 +2185,10 @@ async function enrichGraphQLBatch(
       repositoryUrls: rows.map((row) => row.html_url).filter((url): url is string => Boolean(url)),
       fallback: 'REST',
     })
-    await recoverGraphQLBatch(
-      db,
-      reader,
-      runId,
-      rows,
-      counts,
-      removedIds,
-      state,
-      now,
-      policy,
-      retryQueue,
-      onProgress,
-      log,
-      onRepositoryProcessed,
-    )
-    return
+    return recoverGraphQLBatch(rows, context)
   }
 
-  tuneGraphQLBatch(state, rows.length, latency, result.rateLimit.cost)
+  tuneGraphQLBatch(batchState, rows.length, latency, result.rateLimit.cost)
   const marketplaceBlobs = await loadGraphQLMarketplaceBlobs(runId, reader, rows, result.data, onProgress, log)
   const writes = createEnrichmentWriteBatch(db)
   for (const [index, row] of rows.entries()) {
@@ -2468,94 +2203,15 @@ async function enrichGraphQLBatch(
       counts,
       removedIds,
       now,
-      policy,
-      retryQueue,
+      FIRST_PASS_REST,
+      progress.defer,
       onProgress,
       log,
       writes,
     )
   }
   commitEnrichmentWriteBatch(db, runId, writes)
-  for (const row of rows) {
-    if (!retryQueue?.deferredIds.has(row.id)) onRepositoryProcessed?.(row)
-  }
-}
-
-function createRepositoryProgressTracker(
-  db: Database,
-  runId: string,
-  removedIds: Set<number>,
-  now: () => string,
-): (row: RepositoryRow) => void {
-  const processedIds = new Set<number>()
-  const accountedRemovedIds = new Set<number>()
-  return (row: RepositoryRow) => {
-    let processed = 0
-    if (!processedIds.has(row.id)) {
-      processedIds.add(row.id)
-      processed++
-    }
-    if (removedIds.size !== accountedRemovedIds.size) {
-      for (const removedId of removedIds) {
-        if (accountedRemovedIds.has(removedId)) continue
-        accountedRemovedIds.add(removedId)
-        if (processedIds.has(removedId)) continue
-        processedIds.add(removedId)
-        processed++
-      }
-    }
-    if (processed > 0) advanceRunPhase(db, runId, processed, now())
-  }
-}
-
-/**
- * Persist only the contiguous completed prefix of the rotating selection.
- * A selected ID removed by a canonical merge has no remaining work.
- */
-function createReadyRefreshProgressTracker(
-  db: Database,
-  selectedIds: number[],
-  removedIds: Set<number>,
-  trackRepositoryProgress: (row: RepositoryRow) => void,
-): (row: RepositoryRow) => void {
-  const selected = new Set(selectedIds)
-  const completed = new Set<number>()
-  let next = 0
-  return (row) => {
-    trackRepositoryProgress(row)
-    if (selected.has(row.id)) completed.add(row.id)
-    for (const removedId of removedIds) {
-      if (selected.has(removedId)) completed.add(removedId)
-    }
-
-    // Processing happens in ascending ID order, but selection may wrap. Never
-    // checkpoint past an unfinished ID, including during deferred retries.
-    let lastCompleted: number | undefined
-    while (next < selectedIds.length) {
-      const id = selectedIds[next]
-      if (id === undefined || !completed.has(id)) break
-      completed.delete(id)
-      lastCompleted = id
-      next++
-    }
-    if (lastCompleted !== undefined) setSetting(db, READY_REFRESH_CURSOR_SETTING, String(lastCompleted))
-  }
-}
-
-type EnrichmentPageContext = {
-  db: Database
-  reader: GitHubReader
-  runId: string
-  counts: EnrichmentCounts
-  removedIds: Set<number>
-  pendingCandidateIds: Set<number>
-  readyRefreshIds: Set<number>
-  retryQueue: RetryQueue
-  batchState: { size: number; stableBatches: number }
-  now: () => string
-  onProgress?: () => void
-  log?: Log
-  markRepositoryProcessed: (row: RepositoryRow) => void
+  for (const row of rows) progress.committed(row.id)
 }
 
 function hasStaleReadyCache(row: RepositoryRow): boolean {
@@ -2569,127 +2225,18 @@ function hasStaleReadyCache(row: RepositoryRow): boolean {
   )
 }
 
-function isStandaloneInCooldown(row: RepositoryRow, at: string): boolean {
-  return (
-    row.plugin_manifest_failed_parser_version === STANDALONE_PLUGIN_PARSER_VERSION &&
-    Date.parse(row.plugin_manifest_failed_checked_at ?? '') > Date.parse(at) - STANDALONE_INVALID_RECHECK_INTERVAL_MS
-  )
-}
-
-function selectEligibleEnrichmentRows(
-  rows: RepositoryRow[],
-  { db, counts, pendingCandidateIds, readyRefreshIds, now, markRepositoryProcessed }: EnrichmentPageContext,
-): RepositoryRow[] {
-  const eligibleRows: RepositoryRow[] = []
-  for (const row of rows) {
-    // Valid ready rows outside the rotating cohort retain their cached metadata.
-    if (row.plugins_count !== null && wasReady(row) && !hasStaleReadyCache(row) && !readyRefreshIds.has(row.id)) {
-      counts.readyRefreshSkipped++
-      markRepositoryProcessed(row)
-      continue
-    }
-    if (isBlockedRepositoryCandidate(db, row.html_url ?? '', row.github_node_id, now())) {
-      counts.conclusive++
-      counts.unchangedOnError++
-      markRepositoryProcessed(row)
-      continue
-    }
-    const knownInvalidMarketplace =
-      row.marketplace_failed_oid !== null && row.marketplace_failed_parser_version === MARKETPLACE_INVALID_CONTENT_CACHE_VERSION
-    if (row.plugins_count !== null || knownInvalidMarketplace || pendingCandidateIds.has(row.id)) {
-      eligibleRows.push(row)
-    } else if (isStandaloneInCooldown(row, now())) {
-      markRepositoryProcessed(row)
-    } else {
-      counts.deferredCandidates++
-    }
-  }
-  return eligibleRows
-}
-
 async function enrichPage(rows: RepositoryRow[], context: EnrichmentPageContext): Promise<void> {
-  const { db, reader, runId, counts, removedIds, retryQueue, batchState, now, onProgress, log, markRepositoryProcessed } = context
-  const eligibleRows = selectEligibleEnrichmentRows(rows, context)
-  const graphQLRows = eligibleRows.filter((row) => row.github_node_id && parseRepositoryUrl(row.html_url ?? ''))
-  const legacyRows = eligibleRows.filter((row) => !row.github_node_id || !parseRepositoryUrl(row.html_url ?? ''))
-  for (const row of legacyRows) {
-    if (!removedIds.has(row.id)) {
-      await enrichOne(db, reader, runId, row, counts, removedIds, now, FIRST_PASS_REST, retryQueue, onProgress, log)
-    }
-    if (!retryQueue.deferredIds.has(row.id)) markRepositoryProcessed(row)
+  const graphQLRows: RepositoryRow[] = []
+  const legacyRows: RepositoryRow[] = []
+  for (const row of rows) {
+    if (row.github_node_id && parseRepositoryUrl(row.html_url ?? '')) graphQLRows.push(row)
+    else legacyRows.push(row)
   }
+  await enrichLegacyBatch(legacyRows, context)
   for (let offset = 0; offset < graphQLRows.length; ) {
-    const batch = graphQLRows.slice(offset, offset + batchState.size)
+    const batch = graphQLRows.slice(offset, offset + context.batchState.size)
     offset += batch.length
-    await enrichGraphQLBatch(
-      db,
-      reader,
-      runId,
-      batch,
-      counts,
-      removedIds,
-      batchState,
-      now,
-      FIRST_PASS_REST,
-      retryQueue,
-      onProgress,
-      log,
-      markRepositoryProcessed,
-    )
-  }
-}
-
-function selectPendingCandidatesForRun(db: Database, counts: EnrichmentCounts, limit: number, at: string): Set<number> {
-  const storedCursor = Number(getSetting(db, PENDING_CANDIDATE_CURSOR_SETTING) ?? '0')
-  const candidateCursor = Number.isSafeInteger(storedCursor) && storedCursor > 0 ? storedCursor : 0
-  counts.pendingQueueBefore = snapshotPendingCandidateQueue(db, at).count
-  const ids = new Set(selectPendingCandidateIds(db, candidateCursor, limit, at))
-  counts.pendingQueueSelected = ids.size
-  if (ids.size > 0) setSetting(db, PENDING_CANDIDATE_CURSOR_SETTING, String([...ids].at(-1)))
-  return ids
-}
-
-function selectReadyCandidatesForRun(db: Database, counts: EnrichmentCounts, limit: number): number[] {
-  const storedCursor = Number(getSetting(db, READY_REFRESH_CURSOR_SETTING) ?? '0')
-  const readyCursor = Number.isSafeInteger(storedCursor) && storedCursor > 0 ? storedCursor : 0
-  const selected = selectReadyRefreshIds(db, readyCursor, limit)
-  counts.readyRefreshSelected = selected.length
-  return selected
-}
-
-async function drainEnrichmentRetries(
-  queue: RetryQueue,
-  runId: string,
-  markRepositoryProcessed: (row: RepositoryRow) => void,
-  onProgress?: () => void,
-  log?: Log,
-): Promise<void> {
-  if (queue.tasks.length > 0) {
-    log?.({
-      level: 'info',
-      event: 'crawl.retry_queue_started',
-      phase: 'enrichment',
-      category: 'retry_queue',
-      runId,
-      message: `Retrying ${queue.tasks.length} repositories after the first enrichment pass`,
-      queued: queue.tasks.length,
-    })
-  }
-  for (const retry of queue.tasks) {
-    await retry.run()
-    markRepositoryProcessed(retry.row)
-    onProgress?.()
-  }
-  if (queue.tasks.length > 0) {
-    log?.({
-      level: 'info',
-      event: 'crawl.retry_queue_completed',
-      phase: 'enrichment',
-      category: 'retry_queue',
-      runId,
-      message: `Completed retry queue for ${queue.tasks.length} repositories`,
-      queued: queue.tasks.length,
-    })
+    await enrichGraphQLBatch(batch, context)
   }
 }
 
@@ -2703,14 +2250,6 @@ export async function enrichRepositories(
   maxPendingCandidates = MAX_PENDING_CANDIDATES_PER_RUN,
   maxReadyRefreshCandidates = MAX_READY_REFRESH_CANDIDATES_PER_RUN,
 ): Promise<EnrichmentCounts> {
-  if (!Number.isSafeInteger(maxPendingCandidates) || maxPendingCandidates < 0)
-    throw new Error('maxPendingCandidates must be a nonnegative safe integer')
-  if (!Number.isSafeInteger(maxReadyRefreshCandidates) || maxReadyRefreshCandidates < 0)
-    throw new Error('maxReadyRefreshCandidates must be a nonnegative safe integer')
-  if (getRun(db, runId)?.phase !== 'enrichment') {
-    const total = (db.prepare('SELECT COUNT(*) AS count FROM repositories').get() as { count: number }).count
-    startRunPhase(db, runId, 'enrichment', now(), total)
-  }
   const counts: EnrichmentCounts = {
     updated: 0,
     unchangedOnError: 0,
@@ -2729,42 +2268,16 @@ export async function enrichRepositories(
     oldestPendingCreatedAt: null,
     knownInvalidSkipped: 0,
   }
-  let lastId = 0
-  const pendingCandidateIds = selectPendingCandidatesForRun(db, counts, maxPendingCandidates, now())
-  const readyRefreshSelection = selectReadyCandidatesForRun(db, counts, maxReadyRefreshCandidates)
-  const readyRefreshIds = new Set(readyRefreshSelection)
-  const removedIds = new Set<number>()
-  const retryQueue: RetryQueue = { tasks: [], deferredIds: new Set<number>() }
-  const trackRepositoryProgress = createRepositoryProgressTracker(db, runId, removedIds, now)
-  const markRepositoryProcessed = createReadyRefreshProgressTracker(db, readyRefreshSelection, removedIds, trackRepositoryProgress)
+  const run = { db, runId, counts, removedIds: new Set<number>(), now, onProgress, log }
   const batchState = { size: 25, stableBatches: 0 }
-  while (true) {
-    const rows = listForEnrichment(db, lastId, 50)
-    if (rows.length === 0) break
-    for (const row of rows) lastId = row.id
-    await enrichPage(rows, {
-      db,
-      reader,
-      runId,
-      counts,
-      removedIds,
-      pendingCandidateIds,
-      readyRefreshIds,
-      retryQueue,
-      batchState,
-      now,
-      ...(onProgress === undefined ? {} : { onProgress }),
-      ...(log === undefined ? {} : { log }),
-      markRepositoryProcessed,
-    })
-    onProgress?.()
-  }
-
-  await drainEnrichmentRetries(retryQueue, runId, markRepositoryProcessed, onProgress, log)
-  const snapshotAt = now()
-  const pendingQueueAfter = snapshotPendingCandidateQueue(db, snapshotAt)
-  counts.pendingQueueAfter = pendingQueueAfter.count
-  counts.oldestPendingCreatedAt = pendingQueueAfter.oldestCreatedAt
-  counts.pendingQueueHealth = pendingQueueHealth(db, snapshotAt)
+  await runEnrichmentQueues(
+    {
+      ...run,
+      maxPendingCandidates,
+      maxReadyRefreshCandidates,
+      canReuseReadyCache: (row) => wasReady(row) && !hasStaleReadyCache(row),
+    },
+    (rows, progress) => enrichPage(rows, { ...run, reader, batchState, progress }),
+  )
   return counts
 }

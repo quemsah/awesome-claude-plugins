@@ -1,39 +1,22 @@
 import { NextResponse } from 'next/server'
 import { searchCatalogRepos } from '../../../lib/catalog.ts'
-import { CATALOG_PAGE_SIZE } from '../../../lib/catalogPagination.ts'
+import { catalogApiContract, parseCatalogRequest } from '../../../lib/catalogApi.ts'
 import { getRateLimitKey, RateLimiter } from '../../../lib/rateLimit.ts'
-import { parseSortOption } from '../../../lib/searchState.ts'
 
-const MAX_PAGE_SIZE = 100
-const DECIMAL_INTEGER_PATTERN = /^\d+$/
-const MAX_REQUESTS_PER_MINUTE = 100
-const rateLimiter = new RateLimiter(10_000, MAX_REQUESTS_PER_MINUTE, 60_000)
+const rateLimiter = new RateLimiter(10_000, catalogApiContract.requestsPerMinute, 60_000)
 
 export function GET(request: Request) {
   if (rateLimiter.isRateLimited(getRateLimitKey(request.headers))) {
     return NextResponse.json({ message: 'Too many requests' }, { status: 429, headers: { 'Retry-After': '60' } })
   }
 
-  const searchParams = new URL(request.url).searchParams
-  const pageValue = searchParams.get('page') ?? '0'
-  const pageSizeValue = searchParams.get('pageSize') ?? `${CATALOG_PAGE_SIZE}`
-  const page = Number(pageValue)
-  const pageSize = Number(pageSizeValue)
-
-  const validPage = DECIMAL_INTEGER_PATTERN.test(pageValue) && Number.isSafeInteger(page) && page >= 0
-  const validPageSize =
-    DECIMAL_INTEGER_PATTERN.test(pageSizeValue) && Number.isSafeInteger(pageSize) && pageSize > 0 && pageSize <= MAX_PAGE_SIZE
-
-  if (!(validPage && validPageSize)) {
-    return NextResponse.json({ message: 'Invalid pagination parameters' }, { status: 400 })
+  const parsed = parseCatalogRequest(new URL(request.url).searchParams)
+  if (!parsed) {
+    return NextResponse.json({ message: catalogApiContract.invalidPagination }, { status: 400 })
   }
 
-  // `searchCatalogRepos` owns query normalization, including the length cap, so this route cannot
-  // drift from the server initial render it pages alongside.
-  const query = searchParams.get('q') ?? ''
-  // Keep the existing public response unchanged unless the card-only view is requested.
-  const options = searchParams.get('view') === 'cards' ? { summaries: 'omit' as const } : undefined
-  const searchResult = searchCatalogRepos(query, parseSortOption(searchParams.get('sort')), page, pageSize, options)
+  const { query, sort, page, pageSize, view } = parsed
+  const searchResult = searchCatalogRepos(query, sort, page, pageSize, view === 'cards' ? { summaries: 'omit' } : undefined)
 
   return NextResponse.json(searchResult, {
     headers: {

@@ -4,7 +4,8 @@ import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useDebouncedCallback } from 'use-debounce'
 import { trackEvent } from '../../lib/analytics.ts'
-import { CATALOG_PAGE_SIZE } from '../../lib/catalogPagination.ts'
+import type { CatalogSearchResult } from '../../lib/catalog.ts'
+import { catalogApiContract, catalogApiUrl } from '../../lib/catalogApi.ts'
 import { type CatalogRequestKind, mayStartCatalogRequest } from '../../lib/catalogRequestSlot.ts'
 import {
   catalogScrollKey,
@@ -29,11 +30,8 @@ interface SearchPageProps {
   initialTotal: number
 }
 
-type CatalogApiResponse = {
-  hasMore: boolean
-  pluginsCount: number
-  repos: Repo[]
-  total: number
+function cardPageUrl(query: string, sort: SortOption, page: number): string {
+  return catalogApiUrl({ query, sort, page, pageSize: catalogApiContract.defaultPageSize, view: 'cards' })
 }
 
 /**
@@ -147,17 +145,17 @@ export function SearchPage({ initialPluginCount, initialRepos, initialSearchTerm
     nextPage.current = 1
     setPendingLoad('replace')
     setFailedLoad(null)
-    const params = new URLSearchParams({ page: '0', pageSize: `${CATALOG_PAGE_SIZE}`, q: searchTerm, sort: sortOption, view: 'cards' })
+    const url = cardPageUrl(searchTerm, sortOption, 0)
 
     ;(async () => {
-      const response = await fetch(`/api/catalog?${params}`, { signal: controller.signal })
+      const response = await fetch(url, { signal: controller.signal })
       if (controller.signal.aborted) {
         return
       }
       if (!response.ok) {
         throw new Error(`Catalog request failed with status ${response.status}`)
       }
-      const result = (await response.json()) as CatalogApiResponse
+      const result = (await response.json()) as CatalogSearchResult
       setRepos(result.repos)
       setPluginsCount(result.pluginsCount)
       setTotal(result.total)
@@ -195,23 +193,17 @@ export function SearchPage({ initialPluginCount, initialRepos, initialSearchTerm
     inFlightCatalogRequest.current = 'append'
     setPendingLoad('append')
     setFailedLoad(null)
-    const params = new URLSearchParams({
-      page: `${nextPage.current}`,
-      pageSize: `${CATALOG_PAGE_SIZE}`,
-      q: searchTerm,
-      sort: sortOption,
-      view: 'cards',
-    })
+    const url = cardPageUrl(searchTerm, sortOption, nextPage.current)
 
     try {
-      const response = await fetch(`/api/catalog?${params}`, { signal: controller.signal })
+      const response = await fetch(url, { signal: controller.signal })
       if (controller.signal.aborted) {
         return
       }
       if (!response.ok) {
         throw new Error(`Catalog request failed with status ${response.status}`)
       }
-      const result = (await response.json()) as CatalogApiResponse
+      const result = (await response.json()) as CatalogSearchResult
       setRepos((currentRepos) => [...currentRepos, ...result.repos])
       setHasMore(result.hasMore)
       nextPage.current += 1

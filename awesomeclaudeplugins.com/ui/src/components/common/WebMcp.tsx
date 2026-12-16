@@ -1,11 +1,11 @@
 'use client'
 
 import { useEffect } from 'react'
-import { sortOptionValues } from '../../lib/sortOptions.ts'
+import { catalogApiContract, catalogApiUrl } from '../../lib/catalogApi.ts'
 import { integer, objectSchema, registerTools, text } from '../../lib/webmcp-register.ts'
 
-async function getPublicJson(path: string, params: Record<string, string>, signal?: AbortSignal) {
-  const response = await fetch(`${path}?${new URLSearchParams(params)}`, {
+async function getPublicJson(url: string, signal?: AbortSignal) {
+  const response = await fetch(url, {
     credentials: 'omit',
     redirect: 'error',
     headers: { accept: 'application/json' },
@@ -15,47 +15,51 @@ async function getPublicJson(path: string, params: Record<string, string>, signa
   return { data: (await response.json()) as unknown }
 }
 
+// Tools reject invalid arguments before fetching and deliberately expose smaller pages than HTTP.
+const DEFAULT_TOOL_PAGE_SIZE = 10
+const MAX_TOOL_PAGE_SIZE = 30
+const MAX_TOOL_PAGE = 1000
+const { maxQueryLength, sortOptions } = catalogApiContract
 const sort = {
   type: 'string',
-  enum: [...sortOptionValues],
-  description: 'Sort order for matching repositories (defaults to stars-desc).',
+  enum: [...sortOptions],
+  description: `Sort order for matching repositories (defaults to ${sortOptions[0]}).`,
 }
 const pagination = {
   page: {
     type: 'integer',
     minimum: 0,
-    maximum: 1000,
+    maximum: MAX_TOOL_PAGE,
     description: '0-based page index (defaults to 0).',
   },
   pageSize: {
     type: 'integer',
     minimum: 1,
-    maximum: 30,
-    description: 'Number of repositories per page, from 1 to 30 (defaults to 10).',
+    maximum: MAX_TOOL_PAGE_SIZE,
+    description: `Number of repositories per page, from 1 to ${MAX_TOOL_PAGE_SIZE} (defaults to ${DEFAULT_TOOL_PAGE_SIZE}).`,
   },
 }
 
-function sortValue(value: unknown): string {
-  if (typeof value !== 'string' || !sortOptionValues.some((option) => option === value)) throw new Error('Invalid sort')
-  return value
+function sortValue(value: unknown = sortOptions[0]) {
+  const option = sortOptions.find((candidate) => candidate === value)
+  if (!option) throw new Error('Invalid sort')
+  return option
 }
 
 function fetchPlugins(query: string, input: Record<string, unknown>, signal?: AbortSignal) {
-  return getPublicJson(
-    '/api/catalog',
-    {
-      q: query,
-      sort: sortValue(input.sort === undefined ? sortOptionValues[0] : input.sort),
-      page: String(integer(input.page === undefined ? 0 : input.page, 0, 1000)),
-      pageSize: String(integer(input.pageSize === undefined ? 10 : input.pageSize, 1, 30)),
-    },
-    signal
-  )
+  const url = catalogApiUrl({
+    query,
+    sort: sortValue(input.sort),
+    page: integer(input.page === undefined ? 0 : input.page, 0, MAX_TOOL_PAGE),
+    pageSize: integer(input.pageSize === undefined ? DEFAULT_TOOL_PAGE_SIZE : input.pageSize, 1, MAX_TOOL_PAGE_SIZE),
+    view: 'full',
+  })
+  return getPublicJson(url, signal)
 }
 
 export function searchPlugins(input: Record<string, unknown>, signal?: AbortSignal) {
   const args = input ?? {}
-  return fetchPlugins(text(args.query, 32), args, signal)
+  return fetchPlugins(text(args.query, maxQueryLength), args, signal)
 }
 
 export function browsePlugins(input: Record<string, unknown> = {}, signal?: AbortSignal) {
@@ -71,8 +75,8 @@ const tools = [
         query: {
           type: 'string',
           minLength: 1,
-          maxLength: 32,
-          description: 'Search query (trimmed, 1-32 characters; requires at least one 2+ character token or multiple tokens to match).',
+          maxLength: maxQueryLength,
+          description: `Search query (trimmed, 1-${maxQueryLength} characters; requires at least one 2+ character token or multiple tokens to match).`,
         },
         sort,
         ...pagination,

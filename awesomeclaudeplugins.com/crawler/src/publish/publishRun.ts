@@ -1,16 +1,9 @@
 import type { Database } from 'bun:sqlite'
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { basename, dirname, join, resolve } from 'node:path'
-import { calculateCatalogFingerprint, type SnapshotManifest } from '@awesome-claude-plugins/catalog-snapshot'
-import { formatPublicCatalogRecord, renderMarkdownPaths, renderRepos, renderStats } from '../output/catalogSnapshot.js'
-import { getHistoricalStats } from '../output/publicCatalog.js'
-import { renderReadme } from '../output/readme.js'
-import { assertValidStatsDraft, createStatsDraft, type StatsRecord } from '../output/statsDraft.js'
-import { SnapshotValidationError, validateSnapshot } from '../output/validate.js'
-import { validateReadme } from '../output/validateReadme.js'
+import type { SnapshotManifest } from '@awesome-claude-plugins/catalog-snapshot'
+import type { StatsRecord } from '../output/statsDraft.js'
 import { ShutdownError } from '../shutdown.js'
-import { listPublishable, type PublishableRepository } from '../storage/repositories.js'
 import {
   claimPublicationLease,
   clearPendingCommit,
@@ -20,127 +13,29 @@ import {
   type RunDraft,
   type RunRow,
   releasePublicationLease,
-  saveRunDraft,
   setPendingCommit,
 } from '../storage/runs.js'
 import {
   ArtifactPublicationError,
-  type ArtifactPublicationRow,
   type CatalogReleasePointer,
   ensureReleasePointerFile,
   getArtifactPublication,
-  markArtifactFailed,
+  hasArtifactTable,
   markArtifactUploaded,
   matchesPublicationIdentity,
-  prepareArtifactPublication,
+  recordArtifactFailure,
+  resolveArtifactPaths,
+  verifyArtifactFile,
   writeReleasePointer,
 } from './artifactPublisher.js'
-import { type GitHubGit, GitHubGitConflictError, GitHubGitHttpError, type GitSnapshotFiles } from './githubGit.js'
+import { type GitHubGit, GitHubGitConflictError, GitHubGitHttpError } from './githubGit.js'
 
-export type PublicationCategory =
-  | 'invalid_run'
-  | 'draft_missing'
-  | 'draft_invalid'
-  | 'snapshot_invalid'
-  | 'snapshot_changed'
-  | 'historical_conflict'
-  | 'write_disabled'
-  | 'git_error'
-  | 'git_indeterminate'
-  | 'git_conflict'
-  | 'database_error'
-  | 'active_run'
-  | 'publication_locked'
-  | 'terminated'
+import { type DraftOptions, prepareDraftUpload, readVerifiedDraft, savedDraft } from './publicationDraft.js'
+import { databaseResult, PublicationError, snapshotDiagnostic } from './publicationError.js'
 
-export type SnapshotDiagnostic = { stage: string; code: string }
-
-const SAFE_SNAPSHOT_CODES = new Set([
-  'ENOSPC',
-  'EDQUOT',
-  'EACCES',
-  'EPERM',
-  'ENOENT',
-  'EIO',
-  'EROFS',
-  'EISDIR',
-  'ENOTDIR',
-  'EEXIST',
-  'SQLITE_FULL',
-  'SQLITE_IOERR',
-  'SQLITE_CANTOPEN',
-  'SQLITE_CORRUPT',
-  'SQLITE_BUSY',
-  'POINTER_MISMATCH',
-  'ASSET_SHA_MISMATCH',
-  'POINTER_MISSING',
-  'PUBLICATION_MISSING',
-  'STATS_MISMATCH',
-  'ALREADY_UPLOADED_CONFLICT',
-  'RECOVERY_FAILED',
-  'RUN_NOT_FOUND',
-])
-
-export function snapshotDiagnostic(stage: string, error: unknown): SnapshotDiagnostic {
-  let current = error
-  for (let depth = 0; depth < 5; depth++) {
-    if (!current || typeof current !== 'object') break
-    const code = current instanceof ArtifactPublicationError ? current.code : 'code' in current ? current.code : undefined
-    if (typeof code === 'string' && SAFE_SNAPSHOT_CODES.has(code)) return { stage, code }
-    if (current instanceof Error && /database or disk is full|no space left on device/i.test(current.message)) {
-      return { stage, code: 'DISK_FULL' }
-    }
-    current = 'cause' in current ? current.cause : undefined
-  }
-  return { stage, code: 'UNKNOWN' }
-}
-
-export class PublicationError extends Error {
-  constructor(
-    readonly category: PublicationCategory,
-    readonly validation?: { count: number; paths: readonly string[] },
-    readonly diagnostic?: SnapshotDiagnostic,
-  ) {
-    super(`Publication refused: ${category}`)
-    this.name = 'PublicationError'
-  }
-}
-
-function recordArtifactFailure(db: Database, runId: string, code: string): void {
-  try {
-    markArtifactFailed(db, runId, code)
-  } catch {
-    // A full or unavailable database must not mask the original publication diagnostic.
-  }
-}
-
-function databaseResult<T>(operation: () => T): T {
-  try {
-    return operation()
-  } catch (error) {
-    if (error instanceof PublicationError) throw error
-    throw new PublicationError('database_error')
-  }
-}
-
-function checkHistory(history: readonly StatsRecord[], draft: StatsRecord): void {
-  if (history.some((entry) => entry.id >= draft.id || entry.date === draft.date)) {
-    throw new PublicationError('historical_conflict')
-  }
-}
-
-function savedDraft(run: RunRow): RunDraft {
-  const { draft_id: id, draft_date: date, draft_size: size, draft_hash: hash } = run
-  if (id === null || date === null || size === null || hash === null) throw new PublicationError('draft_missing')
-  const draft = { id, date, size, hash }
-  try {
-    assertValidStatsDraft(draft)
-  } catch {
-    throw new PublicationError('draft_invalid')
-  }
-  if (!/^[0-9a-f]{64}$/.test(hash)) throw new PublicationError('draft_invalid')
-  return draft
-}
+export { hasArtifactTable, resolveArtifactPaths } from './artifactPublisher.js'
+export { prepareDraft, readDraftSnapshot } from './publicationDraft.js'
+export { type PublicationCategory, PublicationError, type SnapshotDiagnostic, snapshotDiagnostic } from './publicationError.js'
 
 function publishedCommit(db: Database, runId: string): string {
   return databaseResult(() =>
@@ -169,424 +64,6 @@ function publishedCommit(db: Database, runId: string): string {
       return run.commit_sha
     })(),
   )
-}
-
-function calculateStatsFingerprint(history: readonly StatsRecord[]): string {
-  return createHash('sha256').update(JSON.stringify(history), 'utf8').digest('hex')
-}
-
-function snapshotHash(
-  files: GitSnapshotFiles,
-  includeMarkdownPaths: boolean,
-  draft?: { id: number; date: string; size: number },
-  catalogFingerprint?: string,
-  statsFingerprint?: string,
-): string {
-  if (!files.reposJson && draft) {
-    return createHash('sha256')
-      .update(
-        JSON.stringify([
-          files.readme,
-          'sqlite-catalog',
-          draft.id,
-          draft.date,
-          draft.size,
-          catalogFingerprint ?? '',
-          statsFingerprint ?? '',
-        ]),
-        'utf8',
-      )
-      .digest('hex')
-  }
-  const contents = [files.readme, files.reposJson ?? '', files.statsJson ?? '']
-  if (includeMarkdownPaths && files.markdownPathsJson) contents.push(files.markdownPathsJson)
-  return createHash('sha256').update(JSON.stringify(contents), 'utf8').digest('hex')
-}
-
-type RenderedSnapshot = {
-  files: GitSnapshotFiles
-  hash: string
-  getCompatibility: () => { hash: string; files: GitSnapshotFiles }[]
-}
-
-function filesForDraftHash(savedHash: string, snapshot: RenderedSnapshot): GitSnapshotFiles | null {
-  if (savedHash === snapshot.hash) return snapshot.files
-  return snapshot.getCompatibility().find((candidate) => savedHash === candidate.hash)?.files ?? null
-}
-
-function getHistoricalRecoverySnapshots(
-  db: Database,
-  draft: StatsRecord,
-  repositories: readonly PublishableRepository[],
-  readme: string,
-): { hash: string; files: GitSnapshotFiles }[] {
-  const publicDraft = { id: draft.id, date: draft.date, size: draft.size }
-  const legacyJson = renderRepos(repositories)
-  const legacyStats = renderStats(db, publicDraft)
-  const legacyMarkdown = renderMarkdownPaths(repositories)
-  const baseFiles: GitSnapshotFiles = {
-    readme,
-    reposJson: legacyJson,
-    statsJson: legacyStats,
-    markdownPathsJson: legacyMarkdown,
-  }
-  const preMetadataFiles = { ...baseFiles, reposJson: renderRepos(repositories, { includeNewCatalogMetadata: false }) }
-  const previousReposFiles = { ...baseFiles, reposJson: renderRepos(repositories, { includeCatalogUpdatedAt: false }) }
-  const legacyUrlFiles = { ...baseFiles, reposJson: renderRepos(repositories, { legacyUrls: true }) }
-  return [
-    { hash: snapshotHash(preMetadataFiles, true), files: preMetadataFiles },
-    { hash: snapshotHash(previousReposFiles, true), files: previousReposFiles },
-    { hash: snapshotHash(legacyUrlFiles, true), files: legacyUrlFiles },
-    { hash: snapshotHash(baseFiles, false), files: baseFiles },
-    { hash: snapshotHash(preMetadataFiles, false), files: preMetadataFiles },
-    { hash: snapshotHash(previousReposFiles, false), files: previousReposFiles },
-    { hash: snapshotHash(legacyUrlFiles, false), files: legacyUrlFiles },
-    { hash: snapshotHash(baseFiles, true), files: baseFiles },
-  ]
-}
-
-function renderFiles(
-  db: Database,
-  draft: StatsRecord,
-  repositories: readonly PublishableRepository[] = listPublishable(db),
-  options?: {
-    allowLegacyJsonPublication?: boolean
-    paths?: { outputPath: string; pointerPath: string } | null
-    catalogFingerprint?: string
-    statsFingerprint?: string
-  },
-): RenderedSnapshot {
-  const history = getHistoricalStats(db)
-  checkHistory(history, draft)
-  const publicDraft = { id: draft.id, date: draft.date, size: draft.size }
-  let files: GitSnapshotFiles
-  try {
-    const readme = renderReadme(repositories, draft)
-    validateReadme(readme, repositories, draft)
-
-    const shouldRenderLegacyJson = options?.allowLegacyJsonPublication ?? options?.paths === null
-    let reposJson: string | undefined
-    let statsJson: string | undefined
-    let markdownPathsJson: string | undefined
-
-    if (shouldRenderLegacyJson) {
-      reposJson = renderRepos(repositories)
-      statsJson = renderStats(db, publicDraft)
-      markdownPathsJson = renderMarkdownPaths(repositories)
-      validateSnapshot(reposJson, statsJson, { expectedSize: draft.size, requireLatestSize: true })
-    }
-
-    files = {
-      readme,
-      ...(reposJson !== undefined ? { reposJson } : {}),
-      ...(statsJson !== undefined ? { statsJson } : {}),
-      ...(markdownPathsJson !== undefined ? { markdownPathsJson } : {}),
-    }
-  } catch (error) {
-    if (error instanceof SnapshotValidationError) {
-      throw new PublicationError('snapshot_invalid', { count: error.count, paths: error.paths }, { stage: 'render', code: 'VALIDATION' })
-    }
-    throw new PublicationError('snapshot_invalid', undefined, snapshotDiagnostic('render', error))
-  }
-
-  const catalogFingerprint =
-    options?.catalogFingerprint ?? calculateCatalogFingerprint(repositories.map((r) => formatPublicCatalogRecord(r)))
-  const statsFingerprint = options?.statsFingerprint ?? calculateStatsFingerprint(history)
-
-  return {
-    files,
-    hash: snapshotHash(files, true, publicDraft, catalogFingerprint, statsFingerprint),
-    getCompatibility: () => getHistoricalRecoverySnapshots(db, draft, repositories, files.readme),
-  }
-}
-
-export function hasArtifactTable(db: Database): boolean {
-  try {
-    const row = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='artifact_publications'").get()
-    return Boolean(row)
-  } catch {
-    return false
-  }
-}
-
-function formatTemplate(template: string, runId?: string): string {
-  return runId ? template.replaceAll('{runId}', runId) : template
-}
-
-function resolveDefaultPaths(runId?: string): { outputPath: string; pointerPath: string } {
-  const pointerPath = resolve(import.meta.dirname, '../../../ui/catalog-release.json')
-  if (existsSync('/data')) {
-    const outputPath = runId ? `/data/catalog-artifacts/${runId}/catalog.sqlite` : '/data/catalog-artifacts/catalog.sqlite'
-    return { outputPath, pointerPath }
-  }
-  const defaultDir = resolve(import.meta.dirname, '../../../ui/src/data')
-  const outputPath = runId ? resolve(defaultDir, `artifacts/${runId}/catalog.sqlite`) : resolve(defaultDir, 'catalog.sqlite')
-  return { outputPath, pointerPath }
-}
-
-export function resolveArtifactPaths(
-  options?: { artifactOutputPath?: string | null; releasePointerPath?: string },
-  runId?: string,
-): {
-  outputPath: string
-  pointerPath: string
-} | null {
-  if (options?.artifactOutputPath && options?.releasePointerPath) {
-    return {
-      outputPath: formatTemplate(options.artifactOutputPath, runId),
-      pointerPath: formatTemplate(options.releasePointerPath, runId),
-    }
-  }
-
-  // Explicit legacy fixtures must never fall back to the real catalog paths.
-  if (options?.artifactOutputPath === null) return null
-
-  const defaultPaths = resolveDefaultPaths(runId)
-  if (process.env.CATALOG_SQLITE_OUTPUT_PATH || process.env.CATALOG_RELEASE_PATH) {
-    const rawOutput = process.env.CATALOG_SQLITE_OUTPUT_PATH
-    let outputPath: string
-    if (rawOutput) {
-      if (runId && !rawOutput.includes('{runId}')) {
-        outputPath = join(dirname(rawOutput), runId, basename(rawOutput))
-      } else {
-        outputPath = formatTemplate(rawOutput, runId)
-      }
-    } else {
-      outputPath = defaultPaths.outputPath
-    }
-    return {
-      outputPath,
-      pointerPath: process.env.CATALOG_RELEASE_PATH ? formatTemplate(process.env.CATALOG_RELEASE_PATH, runId) : defaultPaths.pointerPath,
-    }
-  }
-
-  if (process.env.NODE_ENV === 'test') {
-    return null
-  }
-
-  if (existsSync('/data')) {
-    return defaultPaths
-  }
-
-  const defaultDir = resolve(import.meta.dirname, '../../../ui/src/data')
-  if (existsSync(dirname(defaultPaths.outputPath)) || existsSync(dirname(defaultPaths.pointerPath)) || existsSync(defaultDir)) {
-    return defaultPaths
-  }
-  return null
-}
-
-/**
- * Pin the date and all four rendered file contents to this completed crawl.
- * Re-entering with another clock value checks the existing draft rather than replacing it.
- */
-export function prepareDraft(
-  db: Database,
-  runId: string,
-  now: Date,
-  options?: { artifactOutputPath?: string | null; releasePointerPath?: string; allowLegacyJsonPublication?: boolean },
-): RunDraft {
-  return databaseResult(() =>
-    db.transaction(() => {
-      const run = getRun(db, runId)
-      if (run?.status !== 'completed' || run.completed_at === null || run.last_error !== null) throw new PublicationError('invalid_run')
-      const repositories = listPublishable(db)
-      let draft: RunDraft
-      if (run.draft_id !== null || run.draft_date !== null || run.draft_size !== null || run.draft_hash !== null) {
-        draft = savedDraft(run)
-      } else {
-        try {
-          draft = { ...createStatsDraft(getHistoricalStats(db), repositories.length, now), hash: '' }
-        } catch {
-          throw new PublicationError('draft_invalid')
-        }
-      }
-      const paths = resolveArtifactPaths(options, runId)
-      const snapshot = renderFiles(db, draft, repositories, { ...options, paths })
-      if (hasArtifactTable(db)) {
-        attachArtifactToDraft(db, runId, now, draft, snapshot, options)
-      }
-      if (draft.hash) {
-        if (!filesForDraftHash(draft.hash, snapshot)) throw new PublicationError('snapshot_changed')
-      } else {
-        draft.hash = snapshot.hash
-        try {
-          saveRunDraft(db, runId, draft)
-        } catch {
-          throw new PublicationError('database_error')
-        }
-      }
-      return draft
-    })(),
-  )
-}
-
-function attachArtifactToDraft(
-  db: Database,
-  runId: string,
-  now: Date,
-  draft: RunDraft,
-  snapshot: RenderedSnapshot,
-  options?: { artifactOutputPath?: string | null; releasePointerPath?: string },
-): void {
-  const paths = resolveArtifactPaths(options, runId)
-  if (!paths) return
-  try {
-    const existingPub = getArtifactPublication(db, runId)
-    let preserved = false
-    if (existingPub && (existingPub.state === 'prepared' || existingPub.state === 'uploaded')) {
-      ensureReleasePointerFile(paths, existingPub, db)
-      if (existsSync(paths.pointerPath)) {
-        try {
-          const pointerRaw = readFileSync(paths.pointerPath, 'utf8')
-          const pointer = JSON.parse(pointerRaw) as Partial<CatalogReleasePointer>
-          if (matchesPublicationIdentity(pointer, existingPub)) {
-            snapshot.files.catalogReleaseJson = pointerRaw
-            preserved = true
-          }
-        } catch (_err) {
-          /* ignore malformed pointer */
-        }
-      }
-    }
-    if (!preserved) {
-      const run = getRun(db, runId)
-      const createdAt = existingPub?.prepared_at ?? run?.completed_at ?? now.toISOString()
-      const { manifest } = prepareArtifactPublication(db, runId, {
-        outputPath: paths.outputPath,
-        createdAt,
-        draftStats: { id: draft.id, date: draft.date, size: draft.size },
-      })
-      const pointer = writeReleasePointer(manifest, paths.pointerPath)
-      snapshot.files.catalogReleaseJson = `${JSON.stringify(pointer, null, 2)}\n`
-    }
-  } catch (error) {
-    const diagnostic = snapshotDiagnostic('prepare_artifact', error)
-    recordArtifactFailure(db, runId, diagnostic.code)
-    throw new PublicationError('snapshot_invalid', undefined, diagnostic)
-  }
-}
-
-function isPublicationReady(publication: ArtifactPublicationRow | null): publication is ArtifactPublicationRow {
-  if (!publication) return false
-  return publication.state === 'uploaded' || publication.state === 'prepared'
-}
-
-function readCheckedPointerRaw(
-  paths: { outputPath: string; pointerPath: string } | null,
-  publication: ArtifactPublicationRow,
-): string | null {
-  try {
-    if (paths) {
-      ensureReleasePointerFile(paths, publication)
-      if (existsSync(paths.pointerPath)) return readFileSync(paths.pointerPath, 'utf8')
-    }
-    return publication.release_pointer ?? null
-  } catch (error) {
-    throw new PublicationError('snapshot_invalid', undefined, snapshotDiagnostic('verify_pointer', error))
-  }
-}
-
-function validatePointerMatchesPublication(pointerRaw: string, publication: ArtifactPublicationRow): void {
-  try {
-    const pointer = JSON.parse(pointerRaw) as Partial<CatalogReleasePointer>
-    if (!matchesPublicationIdentity(pointer, publication)) throw new Error('Pointer mismatch')
-  } catch {
-    throw new PublicationError('snapshot_invalid', undefined, { stage: 'verify_pointer', code: 'POINTER_INVALID' })
-  }
-}
-
-function resolveCheckedReleasePointer(
-  db: Database,
-  runId: string,
-  options?: { artifactOutputPath?: string | null; releasePointerPath?: string },
-  currentFingerprint?: string,
-): string | null {
-  if (!hasArtifactTable(db)) return null
-  const publication = getArtifactPublication(db, runId)
-  const paths = resolveArtifactPaths(options, runId)
-  if (!isPublicationReady(publication)) {
-    if (paths) throw new PublicationError('snapshot_invalid', undefined, { stage: 'verify_pointer', code: 'PUBLICATION_NOT_READY' })
-    return null
-  }
-  if (currentFingerprint && publication.catalog_fingerprint !== currentFingerprint) {
-    throw new PublicationError('snapshot_changed')
-  }
-  const pointerRaw = readCheckedPointerRaw(paths, publication)
-  if (!pointerRaw) {
-    if (paths) throw new PublicationError('snapshot_invalid', undefined, { stage: 'verify_pointer', code: 'POINTER_MISSING' })
-    return null
-  }
-  validatePointerMatchesPublication(pointerRaw, publication)
-  return pointerRaw
-}
-
-function precheckPublicationDraft(
-  db: Database,
-  runId: string,
-  draft: RunDraft,
-  options?: { artifactOutputPath?: string | null; releasePointerPath?: string; allowLegacyJsonPublication?: boolean },
-): void {
-  databaseResult(() =>
-    db.transaction(() => {
-      const publishable = listPublishable(db)
-      const currentFingerprint = calculateCatalogFingerprint(publishable.map((r) => formatPublicCatalogRecord(r)))
-      const currentStatsFingerprint = calculateStatsFingerprint(getHistoricalStats(db))
-      const paths = resolveArtifactPaths(options, runId)
-      const snapshot = renderFiles(db, draft, publishable, {
-        ...options,
-        paths,
-        catalogFingerprint: currentFingerprint,
-        statsFingerprint: currentStatsFingerprint,
-      })
-      if (!filesForDraftHash(draft.hash, snapshot)) {
-        throw new PublicationError('snapshot_changed')
-      }
-      if (hasArtifactTable(db)) {
-        const publication = getArtifactPublication(db, runId)
-        if (publication?.catalog_fingerprint && publication.catalog_fingerprint !== currentFingerprint) {
-          throw new PublicationError('snapshot_changed')
-        }
-      }
-    })(),
-  )
-}
-
-function checkedSnapshot(
-  db: Database,
-  runId: string,
-  options?: { artifactOutputPath?: string | null; releasePointerPath?: string; allowLegacyJsonPublication?: boolean },
-): { draft: RunDraft; files: GitSnapshotFiles; pending: string | null } {
-  return databaseResult(() =>
-    db.transaction(() => {
-      const run = getRun(db, runId)
-      if (run?.status !== 'completed' || run.completed_at === null || run.last_error !== null) throw new PublicationError('invalid_run')
-      const draft = savedDraft(run)
-      const publishable = listPublishable(db)
-      const currentFingerprint = calculateCatalogFingerprint(publishable.map((r) => formatPublicCatalogRecord(r)))
-      const currentStatsFingerprint = calculateStatsFingerprint(getHistoricalStats(db))
-      const paths = resolveArtifactPaths(options, runId)
-      const snapshot = renderFiles(db, draft, publishable, {
-        ...options,
-        paths,
-        catalogFingerprint: currentFingerprint,
-        statsFingerprint: currentStatsFingerprint,
-      })
-      const releasePointer = resolveCheckedReleasePointer(db, runId, options, currentFingerprint)
-      if (releasePointer) snapshot.files.catalogReleaseJson = releasePointer
-      const files = filesForDraftHash(draft.hash, snapshot)
-      if (!files) throw new PublicationError('snapshot_changed')
-      if (releasePointer) files.catalogReleaseJson = releasePointer
-      return { draft, files, pending: run.pending_commit_sha }
-    })(),
-  )
-}
-
-export function readDraftSnapshot(
-  db: Database,
-  runId: string,
-  options?: { artifactOutputPath?: string | null; releasePointerPath?: string; allowLegacyJsonPublication?: boolean },
-): GitSnapshotFiles {
-  return checkedSnapshot(db, runId, options).files
 }
 
 function recordPublication(db: Database, runId: string, draft: RunDraft, sha: string, owner: string, publishedAt: string): void {
@@ -677,13 +154,13 @@ async function resumePendingCommit(
   draft: RunDraft,
   owner: string,
   now: () => Date,
-  options?: { artifactOutputPath?: string | null; releasePointerPath?: string },
-): Promise<string | { snapshot: ReturnType<typeof checkedSnapshot> }> {
+  options?: DraftOptions,
+): Promise<string | { snapshot: ReturnType<typeof readVerifiedDraft> }> {
   if (run.pending_commit_sha && (await reachable(git, run.pending_commit_sha))) {
     recordPublication(db, runId, draft, run.pending_commit_sha, owner, now().toISOString())
     return run.pending_commit_sha
   }
-  const snapshot = checkedSnapshot(db, runId, options)
+  const snapshot = readVerifiedDraft(db, runId, options)
   if (snapshot.pending) {
     if (snapshot.pending !== run.pending_commit_sha) throw new PublicationError('git_indeterminate')
     const result = await update(git, snapshot.pending)
@@ -707,7 +184,7 @@ async function createAndPublishSnapshot(
   git: GitHubGit,
   runId: string,
   owner: string,
-  snapshot: ReturnType<typeof checkedSnapshot>,
+  snapshot: ReturnType<typeof readVerifiedDraft>,
   now: () => Date,
 ): Promise<string> {
   let expectedPending = snapshot.pending
@@ -787,6 +264,7 @@ async function uploadPublicationAsset(
   const assetName = 'catalog.sqlite'
   const artifactPath = publication.artifact_path ?? paths.outputPath
   try {
+    verifyArtifactFile(artifactPath, publication.artifact_sha256)
     const uploaded = await git.uploadReleaseAsset(tagName, assetName, artifactPath)
     if (uploaded.sha256 !== publication.artifact_sha256) {
       throw new ArtifactPublicationError('Uploaded asset SHA-256 mismatch', 'ASSET_SHA_MISMATCH')
@@ -838,46 +316,12 @@ function validateArtifactRequirement(
   }
 }
 
-function ensurePreparedPublication(
-  db: Database,
-  runId: string,
-  paths: { outputPath: string; pointerPath: string },
-  prepared: RunDraft,
-  existing: ArtifactPublicationRow | null | undefined,
-  now: () => Date,
-): { publication: ArtifactPublicationRow; manifest?: SnapshotManifest } {
-  const artifactMissing = !existing?.artifact_path || !existsSync(existing.artifact_path)
-  if (existing && existing.state !== 'failed' && !artifactMissing) {
-    return { publication: existing }
-  }
-
-  try {
-    const run = getRun(db, runId)
-    const createdAt = existing?.prepared_at ?? run?.completed_at ?? now().toISOString()
-    const preparedArtifact = prepareArtifactPublication(db, runId, {
-      outputPath: paths.outputPath,
-      createdAt,
-      draftStats: { id: prepared.id, date: prepared.date, size: prepared.size },
-    })
-    return { publication: preparedArtifact.publication, manifest: preparedArtifact.manifest }
-  } catch (error) {
-    const diagnostic = snapshotDiagnostic('recover_artifact', error)
-    recordArtifactFailure(db, runId, diagnostic.code)
-    throw new PublicationError('snapshot_invalid', undefined, diagnostic)
-  }
-}
-
 async function publishArtifactRelease(
   db: Database,
   git: GitHubGit,
   runId: string,
   prepared: RunDraft,
-  options: {
-    artifactOutputPath?: string | null
-    releasePointerPath?: string
-    allowLegacyJsonPublication?: boolean
-    requireArtifactPublication?: boolean
-  },
+  options: DraftOptions & { requireArtifactPublication?: boolean },
   now: () => Date,
 ): Promise<void> {
   if (!hasArtifactTable(db)) return
@@ -885,11 +329,8 @@ async function publishArtifactRelease(
   validateArtifactRequirement(paths, options)
   if (!paths) return
 
-  const existing = getArtifactPublication(db, runId)
-  const { publication, manifest } = ensurePreparedPublication(db, runId, paths, prepared, existing, now)
-
+  const { publication, manifest } = prepareDraftUpload(db, runId, paths, prepared, options, now)
   if (publication.state !== 'uploaded') {
-    precheckPublicationDraft(db, runId, prepared, options)
     await uploadPublicationAsset(db, git, runId, paths, publication, manifest, now)
   }
 
@@ -902,13 +343,10 @@ export async function publishRun(
   db: Database,
   git: GitHubGit,
   runId: string,
-  options: {
+  options: DraftOptions & {
     writeEnabled?: boolean
     recover?: boolean
     now?: () => Date
-    artifactOutputPath?: string | null
-    releasePointerPath?: string
-    allowLegacyJsonPublication?: boolean
     requireArtifactPublication?: boolean
   } = {},
 ): Promise<string> {

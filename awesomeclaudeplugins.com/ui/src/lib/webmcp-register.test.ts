@@ -378,6 +378,9 @@ it('installWebMcp registers search_plugins and browse_plugins and cancels in-fli
     expect(searchOptions.signal).toBe(browseOptions.signal)
 
     const searchProperties = searchTool.inputSchema.properties as Record<string, { description?: string }>
+    expect(searchProperties.query).toMatchObject({ minLength: 1, maxLength: 32 })
+    expect(searchProperties.page).toMatchObject({ minimum: 0, maximum: 1000 })
+    expect(searchProperties.pageSize).toMatchObject({ minimum: 1, maximum: 30 })
     expect(searchProperties.query?.description).toContain('2+ character')
     expect(searchProperties.page?.description).toContain('0-based')
 

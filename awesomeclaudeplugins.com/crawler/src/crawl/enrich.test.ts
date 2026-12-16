@@ -1,5 +1,8 @@
 import { Database } from 'bun:sqlite'
 import { afterEach, expect, it, vi } from 'bun:test'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { sqlitePragma } from '@awesome-claude-plugins/catalog-snapshot/sqlitePragma'
 import { requiredTestValue } from '../../test/helpers/assertions.js'
 import {
@@ -14,9 +17,11 @@ import {
 import { MARKETPLACE_INVALID_CONTENT_CACHE_VERSION, MARKETPLACE_PARSER_VERSION } from '../github/marketplace.js'
 import { STANDALONE_PLUGIN_PARSER_VERSION } from '../github/standalonePlugin.js'
 import { renderRepos } from '../output/catalogSnapshot.js'
+import { ShutdownError } from '../shutdown.js'
+import { openDatabase } from '../storage/db.js'
 import { inspectProgress } from '../storage/progress.js'
 import { listCoreComplete, listPublishable, markRepositoryBlocked, updateEnriched, upsertDiscovery } from '../storage/repositories.js'
-import { beginRun, completeRun, failRun, getRun, getSetting, listRunErrors, setSetting } from '../storage/runs.js'
+import { beginRun, completeRun, failRun, getRun, getSetting, listRunErrors, recoverStaleRun, setSetting } from '../storage/runs.js'
 import { initializeSchema } from '../storage/schema.js'
 import { enrichRepositories } from './enrich.js'
 
@@ -431,9 +436,7 @@ it('rotates the candidate cap so a failing low-id candidate does not starve late
   expect(second).toMatchObject({ deferredCandidates: 1, pendingQueueBefore: 2, pendingQueueSelected: 1, pendingQueueAfter: 1 })
 })
 
-it('rotates ready refreshes independently of pending enrichment without refetching already-ready rows', async () => {
-  const db = database()
-  const names = ['ready-1', 'ready-2', 'ready-3']
+function seedReadyCohort(db: Database, names: string[]): void {
   for (const name of names) {
     const id = upsertDiscovery(db, `https://github.com/team/${name}`, null)
     ready(db, id, 'team', name)
@@ -443,6 +446,11 @@ it('rotates ready refreshes independently of pending enrichment without refetchi
       id,
     )
   }
+}
+
+it('rotates ready refreshes independently of pending enrichment without refetching already-ready rows', async () => {
+  const db = database()
+  seedReadyCohort(db, ['ready-1', 'ready-2', 'ready-3'])
   const pendingId = upsertDiscovery(db, 'https://github.com/team/pending', null)
   const fetched: string[] = []
   const api = reader(async (owner, name) => {
@@ -484,15 +492,7 @@ it('rotates ready refreshes independently of pending enrichment without refetchi
 
 it('resumes an unfinished ready cohort after a fatal error instead of skipping to later IDs', async () => {
   const db = database()
-  for (const name of ['ready-1', 'ready-2', 'ready-3', 'ready-4']) {
-    const id = upsertDiscovery(db, `https://github.com/team/${name}`, null)
-    ready(db, id, 'team', name)
-    db.prepare('UPDATE repositories SET manifest_kind = ?, marketplace_parser_version = ? WHERE id = ?').run(
-      'marketplace',
-      MARKETPLACE_PARSER_VERSION,
-      id,
-    )
-  }
+  seedReadyCohort(db, ['ready-1', 'ready-2', 'ready-3', 'ready-4'])
   const firstFetches: string[] = []
   const failing = reader(async (owner, name) => {
     firstFetches.push(name)
@@ -518,15 +518,7 @@ it('resumes an unfinished ready cohort after a fatal error instead of skipping t
 
 it('keeps an unprocessed first ready row after an early fatal error', async () => {
   const db = database()
-  for (const name of ['ready-1', 'ready-2', 'ready-3', 'ready-4']) {
-    const id = upsertDiscovery(db, `https://github.com/team/${name}`, null)
-    ready(db, id, 'team', name)
-    db.prepare('UPDATE repositories SET manifest_kind = ?, marketplace_parser_version = ? WHERE id = ?').run(
-      'marketplace',
-      MARKETPLACE_PARSER_VERSION,
-      id,
-    )
-  }
+  seedReadyCohort(db, ['ready-1', 'ready-2', 'ready-3', 'ready-4'])
   const failing = reader(async () => {
     throw new Error('fatal before first success')
   })
@@ -548,15 +540,7 @@ it('keeps an unprocessed first ready row after an early fatal error', async () =
 
 it('does not checkpoint out-of-order ready rows across the rotating cursor wrap', async () => {
   const db = database()
-  for (const name of ['ready-1', 'ready-2', 'ready-3', 'ready-4']) {
-    const id = upsertDiscovery(db, `https://github.com/team/${name}`, null)
-    ready(db, id, 'team', name)
-    db.prepare('UPDATE repositories SET manifest_kind = ?, marketplace_parser_version = ? WHERE id = ?').run(
-      'marketplace',
-      MARKETPLACE_PARSER_VERSION,
-      id,
-    )
-  }
+  seedReadyCohort(db, ['ready-1', 'ready-2', 'ready-3', 'ready-4'])
   db.prepare('INSERT INTO settings (key, value) VALUES (?, ?)').run('enrichment_ready_refresh_cursor', '3')
   const firstFetches: string[] = []
   const failing = reader(async (owner, name) => {
@@ -578,6 +562,80 @@ it('does not checkpoint out-of-order ready rows across the rotating cursor wrap'
   await enrichRepositories(db, api, 'crawl-2', undefined, undefined, undefined, 0, 2)
   expect(resumed).toEqual(['ready-1', 'ready-4'])
   expect(getSetting(db, 'enrichment_ready_refresh_cursor')).toBe('1')
+})
+
+it('reserves pending slots but resumes at the first unfinished ready row after stopping before a deferred retry', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'enrichment-'))
+  const path = join(directory, 'catalog.sqlite')
+  let db = openDatabase(path)
+  try {
+    const now = () => '2026-09-23T00:00:00Z'
+    beginRun(db, 'crawl-1', now())
+    seedReadyCohort(db, ['completed', 'retry', 'later', 'next'])
+    const pending = upsertDiscovery(db, 'https://github.com/team/pending', null)
+    const nextPending = upsertDiscovery(db, 'https://github.com/team/next-pending', null)
+    const calls: string[] = []
+    const api = reader(async (owner, name) => {
+      calls.push(name)
+      if (name === 'retry' || name === 'pending') {
+        return { kind: 'temporary-error', status: 503, reason: 'offline', retryCount: 0, retryable: true, retryAt: 30000 }
+      }
+      return { kind: 'found', data: githubRepo(owner, name) }
+    })
+    api.waitUntil = async () => {
+      throw new ShutdownError()
+    }
+    await expect(enrichRepositories(db, api, 'crawl-1', undefined, now, undefined, 1, 3)).rejects.toThrow(ShutdownError)
+    expect(calls).toEqual(['completed', 'retry', 'later', 'pending'])
+
+    db.close(true)
+    db = openDatabase(path)
+    expect(getRun(db, 'crawl-1')).toMatchObject({ phase_total: 6, phase_processed: 3 })
+    expect(getSetting(db, 'enrichment_pending_candidate_cursor')).toBe(String(pending))
+    expect(getSetting(db, 'enrichment_ready_refresh_cursor')).toBe('1')
+
+    const restart = () => '2026-09-24T00:00:00Z'
+    expect(recoverStaleRun(db, '2026-09-23T12:00:00Z', restart())?.run_id).toBe('crawl-1')
+    beginRun(db, 'crawl-2', restart())
+    const resumed: string[] = []
+    const healthy = reader(async (owner, name) => {
+      resumed.push(name)
+      return { kind: 'found', data: githubRepo(owner, name) }
+    })
+    await enrichRepositories(db, healthy, 'crawl-2', undefined, restart, undefined, 1, 3)
+    expect(resumed).toEqual(['retry', 'later', 'next', 'next-pending'])
+    expect(getSetting(db, 'enrichment_pending_candidate_cursor')).toBe(String(nextPending))
+    expect(getSetting(db, 'enrichment_ready_refresh_cursor')).toBe('4')
+    expect(getRun(db, 'crawl-2')).toMatchObject({ phase_total: 6, phase_processed: 5 })
+  } finally {
+    db.close(true)
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+it('closes a wrapped ready prefix when a deferred retry merges the next queued duplicate', async () => {
+  const db = database()
+  seedReadyCohort(db, ['wrapped', 'skipped', 'renamed', 'canonical'])
+  // Keep the progress counter below its cap so counting the duplicate twice would be visible.
+  upsertDiscovery(db, 'https://github.com/team/pending', null)
+  setSetting(db, 'enrichment_ready_refresh_cursor', '2')
+  const calls: string[] = []
+  const api = reader(async (owner, name) => {
+    const retry = calls.includes(name)
+    calls.push(name)
+    if (name === 'wrapped') return { kind: 'found', data: githubRepo(owner, name) }
+    if (!retry) return { kind: 'temporary-error', status: 503, reason: 'offline', retryCount: 0, retryable: true }
+    expect(getSetting(db, 'enrichment_ready_refresh_cursor')).toBe('2')
+    expect(getRun(db, 'crawl-1')?.phase_processed).toBe(2)
+    return { kind: 'found', data: githubRepo(owner, 'canonical') }
+  })
+
+  await enrichRepositories(db, api, 'crawl-1', undefined, undefined, undefined, 0, 3)
+
+  expect(calls).toEqual(['wrapped', 'renamed', 'canonical', 'renamed'])
+  expect(db.prepare('SELECT id FROM repositories WHERE repo_name = ?').all('canonical')).toEqual([{ id: 3 }])
+  expect(getSetting(db, 'enrichment_ready_refresh_cursor')).toBe('1')
+  expect(getRun(db, 'crawl-1')).toMatchObject({ phase_total: 5, phase_processed: 4 })
 })
 
 it('repairs an invalid standalone cache outside the ready refresh cohort', async () => {
@@ -706,15 +764,7 @@ it('does not skip a ready row with a corrupt cache even when outside the refresh
 
 it('rotates ready refreshes after an API error instead of starving later repositories', async () => {
   const db = database()
-  for (const name of ['broken', 'healthy']) {
-    const id = upsertDiscovery(db, `https://github.com/team/${name}`, null)
-    ready(db, id, 'team', name)
-    db.prepare('UPDATE repositories SET manifest_kind = ?, marketplace_parser_version = ? WHERE id = ?').run(
-      'marketplace',
-      MARKETPLACE_PARSER_VERSION,
-      id,
-    )
-  }
+  seedReadyCohort(db, ['broken', 'healthy'])
   const fetched: string[] = []
   const api = reader(async (owner, name) => {
     fetched.push(name)
@@ -2861,6 +2911,8 @@ it('rolls back successful GraphQL enrichment writes when a later row in the resp
   }
 
   await expect(enrichRepositories(db, client, 'crawl-1')).rejects.toThrow('blocked GraphQL row')
+  expect(getRun(db, 'crawl-1')?.phase_processed).toBe(0)
+  expect(getSetting(db, 'enrichment_pending_candidate_cursor')).toBe(String(ids[1]))
   expect(db.prepare('SELECT id, stargazers_count FROM repositories ORDER BY id').all()).toEqual([
     { id: ids[0], stargazers_count: null },
     { id: ids[1], stargazers_count: null },

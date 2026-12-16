@@ -2,7 +2,32 @@ import type { Database } from 'bun:sqlite'
 import type { CatalogRecord } from '@awesome-claude-plugins/catalog-snapshot'
 import { parsePluginSummariesJson } from '../github/pluginSummaries.js'
 import type { PublishableRepository } from '../storage/repositories.js'
+import { buildRepoDetailsShards, buildSearchIndex, type CatalogRecordInput } from './splitCatalog.js'
 import { assertValidStatsDraft, type StatsRecord } from './statsDraft.js'
+
+export type DraftFiles = {
+  readme: string
+  catalogReleaseJson?: string
+  reposJson?: string
+  statsJson?: string
+  markdownPathsJson?: string
+}
+
+// Derive the index and shards from the exact recovered bytes, not today's repository rows.
+export function legacyDataFiles({ reposJson, statsJson, markdownPathsJson }: DraftFiles): { path: string; content: string }[] {
+  if (reposJson === undefined) return []
+  const repositories = JSON.parse(reposJson) as CatalogRecordInput[]
+  if (!Array.isArray(repositories)) throw new SyntaxError('Invalid repository snapshot JSON')
+  const details = buildRepoDetailsShards(repositories)
+  const files = [
+    { path: 'repos.json', content: reposJson },
+    { path: 'search-index.json', content: buildSearchIndex(repositories, reposJson) },
+    ...Object.entries(details).map(([name, content]) => ({ path: `repo-details/${name}`, content })),
+  ]
+  if (typeof statsJson === 'string') files.push({ path: 'stats.json', content: statsJson })
+  if (typeof markdownPathsJson === 'string') files.push({ path: 'markdown-paths.json', content: markdownPathsJson })
+  return files
+}
 
 // Recovery hashes written before catalog timestamps must match the exact original
 // repos.json bytes, including canonical URLs, field order, and compact formatting.

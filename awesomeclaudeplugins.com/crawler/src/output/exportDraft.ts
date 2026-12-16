@@ -1,10 +1,8 @@
 import type { Database } from 'bun:sqlite'
-import { createHash } from 'node:crypto'
-import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path'
-import { getArtifactPublication } from '../publish/artifactPublisher.js'
-import { hasArtifactTable, readDraftSnapshot, resolveArtifactPaths } from '../publish/publishRun.js'
-import { buildRepoDetailsShards, buildSearchIndex } from './splitCatalog.js'
+import { readVerifiedDraft } from '../publish/publicationDraft.js'
+import { legacyDataFiles } from './catalogSnapshot.js'
 
 export class DraftExportError extends Error {
   constructor(readonly category: 'export_invalid_destination' | 'export_destination_exists' | 'export_write_failed') {
@@ -37,58 +35,27 @@ function resolveExportTarget(directory: string): string {
   return target
 }
 
-function writeLegacyDraftFiles(dataDir: string, files: ReturnType<typeof readDraftSnapshot>): void {
-  if (!files.reposJson) return
-  writeFileSync(resolve(dataDir, 'repos.json'), files.reposJson, { flag: 'wx', mode: 0o600 })
-  if (files.statsJson) writeFileSync(resolve(dataDir, 'stats.json'), files.statsJson, { flag: 'wx', mode: 0o600 })
-  if (files.markdownPathsJson) writeFileSync(resolve(dataDir, 'markdown-paths.json'), files.markdownPathsJson, { flag: 'wx', mode: 0o600 })
-
-  const parsedRepos = JSON.parse(files.reposJson)
-  const searchIndex = buildSearchIndex(parsedRepos, files.reposJson)
-  writeFileSync(resolve(dataDir, 'search-index.json'), searchIndex, { flag: 'wx', mode: 0o600 })
-
-  const detailsDir = resolve(dataDir, 'repo-details')
-  mkdirSync(detailsDir, { recursive: true })
-  const shards = buildRepoDetailsShards(parsedRepos)
-  for (const [name, content] of Object.entries(shards)) {
-    writeFileSync(resolve(detailsDir, name), content, { flag: 'wx', mode: 0o600 })
-  }
-}
-
-function copyArtifactSnapshot(db: Database, runId: string, dataDir: string): void {
-  if (!hasArtifactTable(db)) return
-  const publication = getArtifactPublication(db, runId)
-  const paths = resolveArtifactPaths()
-  const artifactPath = publication?.artifact_path ?? paths?.outputPath
-  if (!artifactPath || !existsSync(artifactPath)) {
-    throw new DraftExportError('export_write_failed')
-  }
-  if (publication?.artifact_sha256) {
-    const actualSha = createHash('sha256').update(readFileSync(artifactPath)).digest('hex')
-    if (actualSha !== publication.artifact_sha256) {
-      throw new DraftExportError('export_write_failed')
-    }
-  }
-  copyFileSync(artifactPath, resolve(dataDir, 'catalog.sqlite'))
-}
-
 export function exportDraftSnapshot(db: Database, runId: string, directory: string): void {
-  const files = readDraftSnapshot(db, runId)
+  const snapshot = readVerifiedDraft(db, runId)
+  const { files } = snapshot
   const target = resolveExportTarget(directory)
   try {
     const data = resolve(target, 'ui/src/data')
     mkdirSync(data, { recursive: true })
     writeFileSync(resolve(target, 'README.md'), files.readme, { flag: 'wx', mode: 0o600 })
 
-    writeLegacyDraftFiles(data, files)
+    for (const { path, content } of legacyDataFiles(files)) {
+      const destination = resolve(data, path)
+      mkdirSync(dirname(destination), { recursive: true })
+      writeFileSync(destination, content, { flag: 'wx', mode: 0o600 })
+    }
 
-    if (files.catalogReleaseJson) {
-      copyArtifactSnapshot(db, runId, data)
+    if ('copyArtifactTo' in snapshot && files.catalogReleaseJson) {
+      snapshot.copyArtifactTo(resolve(data, 'catalog.sqlite'))
       writeFileSync(resolve(target, 'ui/catalog-release.json'), files.catalogReleaseJson, { flag: 'wx', mode: 0o600 })
     }
-  } catch (error) {
+  } catch {
     rmSync(target, { recursive: true })
-    if (error instanceof DraftExportError) throw error
     throw new DraftExportError('export_write_failed')
   }
 }

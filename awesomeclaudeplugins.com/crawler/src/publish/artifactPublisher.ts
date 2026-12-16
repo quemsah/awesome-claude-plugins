@@ -1,7 +1,7 @@
 import type { Database } from 'bun:sqlite'
 import { createHash } from 'node:crypto'
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync, writeFileSync } from 'node:fs'
-import { dirname } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { openPublicCatalog, type SnapshotManifest } from '@awesome-claude-plugins/catalog-snapshot'
 import {
   type CatalogReleasePointer,
@@ -59,6 +59,89 @@ export function getArtifactPublication(db: Database, runId: string): ArtifactPub
   return row ?? null
 }
 
+export function hasArtifactTable(db: Database): boolean {
+  try {
+    const row = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='artifact_publications'").get()
+    return Boolean(row)
+  } catch {
+    return false
+  }
+}
+
+function formatTemplate(template: string, runId?: string): string {
+  return runId ? template.replaceAll('{runId}', runId) : template
+}
+
+function resolveDefaultPaths(runId?: string): { outputPath: string; pointerPath: string } {
+  const pointerPath = resolve(import.meta.dirname, '../../../ui/catalog-release.json')
+  if (existsSync('/data')) {
+    const outputPath = runId ? `/data/catalog-artifacts/${runId}/catalog.sqlite` : '/data/catalog-artifacts/catalog.sqlite'
+    return { outputPath, pointerPath }
+  }
+  const defaultDir = resolve(import.meta.dirname, '../../../ui/src/data')
+  const outputPath = runId ? resolve(defaultDir, `artifacts/${runId}/catalog.sqlite`) : resolve(defaultDir, 'catalog.sqlite')
+  return { outputPath, pointerPath }
+}
+
+export function resolveArtifactPaths(
+  options?: { artifactOutputPath?: string | null; releasePointerPath?: string },
+  runId?: string,
+): {
+  outputPath: string
+  pointerPath: string
+} | null {
+  if (options?.artifactOutputPath && options?.releasePointerPath) {
+    return {
+      outputPath: formatTemplate(options.artifactOutputPath, runId),
+      pointerPath: formatTemplate(options.releasePointerPath, runId),
+    }
+  }
+
+  // Explicit legacy fixtures must never fall back to the real catalog paths.
+  if (options?.artifactOutputPath === null) return null
+
+  const defaultPaths = resolveDefaultPaths(runId)
+  if (process.env.CATALOG_SQLITE_OUTPUT_PATH || process.env.CATALOG_RELEASE_PATH) {
+    const rawOutput = process.env.CATALOG_SQLITE_OUTPUT_PATH
+    let outputPath: string
+    if (rawOutput) {
+      if (runId && !rawOutput.includes('{runId}')) {
+        outputPath = join(dirname(rawOutput), runId, basename(rawOutput))
+      } else {
+        outputPath = formatTemplate(rawOutput, runId)
+      }
+    } else {
+      outputPath = defaultPaths.outputPath
+    }
+    return {
+      outputPath,
+      pointerPath: process.env.CATALOG_RELEASE_PATH ? formatTemplate(process.env.CATALOG_RELEASE_PATH, runId) : defaultPaths.pointerPath,
+    }
+  }
+
+  if (process.env.NODE_ENV === 'test') {
+    return null
+  }
+
+  if (existsSync('/data')) {
+    return defaultPaths
+  }
+
+  const defaultDir = resolve(import.meta.dirname, '../../../ui/src/data')
+  if (existsSync(dirname(defaultPaths.outputPath)) || existsSync(dirname(defaultPaths.pointerPath)) || existsSync(defaultDir)) {
+    return defaultPaths
+  }
+  return null
+}
+
+export function recordArtifactFailure(db: Database, runId: string, code: string): void {
+  try {
+    markArtifactFailed(db, runId, code)
+  } catch {
+    // A full or unavailable database must not mask the original publication diagnostic.
+  }
+}
+
 function computeFileSha256(filePath: string): string {
   const hash = createHash('sha256')
   const fd = openSync(filePath, 'r')
@@ -73,6 +156,12 @@ function computeFileSha256(filePath: string): string {
     closeSync(fd)
   }
   return hash.digest('hex')
+}
+
+export function verifyArtifactFile(filePath: string, expectedSha: string): void {
+  if (computeFileSha256(filePath) !== expectedSha) {
+    throw new ArtifactPublicationError('SQLite artifact SHA-256 mismatch', 'ASSET_SHA_MISMATCH')
+  }
 }
 
 function tryReusePreservedArtifact(
