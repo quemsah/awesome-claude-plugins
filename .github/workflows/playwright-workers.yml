@@ -54,8 +54,6 @@ jobs:
       - name: Build and verify catalog SQLite snapshot
         run: bun run prepare:catalog
         working-directory: awesomeclaudeplugins.com
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build Next.js app using Railway command
         run: bun run build:ui

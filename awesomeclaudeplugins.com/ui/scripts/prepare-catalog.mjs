@@ -144,15 +144,9 @@ async function fetchWithSafeRedirects(initialUrl, maxRedirects = 5) {
       }
     }
 
-    const headers = {}
-    if (process.env.GITHUB_TOKEN && currentParsed.hostname === 'api.github.com') {
-      headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`
-    }
-
     const timeoutSignal = AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS)
     const response = await fetch(currentUrl, {
       method: 'GET',
-      headers,
       redirect: 'manual',
       signal: timeoutSignal,
     })
