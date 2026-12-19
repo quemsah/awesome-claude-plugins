@@ -22,7 +22,7 @@
     "lint:scripts": "cd scripts && bun --bun biome lint --error-on-warnings .",
     "typecheck:scripts": "bun --bun tsc -p scripts/tsconfig.json"
   },
-  "packageManager": "bun@1.4.5",
+  "packageManager": "bun@1.5.0",
   "devDependencies": {
     "@biomejs/biome": "2.6.6",
     "@types/bun": "1.4.5",
