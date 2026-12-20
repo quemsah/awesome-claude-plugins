@@ -11,6 +11,8 @@ declare global {
   }
 }
 
+const sensitiveReferrerPattern = /[?#]/u
+
 type SimpleAnalyticsProps = {
   enabled: boolean
 }
@@ -43,11 +45,11 @@ export function SimpleAnalytics({ enabled }: SimpleAnalyticsProps) {
   // Ahrefs normally reports full URLs and link/form actions. Use manual pageviews
   // so catalog search terms and arbitrary query parameters are not sent.
   useEffect(() => {
-    if (!mayLoad || !ahrefsReady || !pathname || isPrivacyRestricted()) return
+    if (!(mayLoad && ahrefsReady && pathname) || isPrivacyRestricted()) return
     const script = document.getElementById('ahrefs-analytics')
-    const analytics = (window as Window & { 'AhrefsAnalytics'?: { sendEvent: (name: string) => void } })['AhrefsAnalytics']
-    if (!script || !analytics || lastAhrefsPath.current === pathname) return
-    if (document.referrer && /[?#]/u.test(document.referrer)) return
+    const analytics = Reflect.get(window, 'AhrefsAnalytics') as { sendEvent: (name: string) => void } | undefined
+    if (!(script && analytics) || lastAhrefsPath.current === pathname) return
+    if (document.referrer && sensitiveReferrerPattern.test(document.referrer)) return
     const url = new URL(pathname, window.location.origin)
     for (const key of ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content']) {
       const value = new URLSearchParams(window.location.search).get(key)
