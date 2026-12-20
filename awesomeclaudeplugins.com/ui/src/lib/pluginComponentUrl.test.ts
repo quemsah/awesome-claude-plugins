@@ -176,6 +176,23 @@ describe('getPluginComponentFileUrl', () => {
       ).toBeNull()
     })
 
+    it('does not open component links at a different ref when the selected ref contains a dot segment', () => {
+      for (const ref of ['.', 'release/./v1']) {
+        expect(getPluginComponentFileUrl('.', marketplaceRepo, ref, './commands/run.md')).toBeNull()
+        expect(
+          getPluginComponentFileUrl({ source: 'github', repo: 'acme/demo', ref }, marketplaceRepo, defaultBranch, './commands/run.md')
+        ).toBeNull()
+        expect(
+          getPluginComponentFileUrl(
+            { source: 'git-subdir', url: 'https://github.com/acme/demo', path: './plugins/demo', ref },
+            marketplaceRepo,
+            defaultBranch,
+            './commands/run.md'
+          )
+        ).toBeNull()
+      }
+    })
+
     it('rejects dot segments in GitHub repository identities and shorthand sources', () => {
       expect(getPluginComponentFileUrl('github:../plugins', marketplaceRepo, defaultBranch, 'file.md')).toBeNull()
       expect(getPluginComponentFileUrl('github:owner/repo.git/extra', marketplaceRepo, defaultBranch, 'file.md')).toBeNull()
@@ -255,6 +272,22 @@ describe('getPluginSourceLink', () => {
     expect(getPluginSourceLink({ source: 'url', url: 'not a url' }, repoPath, defaultBranch)).toBeNull()
     expect(getPluginSourceLink({ source: 'url', url: '../plugins' }, repoPath, defaultBranch)).toBeNull()
     expect(getPluginSourceLink({ source: 'url' }, repoPath, defaultBranch)).toBeNull()
+  })
+
+  it('does not build GitHub file or directory links with dot-segment refs', () => {
+    const ref = 'release/./v1'
+    const path = './plugins/demo'
+    expect(getPluginSourceLink(path, repoPath, ref)).toBeNull()
+    expect(getPluginSourceLink({ source: 'github', repo: 'acme/demo', ref }, repoPath, defaultBranch)).toMatchObject({
+      href: 'https://github.com/acme/demo',
+    })
+    expect(
+      getPluginSourceLink({ source: 'git-subdir', url: 'https://github.com/acme/demo', path, ref }, repoPath, defaultBranch)
+    ).toBeNull()
+    expect(getPluginSourceLink({ source: 'legacy/path', repo: 'acme/demo', path, ref }, repoPath, defaultBranch)).toBeNull()
+    expect(
+      getPluginSourceLink({ source: 'git-subdir', url: 'https://git.example.org/acme/demo.git', path, ref }, repoPath, defaultBranch)
+    ).toMatchObject({ href: 'https://git.example.org/acme/demo' })
   })
 
   it('links root git-subdir sources to the selected GitHub ref or the external repository', () => {

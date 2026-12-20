@@ -99,6 +99,11 @@ function getPluginSourceRef(source: Pick<PluginSource, 'sha' | 'ref' | 'branch' 
   return source.sha ?? source.commit ?? source.ref ?? source.branch
 }
 
+/** URL parsers normalize dot segments; they must not be used as GitHub refs. */
+function hasDotRefSegment(ref: string): boolean {
+  return ref.split('/').some((segment) => segment === '.' || segment === '..')
+}
+
 /** Prefer immutable source commits over moving branches and refs. */
 function resolvePluginRef(source: Pick<PluginSource, 'sha' | 'ref' | 'branch' | 'commit'>): string {
   return getPluginSourceRef(source) ?? 'HEAD'
@@ -173,7 +178,7 @@ export function getPluginComponentFileUrl(
   file: string
 ): string | null {
   const target = resolvePluginSourceTarget(source, marketplaceRepo, marketplaceDefaultBranch)
-  if (!(target?.repo && target.ref)) return null
+  if (!(target?.repo && target.ref) || hasDotRefSegment(target.ref)) return null
 
   const path = joinPluginPath(target.pluginRoot, file)
   if (!path) return null
@@ -207,6 +212,7 @@ function getRepositoryPathUrl(sourceUrl: string, ref: string, path: string, kind
 
   const repository = getGitHubRepository(sourceUrl)
   if (repository) {
+    if (hasDotRefSegment(ref)) return null
     const suffix = filePath ? `/${encodeGitHubPath(filePath)}` : ''
     return `${getGitHubRepositoryUrl(repository)}/${kind}/${encodeGitHubPath(ref)}${suffix}`
   }
@@ -253,7 +259,7 @@ function getStringPluginSourceLink(source: string, repoPath: string, defaultBran
     }
   }
 
-  if (!defaultBranch) return null
+  if (!defaultBranch || hasDotRefSegment(defaultBranch)) return null
   return {
     href: getGitHubBlobUrl(repoPath, defaultBranch, normalizedPath),
     displayText: source,
@@ -271,7 +277,7 @@ function getObjectPluginSourceLink(source: PluginSource): PluginSourceLink | nul
     const repository = getGitHubRepository(source.repo ?? source.url)
     if (!repository) return null
     return {
-      href: `${getGitHubRepositoryUrl(repository)}${ref ? `/tree/${encodeGitHubPath(ref)}` : ''}`,
+      href: `${getGitHubRepositoryUrl(repository)}${ref && !hasDotRefSegment(ref) ? `/tree/${encodeGitHubPath(ref)}` : ''}`,
       displayText,
       ariaLabel: `Open source repository ${repository} in a new tab`,
     }
@@ -301,7 +307,7 @@ function getObjectPluginSourceLink(source: PluginSource): PluginSourceLink | nul
     if (source.repo) {
       const repository = getGitHubRepository(source.repo)
       const filePath = normalizeRelativePath(source.path ?? sourceType)
-      if (!(repository && filePath)) return null
+      if (!(repository && filePath) || hasDotRefSegment(branch)) return null
       return {
         href: getGitHubBlobUrl(repository, branch, filePath),
         displayText,
