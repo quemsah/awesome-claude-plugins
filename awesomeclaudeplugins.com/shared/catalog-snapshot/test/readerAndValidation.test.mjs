@@ -13,7 +13,7 @@ import {
   SnapshotMismatchError,
   SnapshotBuildLockedError,
 } from '../src/errors.js'
-import { openPublicCatalog } from '../src/read.js'
+import { hasSearchableTerms, openPublicCatalog } from '../src/read.js'
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url))
 const fixturesDir = join(__dirname, '../../fixtures/catalog-snapshot/v1')
@@ -455,4 +455,13 @@ describe('readerAndValidation', () => {
     )
   })
 
+  it('exposes the canonical search-term tokenizer through hasSearchableTerms', () => {
+    for (const query of ['', '   ', 'c', 'c?', '?', '!!!', '   !!!   ', '+', '#', null, undefined, 42]) {
+      assert.equal(hasSearchableTerms(query), false, `expected ${JSON.stringify(query)} to be unsearchable`)
+    }
+
+    for (const query of ['claude c', 'c++', 'C#', '#devtools', 'foo+bar', 'C++17', 'claude']) {
+      assert.equal(hasSearchableTerms(query), true, `expected ${JSON.stringify(query)} to be searchable`)
+    }
+  })
 })

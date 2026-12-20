@@ -39,6 +39,10 @@ function getSearchTerms(query) {
   return terms.length === 0 || (terms.length === 1 && [...terms[0]].length < 2) ? [] : terms
 }
 
+export function hasSearchableTerms(query) {
+  return getSearchTerms(query).length > 0
+}
+
 const MAX_PAGINATION_VALUE = 2 ** 31 - 1
 // The public catalog API has always limited pageSize to 100.
 const MAX_PAGE_SIZE = 100

@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { openPublicCatalog, type PublicCatalogReader } from '@awesome-claude-plugins/catalog-snapshot/read'
+import { validateReleasePointer } from '@awesome-claude-plugins/catalog-snapshot/releasePointer'
 
 const SQLITE_READER_KEY = Symbol.for('awesome-claude-plugins.sqlite-catalog-reader')
 
@@ -45,16 +46,7 @@ export function getSqliteReader(): PublicCatalogReader {
   const manifestPath = getSqliteManifestPath()
   if (existsSync(manifestPath)) {
     try {
-      const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
-      if (
-        !manifest ||
-        typeof manifest !== 'object' ||
-        Array.isArray(manifest) ||
-        typeof manifest.snapshotId !== 'string' ||
-        typeof manifest.catalogFingerprint !== 'string'
-      ) {
-        throw new Error(`Invalid manifest structure at ${manifestPath}`)
-      }
+      const manifest = validateReleasePointer(JSON.parse(readFileSync(manifestPath, 'utf8')), 1)
       expected = {
         schemaVersion: 1,
         snapshotId: manifest.snapshotId,
