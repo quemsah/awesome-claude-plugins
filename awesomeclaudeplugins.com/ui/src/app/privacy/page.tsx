@@ -30,17 +30,20 @@ export default function PrivacyPage() {
           <section>
             <h2 className="text-foreground mb-2 text-xl font-semibold">Analytics</h2>
             <p>
-              In production, we use Simple Analytics to understand aggregate site usage. The analytics script honors Do Not Track and is not
-              loaded when your browser enables Global Privacy Control. Read the{' '}
+              We use{' '}
               <a
                 className="hover:text-foreground underline-offset-4 hover:underline"
                 href="https://www.simpleanalytics.com/privacy"
                 rel="noopener noreferrer"
                 target="_blank"
               >
-                Simple Analytics privacy policy
-              </a>
-              .
+                Simple Analytics
+              </a>{' '}
+              and{' '}
+              <a href="https://ahrefs.com/legal/privacy-policy" rel="noopener noreferrer" target="_blank">
+                Ahrefs Web Analytics
+              </a>{' '}
+              for website analytics.
             </p>
             <p className="mt-3">
               To measure feature utility and improve discovery, we collect anonymous functional events without any personally identifiable

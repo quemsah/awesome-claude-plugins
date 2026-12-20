@@ -1,6 +1,7 @@
 import type { Database } from 'bun:sqlite'
 import { isValidGitHubPathSegment } from '../github/identifiers.js'
 import { MARKETPLACE_INVALID_CONTENT_CACHE_VERSION } from '../github/marketplace.js'
+import { parseRepositoryUrl } from '../github/repositoryUrl.js'
 import { STANDALONE_PLUGIN_PARSER_VERSION } from '../github/standalonePlugin.js'
 
 export interface RepositoryRow {
@@ -410,15 +411,13 @@ export function recordHealthCheck(db: Database, id: number, at: string, canonica
   return db.transaction(() => {
     let keepId = id
     if (canonicalUrl) {
-      const identity = new URL(canonicalUrl).pathname.split('/')
-      const owner = identity.at(1)
-      const repo = identity.at(2)
-      if (!owner || !repo) throw new Error(`Canonical repository URL is missing owner or repository: ${canonicalUrl}`)
+      const identity = parseRepositoryUrl(canonicalUrl)
+      if (!identity) throw new Error(`Canonical repository URL is missing owner or repository: ${canonicalUrl}`)
       keepId = rebindCanonicalUrl(db, id, canonicalUrl, at).id
       db.prepare('UPDATE repositories SET owner = ?, owner_url = ?, repo_name = ? WHERE id = ?').run(
-        owner,
-        `https://github.com/${owner}`,
-        repo,
+        identity.owner,
+        `https://github.com/${identity.owner}`,
+        identity.repo,
         keepId,
       )
     }

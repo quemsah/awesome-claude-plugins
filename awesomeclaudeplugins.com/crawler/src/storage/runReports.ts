@@ -2,8 +2,9 @@ import type { Database } from 'bun:sqlite'
 import type { DiscoverySummary } from '../crawl/discover.js'
 import type { EnrichmentCounts } from '../crawl/enrich.js'
 import type { CrawlDiscoverySummary, CrawlSummary } from '../crawl/runCrawl.js'
-import type { GitHubRateBuckets } from '../github/rateBudget.js'
+import { GITHUB_RETRY_REASONS, type GitHubRateBuckets } from '../github/rateBudget.js'
 import { type DiscoveryQueryFamily, discoverySearchFamilies } from '../github/searchFamilies.js'
+import { nonnegativeInteger, record } from '../guards.js'
 import { getSetting, setSetting } from './runs.js'
 
 export type RunReport = Pick<CrawlSummary, 'enrichment' | 'warningCount' | 'errorCategories'> & {
@@ -20,58 +21,36 @@ type LegacyDiscoverySummary = Omit<DiscoverySummary, 'families' | 'warnings'> & 
 
 type StoredDiscoverySummary = DiscoverySummary | LegacyDiscoverySummary
 
-function record(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
-}
-
 function isEnrichment(value: unknown): value is EnrichmentCounts {
   return (
     record(value) &&
-    ['updated', 'unchangedOnError', 'newReady', 'newIncomplete', 'deleted404', 'deletedBlankUrl', 'conclusive', 'warnings'].every(
-      (field) => Number.isSafeInteger(value[field]) && typeof value[field] === 'number' && value[field] >= 0,
+    ['updated', 'unchangedOnError', 'newReady', 'newIncomplete', 'deleted404', 'deletedBlankUrl', 'conclusive', 'warnings'].every((field) =>
+      nonnegativeInteger(value[field]),
     ) &&
     optionalNonnegative(value.knownInvalidSkipped)
   )
 }
 
-function nonnegative(value: unknown): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
-}
-
 function nullableNonnegative(value: unknown): boolean {
-  return value === null || nonnegative(value)
+  return value === null || nonnegativeInteger(value)
 }
 
 function optionalNonnegative(value: unknown): boolean {
-  return value === undefined || nonnegative(value)
+  return value === undefined || nonnegativeInteger(value)
 }
 
-const retryReasons = new Set([
-  'network',
-  'body_read',
-  'server_5xx',
-  'primary_rate_limit',
-  'secondary_rate_limit',
-  'invalid_json',
-  'invalid_manifest',
-  'parser_internal',
-  'invalid_response',
-  'http_error',
-  'unexpected_304',
-  'graphql_timeout',
-  'graphql_invalid_response',
-])
+const retryReasons: ReadonlySet<string> = new Set(GITHUB_RETRY_REASONS)
 
 function validRetryMetrics(value: Record<string, unknown>): boolean {
   if (!optionalNonnegative(value.retries) || !optionalNonnegative(value.retryWaitMs)) return false
   if (value.retryReasons === undefined) return true
   if (!record(value.retryReasons)) return false
-  return Object.entries(value.retryReasons).every(([reason, count]) => retryReasons.has(reason) && nonnegative(count))
+  return Object.entries(value.retryReasons).every(([reason, count]) => retryReasons.has(reason) && nonnegativeInteger(count))
 }
 
 function validGraphQLRate(value: unknown): boolean {
   if (!record(value)) return false
-  const countersValid = ['requests', 'waitMs', 'totalCost'].every((field) => nonnegative(value[field]))
+  const countersValid = ['requests', 'waitMs', 'totalCost'].every((field) => nonnegativeInteger(value[field]))
   const nullableCountersValid = ['lastRemaining', 'lastCost', 'lastLimit', 'lastUsed'].every((field) => nullableNonnegative(value[field]))
   const latencyValid =
     optionalNonnegative(value.totalLatencyMs) &&
@@ -84,14 +63,14 @@ function validGraphQLRate(value: unknown): boolean {
 function validRateBucket(value: unknown): boolean {
   return (
     record(value) &&
-    nonnegative(value.requests) &&
-    nonnegative(value.waitMs) &&
+    nonnegativeInteger(value.requests) &&
+    nonnegativeInteger(value.waitMs) &&
     nullableNonnegative(value.lastRemaining) &&
     validRetryMetrics(value)
   )
 }
 
-function validRateBuckets(value: unknown): boolean {
+export function validRateBuckets(value: unknown): value is GitHubRateBuckets {
   if (!record(value)) return false
   if (!['code_search', 'core'].every((bucket) => validRateBucket(value[bucket]))) return false
   if (Object.hasOwn(value, 'repo_search') && !validRateBucket(value.repo_search)) return false
@@ -106,10 +85,10 @@ function isDiscoveryQueryFamily(value: unknown): value is DiscoveryQueryFamily {
 
 function validDiscoveryTotals(value: Record<string, unknown>): boolean {
   return (
-    nonnegative(value.newUrls) &&
-    nonnegative(value.existingUrls) &&
-    nonnegative(value.successfulRanges) &&
-    nonnegative(value.warningCount) &&
+    nonnegativeInteger(value.newUrls) &&
+    nonnegativeInteger(value.existingUrls) &&
+    nonnegativeInteger(value.successfulRanges) &&
+    nonnegativeInteger(value.warningCount) &&
     Array.isArray(value.warnings) &&
     value.warnings.length === value.warningCount
   )
@@ -120,7 +99,7 @@ function validDiscoveryWarning(warning: unknown): warning is Record<string, unkn
     record(warning) &&
     Array.isArray(warning.range) &&
     warning.range.length === 2 &&
-    warning.range.every(nonnegative) &&
+    warning.range.every(nonnegativeInteger) &&
     typeof warning.category === 'string' &&
     discoveryWarningCategories.includes(warning.category)
   )
@@ -148,7 +127,7 @@ function validDiscoveryFamilies(value: Record<string, unknown>, warningCounts: M
   let warningCount = 0
   for (const { queryFamily } of discoverySearchFamilies) {
     const family = families[queryFamily] ?? (queryFamily === 'plugin_filename_path' ? { successfulRanges: 0, warningCount: 0 } : undefined)
-    if (!record(family) || !nonnegative(family.successfulRanges) || !nonnegative(family.warningCount)) return false
+    if (!record(family) || !nonnegativeInteger(family.successfulRanges) || !nonnegativeInteger(family.warningCount)) return false
     if (family.warningCount !== warningCounts.get(queryFamily)) return false
     successfulRanges += family.successfulRanges
     warningCount += family.warningCount
@@ -161,8 +140,8 @@ function validSourceDiscovery(value: Record<string, unknown>): boolean {
   if (fields.every((field) => !Object.hasOwn(value, field))) return true // Reports created before source summaries.
   if (
     value.coverageScope !== 'configured_query_catalog' ||
-    !nonnegative(value.uniqueCandidates) ||
-    !nonnegative(value.uniqueCatalogAdditions) ||
+    !nonnegativeInteger(value.uniqueCandidates) ||
+    !nonnegativeInteger(value.uniqueCatalogAdditions) ||
     !record(value.sources)
   )
     return false
@@ -184,12 +163,12 @@ function validSourceDiscovery(value: Record<string, unknown>): boolean {
         'rejectedCandidates',
         'pendingCandidates',
         'saturatedPartitions',
-      ].every((field) => nonnegative(entry[field])) &&
+      ].every((field) => nonnegativeInteger(entry[field])) &&
       Array.isArray(entry.warnings) &&
       entry.warnings.every((warning) => typeof warning === 'string' && /^[a-z][a-z_-]{0,63}$/.test(warning)) &&
-      nonnegative(entry.acceptedMarketplaces) &&
-      nonnegative(entry.rejectedCandidates) &&
-      nonnegative(entry.pendingCandidates) &&
+      nonnegativeInteger(entry.acceptedMarketplaces) &&
+      nonnegativeInteger(entry.rejectedCandidates) &&
+      nonnegativeInteger(entry.pendingCandidates) &&
       optionalNonnegative(entry.acceptedStandalonePlugins) &&
       optionalNonnegative(entry.pluginSearchHits) &&
       optionalNonnegative(entry.pluginNonRootHits) &&
@@ -256,7 +235,7 @@ export function readRunReport(db: Database, runId: string): Partial<RunReport> |
     !isEnrichment(value.enrichment) ||
     !record(value.errorCategories) ||
     !isDiscovery(value.discovery) ||
-    !nonnegative(value.warningCount)
+    !nonnegativeInteger(value.warningCount)
   ) {
     throw new Error('Invalid stored crawl report')
   }
@@ -269,11 +248,13 @@ export function readRunReport(db: Database, runId: string): Partial<RunReport> |
   }
   const rate = value.rateBuckets
   if (rate !== undefined && !validRateBuckets(rate)) throw new Error('Invalid stored GitHub rate report')
-  if (value.durationMs !== undefined && !nonnegative(value.durationMs)) throw new Error('Invalid stored crawl duration')
+  if (value.durationMs !== undefined && !nonnegativeInteger(value.durationMs)) throw new Error('Invalid stored crawl duration')
   if (
     value.healthCheck !== undefined &&
     (!record(value.healthCheck) ||
-      !['checked', 'deleted', 'renamed', 'warnings'].every((key) => nonnegative((value.healthCheck as Record<string, unknown>)[key])))
+      !['checked', 'deleted', 'renamed', 'warnings'].every((key) =>
+        nonnegativeInteger((value.healthCheck as Record<string, unknown>)[key]),
+      ))
   ) {
     throw new Error('Invalid stored health-check report')
   }

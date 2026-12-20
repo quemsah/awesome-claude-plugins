@@ -1,8 +1,8 @@
 import { expect, it } from 'bun:test'
 import { prepareDraft, readDraftSnapshot } from '../../src/publish/publishRun.js'
 import { openDatabase } from '../../src/storage/db.js'
-import { populateFixture } from '../../src/storage/fixtureDb.js'
 import { beginRun, completeRun } from '../../src/storage/runs.js'
+import { populateFixture } from '../helpers/fixtureDb.js'
 
 it('validates crawler snapshots with the shared catalog and UI stats schemas', async () => {
   const db = openDatabase(':memory:')

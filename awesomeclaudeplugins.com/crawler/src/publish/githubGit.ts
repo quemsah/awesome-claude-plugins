@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { createReadStream } from 'node:fs'
 import type { components } from '@octokit/openapi-types'
 import type { FetchTransport } from '../fetch.js'
 import { isValidGitBranch, isValidGitHubOwner, isValidGitHubRepositoryName, isValidGitSha } from '../github/identifiers.js'
@@ -67,6 +67,16 @@ export class GitHubGitTimeoutError extends GitHubGitError {
     super('GitHub Git API request aborted or timed out')
     this.name = 'GitHubGitTimeoutError'
   }
+}
+
+async function measureFileSha256(filePath: string): Promise<{ sha256: string; size: number }> {
+  const hasher = createHash('sha256')
+  let size = 0
+  for await (const chunk of createReadStream(filePath)) {
+    hasher.update(chunk)
+    size += chunk.length
+  }
+  return { sha256: hasher.digest('hex'), size }
 }
 
 export type GitHubGitOptions = {
@@ -348,7 +358,8 @@ export class GitHubGitClient implements GitHubGit {
   private async postReleaseAsset(
     uploadUrlTemplate: string,
     assetName: string,
-    fileBytes: Buffer,
+    filePath: string,
+    fileSize: number,
     tagName: string,
     fileSha: string,
     releaseId: number,
@@ -364,10 +375,10 @@ export class GitHubGitClient implements GitHubGit {
           Authorization: `Bearer ${this.token}`,
           Accept: 'application/vnd.github+json',
           'Content-Type': 'application/octet-stream',
-          'Content-Length': String(fileBytes.length),
+          'Content-Length': String(fileSize),
           'X-GitHub-Api-Version': '2022-11-28',
         },
-        body: new Uint8Array(fileBytes),
+        body: Bun.file(filePath),
       })
     } catch (error) {
       throwIfShutdown(this.signal)
@@ -418,9 +429,9 @@ export class GitHubGitClient implements GitHubGit {
 
   async uploadReleaseAsset(tagName: string, assetName: string, filePath: string): Promise<UploadedReleaseAsset> {
     throwIfShutdown(this.signal)
-    // Capture the bytes immediately after draft verification, before any network wait.
-    const fileBytes = readFileSync(filePath)
-    const fileSha = createHash('sha256').update(fileBytes).digest('hex')
+    // Measure identity immediately after draft verification, before any network wait.
+    // The upload itself streams from disk rather than buffering the SQLite database.
+    const { sha256: fileSha, size: fileSize } = await measureFileSha256(filePath)
     const { releaseId, uploadUrlTemplate } = await this.getOrCreateRelease(tagName)
     const existingAsset = await this.findReleaseAsset(releaseId, assetName)
     if (existingAsset) {
@@ -428,7 +439,7 @@ export class GitHubGitClient implements GitHubGit {
     }
 
     try {
-      return await this.postReleaseAsset(uploadUrlTemplate, assetName, fileBytes, tagName, fileSha, releaseId)
+      return await this.postReleaseAsset(uploadUrlTemplate, assetName, filePath, fileSize, tagName, fileSha, releaseId)
     } catch (error) {
       if (error instanceof GitHubGitHttpError && (error.status === 422 || error.status === 409)) {
         return await this.retryVerifyExistingAsset(releaseId, tagName, assetName, fileSha, error)

@@ -48,6 +48,26 @@ function publicationConfig(env: NodeJS.ProcessEnv, readToken?: string) {
   return { publishToken, owner: parts[0], repo: parts[1], branch }
 }
 
+export function resolveDbPath(env: NodeJS.ProcessEnv = process.env): string {
+  return env.DB_PATH ?? ''
+}
+
+export function isRailwayEnvironment(env: NodeJS.ProcessEnv = process.env): boolean {
+  return Boolean(env.RAILWAY_PROJECT_ID || env.RAILWAY_ENVIRONMENT_ID || env.RAILWAY_SERVICE_ID)
+}
+
+export function hasRailwayEnvironmentId(env: NodeJS.ProcessEnv = process.env): boolean {
+  return Boolean(env.RAILWAY_ENVIRONMENT_ID)
+}
+
+export function resolveCatalogSqliteOutputPath(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  return env.CATALOG_SQLITE_OUTPUT_PATH
+}
+
+export function resolveCatalogReleasePath(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  return env.CATALOG_RELEASE_PATH
+}
+
 function parsePositiveInteger(value: string | undefined, defaultValue: number): number {
   if (value === undefined || value.trim() === '') return defaultValue
   const parsed = Number(value.trim())
@@ -55,28 +75,25 @@ function parsePositiveInteger(value: string | undefined, defaultValue: number): 
   return parsed
 }
 
-function parseBooleanFlag(value: string | undefined, defaultValue = false): boolean {
-  if (value === undefined || value.trim() === '') return defaultValue
-  const flag = value.trim()
+function parseBooleanFlag(value: string | undefined, allowWhitespace = false): boolean {
+  if (value === undefined) return false
+  const flag = allowWhitespace ? value.trim() : value
+  if (allowWhitespace && flag === '') return false
   if (flag !== 'true' && flag !== 'false') throw new ConfigurationError()
   return flag === 'true'
 }
 
 export function parseConfig(command: 'crawl' | 'publish', env: NodeJS.ProcessEnv): RuntimeConfig {
   if (!env.DB_PATH?.trim()) throw new ConfigurationError()
-  const flag = env.PUBLISH_ENABLED ?? 'false'
-  if (flag !== 'true' && flag !== 'false') throw new ConfigurationError()
-  const publishEnabled = flag === 'true'
-  const repoSearchFlag = env.REPOSITORY_SEARCH_ENABLED ?? 'false'
-  if (repoSearchFlag !== 'true' && repoSearchFlag !== 'false') throw new ConfigurationError()
-  const repositorySearchEnabled = repoSearchFlag === 'true'
+  const publishEnabled = parseBooleanFlag(env.PUBLISH_ENABLED)
+  const repositorySearchEnabled = parseBooleanFlag(env.REPOSITORY_SEARCH_ENABLED)
   const repositorySearchMaxRequests = parsePositiveInteger(env.REPOSITORY_SEARCH_MAX_REQUESTS, DEFAULT_REPOSITORY_SEARCH_MAX_REQUESTS)
   const enrichmentMaxPendingCandidates = parsePositiveInteger(
     env.ENRICHMENT_MAX_PENDING_CANDIDATES,
     DEFAULT_ENRICHMENT_MAX_PENDING_CANDIDATES,
   )
   const readyRefreshMaxCandidates = parsePositiveInteger(env.READY_REFRESH_MAX_CANDIDATES, DEFAULT_READY_REFRESH_MAX_CANDIDATES)
-  const reconcileExpiredGaps = parseBooleanFlag(env.RECONCILE_EXPIRED_GAPS, false)
+  const reconcileExpiredGaps = parseBooleanFlag(env.RECONCILE_EXPIRED_GAPS, true)
   const credentials = telegramCredentials(env, publishEnabled)
   if (command === 'publish' && !publishEnabled) throw new ConfigurationError()
   const readToken = env.GITHUB_READ_TOKEN?.trim()

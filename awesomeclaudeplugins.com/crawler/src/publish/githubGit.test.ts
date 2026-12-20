@@ -413,6 +413,10 @@ describe('GitHubGitClient', () => {
         ['POST', 'https://uploads.github.com/repos/acme/catalog/releases/10/assets?name=catalog.sqlite'],
         ['GET', downloadUrl],
       ])
+      const upload = requiredTestValue(requests[2]).init
+      expect(upload?.headers).toMatchObject({ 'Content-Length': String(content.length) })
+      expect(upload?.body).not.toBeInstanceOf(Uint8Array)
+      expect(Buffer.from(await new Response(upload?.body).arrayBuffer())).toEqual(content)
     } finally {
       rmSync(tmp, { recursive: true, force: true })
     }

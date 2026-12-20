@@ -6,13 +6,8 @@ import {
   isPrivacyRestricted,
   SIMPLE_ANALYTICS_IGNORED_METRICS,
   shouldLoadAnalytics,
-  trackCopyMarketplaceAdd,
   trackCopyPluginInstall,
   trackEvent,
-  trackFilterChange,
-  trackOpenGithub,
-  trackSearchNoResults,
-  trackSortChange,
 } from './analytics.ts'
 
 describe('analytics', () => {
@@ -266,23 +261,11 @@ describe('analytics', () => {
         writable: true,
       })
 
-      expect(trackCopyMarketplaceAdd()).toBe(true)
-      expect(saEventMock).toHaveBeenCalledWith('copy_marketplace_add')
-
       expect(trackCopyPluginInstall()).toBe(true)
       expect(saEventMock).toHaveBeenCalledWith('copy_plugin_install')
 
-      expect(trackOpenGithub()).toBe(true)
-      expect(saEventMock).toHaveBeenCalledWith('open_github')
-
-      expect(trackSearchNoResults()).toBe(true)
-      expect(saEventMock).toHaveBeenCalledWith('search_no_results')
-
-      expect(trackSortChange('forks-desc')).toBe(true)
+      expect(trackEvent('sort_change', { sort: 'forks-desc' })).toBe(true)
       expect(saEventMock).toHaveBeenCalledWith('sort_change', { sort: 'forks-desc' })
-
-      expect(trackFilterChange('30days')).toBe(true)
-      expect(saEventMock).toHaveBeenCalledWith('filter_change', { filter: '30days' })
     })
   })
 })

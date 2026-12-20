@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test'
-import { toRouteTemplate, UNMATCHED_ROUTE } from './webVitalsPath.ts'
+import { getHttpOrigin, toRouteTemplate, UNMATCHED_ROUTE } from './webVitalsPath.ts'
 
 const ROUTE_TEMPLATES = new Set(['/', '/about', '/privacy', '/stats', '/browse/[page]', '/[owner]/[repo]', UNMATCHED_ROUTE])
 
@@ -60,6 +60,32 @@ describe('toRouteTemplate', () => {
 
     for (const path of craftedPaths) {
       expect(ROUTE_TEMPLATES.has(toRouteTemplate(path)), path).toBe(true)
+    }
+  })
+})
+
+describe('getHttpOrigin', () => {
+  it('returns origins only for valid HTTP(S) URLs', () => {
+    expect(getHttpOrigin('https://avatars.githubusercontent.com/u/123?token=private')).toBe('https://avatars.githubusercontent.com')
+    expect(getHttpOrigin('http://example.com/path')).toBe('http://example.com')
+    expect(getHttpOrigin('javascript:alert(1)')).toBeUndefined()
+    expect(getHttpOrigin('not a url')).toBeUndefined()
+    expect(getHttpOrigin(undefined)).toBeUndefined()
+  })
+
+  it('rethrows unexpected URL parsing failures', () => {
+    const OriginalUrl = globalThis.URL
+    class ThrowingUrl extends OriginalUrl {
+      constructor() {
+        super('https://example.com')
+        throw new RangeError('unexpected URL failure')
+      }
+    }
+    globalThis.URL = ThrowingUrl as typeof URL
+    try {
+      expect(() => getHttpOrigin('https://example.com')).toThrow('unexpected URL failure')
+    } finally {
+      globalThis.URL = OriginalUrl
     }
   })
 })

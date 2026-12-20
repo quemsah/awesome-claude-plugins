@@ -10,9 +10,21 @@
 const BROWSE_ROUTE = '/browse/[page]'
 const REPOSITORY_ROUTE = '/[owner]/[repo]'
 const STATIC_ROUTES = new Set(['/', '/about', '/privacy', '/stats'])
-const RESERVED_REPOSITORY_ROOTS = new Set(['.well-known', '_next', 'api', 'browse', 'sitemap'])
+export const RESERVED_REPOSITORY_ROOTS: ReadonlySet<string> = new Set(['.well-known', '_next', 'api', 'browse', 'sitemap'])
 
 export const UNMATCHED_ROUTE = 'other'
+
+export function getHttpOrigin(value: string | undefined): string | undefined {
+  if (!value) return undefined
+
+  try {
+    const url = new URL(value)
+    return url.protocol === 'http:' || url.protocol === 'https:' ? url.origin : undefined
+  } catch (error) {
+    if (error instanceof TypeError) return undefined
+    throw error
+  }
+}
 
 export function toRouteTemplate(pathname: string): string {
   const trimmed = pathname !== '/' && pathname.endsWith('/') ? pathname.slice(0, -1) : pathname

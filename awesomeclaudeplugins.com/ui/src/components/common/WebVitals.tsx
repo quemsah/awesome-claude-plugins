@@ -1,6 +1,7 @@
 'use client'
 
 import { useReportWebVitals } from 'next/web-vitals'
+import { getHttpOrigin } from '../../lib/webVitalsPath.ts'
 
 export function WebVitals() {
   useReportWebVitals((metric) => {
@@ -27,16 +28,4 @@ export function WebVitals() {
   })
 
   return null
-}
-
-function getHttpOrigin(value: string | undefined): string | undefined {
-  if (!value) return undefined
-
-  try {
-    const url = new URL(value)
-    return url.protocol === 'http:' || url.protocol === 'https:' ? url.origin : undefined
-  } catch (error) {
-    if (error instanceof TypeError) return undefined
-    throw error
-  }
 }

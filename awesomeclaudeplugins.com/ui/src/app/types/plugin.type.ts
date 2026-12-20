@@ -214,35 +214,8 @@ function recoverPluginWithValidMetadata(entry: Record<string, unknown>): Plugin 
   return plugin
 }
 
-export const MarketplacePluginsSchema: z.ZodMiniType<MarketplacePluginsResult> = z.transform((value, context): MarketplacePluginsResult => {
-  const result: MarketplacePluginsResult = { plugins: [], invalidPluginCount: 0, issues: [] }
-  try {
-    parseSharedMarketplace(value)
-  } catch {
-    context.issues.push({
-      code: 'custom',
-      message: 'Marketplace must have non-empty name, non-empty owner.name, and a plugins array',
-      input: value,
-    })
-    return result
-  }
-  if (
-    !isRecord(value) ||
-    typeof value.name !== 'string' ||
-    value.name.trim().length === 0 ||
-    !isRecord(value.owner) ||
-    typeof value.owner.name !== 'string' ||
-    value.owner.name.length === 0 ||
-    !Array.isArray(value.plugins)
-  ) {
-    context.issues.push({
-      code: 'custom',
-      message: 'Marketplace must have non-empty name, non-empty owner.name, and a plugins array',
-      input: value,
-    })
-    return result
-  }
-  value.plugins.forEach((entry, index) => {
+function collectMarketplacePlugins(entries: readonly unknown[], result: MarketplacePluginsResult): void {
+  entries.forEach((entry, index) => {
     const candidate = isRecord(entry)
       ? {
           ...entry,
@@ -280,7 +253,32 @@ export const MarketplacePluginsSchema: z.ZodMiniType<MarketplacePluginsResult> =
       })
     }
   })
+}
+
+/**
+ * Validate plugin entries in a marketplace whose root contract was already checked by the
+ * shared marketplace parser (for example after `loadRepositoryManifest`).
+ */
+export function parseMarketplacePlugins(manifest: unknown): MarketplacePluginsResult {
+  const result: MarketplacePluginsResult = { plugins: [], invalidPluginCount: 0, issues: [] }
+  if (isRecord(manifest) && Array.isArray(manifest.plugins)) {
+    collectMarketplacePlugins(manifest.plugins, result)
+  }
   return result
+}
+
+export const MarketplacePluginsSchema: z.ZodMiniType<MarketplacePluginsResult> = z.transform((value, context): MarketplacePluginsResult => {
+  try {
+    parseSharedMarketplace(value)
+  } catch {
+    context.issues.push({
+      code: 'custom',
+      message: 'Marketplace must have non-empty name, non-empty owner.name, and a plugins array',
+      input: value,
+    })
+    return { plugins: [], invalidPluginCount: 0, issues: [] }
+  }
+  return parseMarketplacePlugins(value)
 })
 
 export function getStandalonePluginForDisplay(value: unknown): Plugin {

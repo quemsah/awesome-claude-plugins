@@ -1,7 +1,8 @@
 import type { Database } from 'bun:sqlite'
 import type { GitHubRateBuckets } from '../github/rateBudget.js'
 import { hasCanonicalIdentity, isPublishableRepository, iterateCoreCompleteReadiness } from './repositories.js'
-import { getSetting } from './runs.js'
+import { validRateBuckets } from './runReports.js'
+import { readRunRateMetricsSetting } from './settings.js'
 
 export type CrawlProgressInspection = {
   run: {
@@ -75,12 +76,11 @@ function repositoryBreakdown(db: Database) {
 }
 
 function storedRateBuckets(db: Database, runId: string): GitHubRateBuckets | null {
-  const raw = getSetting(db, `run_rate_metrics_${runId}`)
+  const raw = readRunRateMetricsSetting(db, runId)
   if (raw === null) return null
   try {
     const value: unknown = JSON.parse(raw)
-    if (typeof value !== 'object' || value === null || !('code_search' in value) || !('core' in value)) return null
-    return value as GitHubRateBuckets
+    return validRateBuckets(value) ? value : null
   } catch {
     return null
   }

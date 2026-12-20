@@ -1,5 +1,4 @@
-import { createHash } from 'node:crypto'
-import { closeSync, existsSync, mkdirSync, openSync, readSync, renameSync, rmdirSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, renameSync, rmdirSync, rmSync } from 'node:fs'
 import { dirname } from 'node:path'
 import {
   CorruptedSnapshotError,
@@ -12,6 +11,7 @@ import {
   calculateCatalogFingerprint,
   createCatalogFingerprintHasher,
 } from './fingerprint.js'
+import { hashFileSha256Sync } from './hash.js'
 import { openSqliteDatabase } from './sqliteDatabase.js'
 import { sqlitePragma } from './sqlitePragma.js'
 
@@ -46,22 +46,6 @@ function statsMatchExistingSnapshot(existingDb, stats) {
     const row = rows[index]
     return row.id === stat.id && row.date === stat.date && row.size === stat.size
   })
-}
-
-function hashFileSha256Sync(filePath) {
-  const fd = openSync(filePath, 'r')
-  try {
-    const hash = createHash('sha256')
-    const buffer = Buffer.alloc(64 * 1024)
-    let bytesRead = readSync(fd, buffer, 0, buffer.length, null)
-    while (bytesRead > 0) {
-      hash.update(buffer.subarray(0, bytesRead))
-      bytesRead = readSync(fd, buffer, 0, buffer.length, null)
-    }
-    return hash.digest('hex')
-  } finally {
-    closeSync(fd)
-  }
 }
 
 function ftsMatchesCanonicalRecords(db) {
@@ -100,31 +84,43 @@ function manifestFromDatabase(db, outputPath) {
   }
 }
 
+function assertValidQuickCheck(db, message) {
+  const check = sqlitePragma(db, 'quick_check')
+  if (!Array.isArray(check) || check.length === 0 || check[0]?.quick_check !== 'ok') {
+    throw new CorruptedSnapshotError(message)
+  }
+}
+
+function assertExistingSnapshotMatches(existingDb, meta, candidateMeta, candidateStats, message) {
+  if (
+    meta.schema_version !== candidateMeta.schema_version ||
+    meta.generator_version !== candidateMeta.generator_version ||
+    meta.catalog_fingerprint !== candidateMeta.catalog_fingerprint ||
+    !statsMatchExistingSnapshot(existingDb, candidateStats) ||
+    !ftsMatchesCanonicalRecords(existingDb)
+  ) {
+    throw new SnapshotMismatchError(message)
+  }
+}
+
 function compareExistingToStaging(outputPath, stagingPath, snapshotId) {
   if (!existsSync(outputPath)) return null
   const existing = openSqliteDatabase(outputPath, { readonly: true, create: false })
   try {
-    const check = sqlitePragma(existing, 'quick_check')
-    if (!Array.isArray(check) || check[0]?.quick_check !== 'ok') {
-      throw new CorruptedSnapshotError(`Existing snapshot failed quick_check: ${outputPath}`)
-    }
+    assertValidQuickCheck(existing, `Existing snapshot failed quick_check: ${outputPath}`)
     const meta = existing.prepare('SELECT * FROM catalog_metadata WHERE id = 1').get()
     if (!meta || meta.snapshot_id !== snapshotId) return null
     const staging = openSqliteDatabase(stagingPath, { readonly: true, create: false })
     try {
       const candidate = staging.prepare('SELECT * FROM catalog_metadata WHERE id = 1').get()
       const candidateStats = staging.prepare('SELECT id, date, size FROM statistics ORDER BY source_order').all()
-      if (
-        meta.schema_version !== candidate.schema_version ||
-        meta.generator_version !== candidate.generator_version ||
-        meta.catalog_fingerprint !== candidate.catalog_fingerprint ||
-        !statsMatchExistingSnapshot(existing, candidateStats) ||
-        !ftsMatchesCanonicalRecords(existing)
-      ) {
-        throw new SnapshotMismatchError(
-          `Snapshot immutability violation: ID "${snapshotId}" already exists with different or invalid content`
-        )
-      }
+      assertExistingSnapshotMatches(
+        existing,
+        meta,
+        candidate,
+        candidateStats,
+        `Snapshot immutability violation: ID "${snapshotId}" already exists with different or invalid content`
+      )
       return manifestFromDatabase(existing, outputPath)
     } finally {
       staging.close(true)
@@ -139,36 +135,28 @@ function tryReuseExistingSnapshot(outputPath, snapshotId, records, stats) {
   try {
     const existingDb = openSqliteDatabase(outputPath, { readonly: true, create: false })
     try {
-      const check = sqlitePragma(existingDb, 'quick_check')
-      if (!Array.isArray(check) || check.length === 0 || check[0].quick_check !== 'ok') {
-        throw new CorruptedSnapshotError(`Existing catalog database failed quick_check: ${outputPath}`)
-      }
+      assertValidQuickCheck(existingDb, `Existing catalog database failed quick_check: ${outputPath}`)
       const meta = existingDb.prepare('SELECT * FROM catalog_metadata WHERE id = 1').get()
       if (!meta) throw new CorruptedSnapshotError(`Existing catalog database lacks metadata: ${outputPath}`)
 
-      if (meta.snapshot_id === snapshotId) {
-        // A one-shot Iterable must be compared after writing a staging DB, without consuming it twice.
-        if (!Array.isArray(records) || !Array.isArray(stats)) return null
+      if (meta.snapshot_id !== snapshotId) return null
 
-        const currentFingerprint = calculateCatalogFingerprint(records)
-        const currentStatsMatch = statsMatchExistingSnapshot(existingDb, stats)
-        const schemaMatches = meta.schema_version === SCHEMA_VERSION
-        const generatorMatches = meta.generator_version === GENERATOR_VERSION
+      // A one-shot Iterable must be compared after writing a staging DB, without consuming it twice.
+      if (!Array.isArray(records) || !Array.isArray(stats)) return null
 
-        if (
-          !schemaMatches ||
-          !generatorMatches ||
-          currentFingerprint !== meta.catalog_fingerprint ||
-          !currentStatsMatch ||
-          !ftsMatchesCanonicalRecords(existingDb)
-        ) {
-          throw new SnapshotMismatchError(
-            `Snapshot immutability violation: A snapshot with ID "${snapshotId}" already exists at "${outputPath}" with different contents or schema`
-          )
-        }
+      assertExistingSnapshotMatches(
+        existingDb,
+        meta,
+        {
+          schema_version: SCHEMA_VERSION,
+          generator_version: GENERATOR_VERSION,
+          catalog_fingerprint: calculateCatalogFingerprint(records)
+        },
+        stats,
+        `Snapshot immutability violation: A snapshot with ID "${snapshotId}" already exists at "${outputPath}" with different contents or schema`
+      )
 
-        return manifestFromDatabase(existingDb, outputPath)
-      }
+      return manifestFromDatabase(existingDb, outputPath)
     } finally {
       existingDb.close(true)
     }
@@ -178,7 +166,6 @@ function tryReuseExistingSnapshot(outputPath, snapshotId, records, stats) {
     }
     throw new CorruptedSnapshotError(`Existing catalog database cannot be reused: ${outputPath}`, { cause: error })
   }
-  return null
 }
 
 function initCatalogSchema(db) {

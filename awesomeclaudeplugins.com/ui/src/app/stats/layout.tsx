@@ -1,37 +1,20 @@
 import type { Metadata } from 'next'
 import { BASE_URL, DEFAULT_OG_IMAGE } from '../../lib/constants.ts'
-import { withSiteAlternates } from '../../lib/metadata.ts'
+import { buildPageMetadata, SITE_NAME } from '../../lib/metadata.ts'
 
-export const metadata: Metadata = {
+export const metadata: Metadata = buildPageMetadata({
   title: 'Repository statistics',
   description: 'Explore Claude Code plugin adoption statistics, repository growth trends and usage patterns across GitHub',
-  openGraph: {
-    title: 'Repository statistics | Awesome Claude Plugins',
-    description: 'Explore Claude Code plugin adoption statistics, repository growth trends and usage patterns across GitHub',
-    url: `${BASE_URL}/stats`,
-    type: 'website',
-    images: [
-      {
-        url: DEFAULT_OG_IMAGE,
-        width: 1200,
-        height: 630,
-        alt: 'Awesome Claude Code Plugin Statistics',
-      },
-    ],
+  openGraphTitle: `Repository statistics | ${SITE_NAME}`,
+  url: `${BASE_URL}/stats`,
+  markdownUrl: `${BASE_URL}/stats.md`,
+  image: {
+    url: DEFAULT_OG_IMAGE,
+    alt: 'Awesome Claude Plugin Statistics',
+    width: 1200,
+    height: 630,
   },
-  alternates: withSiteAlternates({
-    canonical: `${BASE_URL}/stats`,
-    types: {
-      'text/markdown': `${BASE_URL}/stats.md`,
-    },
-  }),
-  twitter: {
-    card: 'summary_large_image',
-    title: 'Repository statistics | Awesome Claude Plugins',
-    description: 'Explore Claude Code plugin adoption statistics, repository growth trends and usage patterns across GitHub',
-    images: [DEFAULT_OG_IMAGE],
-  },
-}
+})
 
 export default function StatsLayout({ children }: { children: React.ReactNode }) {
   return <>{children}</>

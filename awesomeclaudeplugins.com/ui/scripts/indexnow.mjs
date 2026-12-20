@@ -1,10 +1,10 @@
-import { createHash } from 'node:crypto'
-import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { buildCatalogRecordsFromSqlite, diffCatalogRecords } from './indexnow-changes.mjs'
 import { loadBaseline, saveBaseline, sendIndexNowBatch } from './indexnow-state.mjs'
+import { buildCatalogAssetUrl, downloadVerifiedReleaseArtifact, MAX_CATALOG_ARTIFACT_BYTES } from './release-artifact.mjs'
 
 const SITE_URL = process.env.INDEXNOW_SITE_URL ?? 'https://awesomeclaudeplugins.com'
 const SITEMAP_URL = new URL('/sitemap.xml', SITE_URL)
@@ -16,7 +16,6 @@ const RESOLVE_DEPLOYED = process.env.INDEXNOW_RESOLVE_DEPLOYED === 'true'
 const SNAPSHOT_ID_PATTERN = /^[a-zA-Z0-9._-]+$/
 const REPOSITORY_PATTERN = /^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/
 const RELEASE_SHA256_PATTERN = /^sha256:[a-f0-9]{64}$/i
-const MAX_CATALOG_ARTIFACT_BYTES = 512 * 1024 * 1024
 const CATALOG_FINGERPRINT_PATTERN = /^[a-f0-9]{64}$/i
 const BASELINE_PATH =
   process.env.INDEXNOW_BASELINE_PATH ?? fileURLToPath(new URL('../.indexnow-cache/indexnow-state.sqlite', import.meta.url))
@@ -155,7 +154,7 @@ async function resolveReleaseArtifact(snapshotId) {
   }
 
   const releaseTag = `catalog-${snapshotId}`
-  const assetUrl = `https://github.com/${repository}/releases/download/${releaseTag}/catalog.sqlite`
+  const assetUrl = buildCatalogAssetUrl(repository, snapshotId)
   const releaseApiUrl = `https://api.github.com/repos/${repository}/releases/tags/${releaseTag}`
   const headers = new Headers({ accept: 'application/vnd.github+json' })
   if (process.env.GITHUB_TOKEN) headers.set('authorization', `Bearer ${process.env.GITHUB_TOKEN}`)
@@ -186,53 +185,6 @@ async function resolveReleaseArtifact(snapshotId) {
   return { artifactUrl: assetUrl, expectedSha256: asset.digest.slice('sha256:'.length).toLowerCase(), expectedSize: asset.size }
 }
 
-/** Download a release asset with bounded memory, streaming hash verification and clean cancellation. */
-async function downloadVerifiedArtifact({ artifactUrl, tempPath, expectedSize, expectedSha256, snapshotId }) {
-  const response = await fetch(artifactUrl, { signal: AbortSignal.timeout(300_000) })
-  if (!response.ok) throw new Error(`Failed to download deployed catalog ${snapshotId}: HTTP ${response.status}`)
-  const reader = response.body?.getReader()
-  if (!reader) throw new Error('Deployed catalog download has no readable body')
-
-  const digest = createHash('sha256')
-  let fd
-  let downloaded = 0
-  let completed = false
-  try {
-    fd = openSync(tempPath, 'wx')
-    while (true) {
-      const { done, value } = await reader.read()
-      if (done) break
-      downloaded += value.byteLength
-      if (downloaded > expectedSize || downloaded > MAX_CATALOG_ARTIFACT_BYTES) {
-        throw new Error('Downloaded catalog artifact exceeds its declared or maximum permitted size')
-      }
-      digest.update(value)
-      let offset = 0
-      while (offset < value.byteLength) {
-        const written = writeSync(fd, value, offset, value.byteLength - offset)
-        if (written <= 0) throw new Error('Unable to write downloaded catalog artifact')
-        offset += written
-      }
-    }
-    completed = true
-  } finally {
-    try {
-      if (fd !== undefined) closeSync(fd)
-    } finally {
-      // releaseLock() alone does not stop an unfinished HTTP response body.
-      if (!completed) await reader.cancel().catch(() => {})
-      reader.releaseLock()
-    }
-  }
-
-  if (downloaded !== expectedSize) {
-    throw new Error(`Downloaded catalog artifact size mismatch: expected ${expectedSize}, got ${downloaded}`)
-  }
-  if (digest.digest('hex') !== expectedSha256) {
-    throw new Error('Downloaded catalog artifact SHA-256 mismatch')
-  }
-}
-
 async function resolveDeployedCatalog(localCatalog) {
   if (!RESOLVE_DEPLOYED) return localCatalog
 
@@ -257,7 +209,12 @@ async function resolveDeployedCatalog(localCatalog) {
     const tempDir = mkdtempSync(join(tmpdir(), 'indexnow-catalog-'))
     const tempPath = join(tempDir, 'catalog.sqlite')
     try {
-      await downloadVerifiedArtifact({ artifactUrl, tempPath, expectedSize, expectedSha256, snapshotId: deployed.snapshotId })
+      await downloadVerifiedReleaseArtifact({
+        artifactUrl,
+        outputPath: tempPath,
+        expectedSize,
+        expectedSha256,
+      })
       const resolved = buildCatalogRecordsFromSqlite(tempPath, SITE_URL, {
         snapshotId: deployed.snapshotId,
         catalogFingerprint: deployed.sha256,

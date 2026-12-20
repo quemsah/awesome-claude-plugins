@@ -1,5 +1,6 @@
 import type { components, operations } from '@octokit/openapi-types'
 import type { FetchTransport } from '../fetch.js'
+import { nonnegativeInteger, record, retryAfter } from '../guards.js'
 import { throwIfShutdown } from '../shutdown.js'
 import { type Marketplace, MarketplaceFormatError, parseMarketplace } from './marketplace.js'
 import { type Clock, type GitHubRetryReason, RateBudget, type RateLog, type RateResource, systemClock } from './rateBudget.js'
@@ -174,20 +175,12 @@ function requestAttempts(value: number | undefined): number {
   return value
 }
 
-function record(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
-}
-
 function nonempty(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0
 }
 
 function description(value: unknown): value is string | null {
   return value === null || typeof value === 'string'
-}
-
-function count(value: unknown): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 }
 
 export function parseBlockedRepositoryResponse(body: string): { reason: string; createdAt?: string } | null {
@@ -212,10 +205,26 @@ export function parseBlockedRepositoryResponse(body: string): { reason: string; 
   return null
 }
 
+function blockedRepositoryResult<T>(
+  status: number,
+  blocked: ReturnType<typeof parseBlockedRepositoryResponse>,
+  retryCount: number,
+  fallbackReason: string,
+): RepoResult<T> {
+  return {
+    kind: 'repository-blocked',
+    status,
+    reason: 'Repository access blocked',
+    blockReason: blocked?.reason ?? fallbackReason,
+    ...(blocked?.createdAt === undefined ? {} : { blockedAt: blocked.createdAt }),
+    retryCount,
+  }
+}
+
 function parseSearch(value: unknown): SearchPage {
   if (
     !record(value) ||
-    !count(value.total_count) ||
+    !nonnegativeInteger(value.total_count) ||
     typeof value.incomplete_results !== 'boolean' ||
     !Array.isArray(value.items) ||
     !value.items.every(
@@ -237,7 +246,7 @@ function parseSearch(value: unknown): SearchPage {
 function parseRepositorySearch(value: unknown): RepositorySearchPage {
   if (
     !record(value) ||
-    !count(value.total_count) ||
+    !nonnegativeInteger(value.total_count) ||
     typeof value.incomplete_results !== 'boolean' ||
     !Array.isArray(value.items) ||
     !value.items.every(
@@ -261,9 +270,9 @@ function parseRepository(value: unknown): GitHubRepo {
     !nonempty(value.html_url) ||
     !nonempty(value.name) ||
     !description(value.description) ||
-    !count(value.stargazers_count) ||
-    !count(value.forks_count) ||
-    !count(value.subscribers_count) ||
+    !nonnegativeInteger(value.stargazers_count) ||
+    !nonnegativeInteger(value.forks_count) ||
+    !nonnegativeInteger(value.subscribers_count) ||
     !nonempty(value.pushed_at) ||
     (value.archived !== undefined && typeof value.archived !== 'boolean') ||
     (value.license !== undefined &&
@@ -302,15 +311,15 @@ function isGraphQLRepoPayload(value: unknown): value is GraphQLRepoPayload {
     value.object === null ||
     (record(value.object) &&
       nonempty(value.object.oid) &&
-      (value.object.byteSize === undefined || count(value.object.byteSize)) &&
+      (value.object.byteSize === undefined || nonnegativeInteger(value.object.byteSize)) &&
       (value.object.isBinary === undefined || value.object.isBinary === null || typeof value.object.isBinary === 'boolean'))
   return [
     nonempty(value.id),
     nonempty(value.url),
     nonempty(value.name),
     description(value.description),
-    count(value.stargazerCount),
-    count(value.forkCount),
+    nonnegativeInteger(value.stargazerCount),
+    nonnegativeInteger(value.forkCount),
     nonempty(value.pushedAt),
     typeof value.isPrivate === 'boolean',
     value.isArchived === undefined || typeof value.isArchived === 'boolean',
@@ -319,7 +328,7 @@ function isGraphQLRepoPayload(value: unknown): value is GraphQLRepoPayload {
       (record(value.licenseInfo) && (value.licenseInfo.spdxId === null || typeof value.licenseInfo.spdxId === 'string')),
     nonempty(value.owner.login),
     nonempty(value.owner.url),
-    count(value.watchers.totalCount),
+    nonnegativeInteger(value.watchers.totalCount),
     validObject,
   ].every(Boolean)
 }
@@ -355,7 +364,7 @@ function parseGraphQLMarketplaceBlob(value: unknown): GitHubGraphQLMarketplaceBl
   if (
     !nonempty(blob.oid) ||
     (blob.text !== null && typeof blob.text !== 'string') ||
-    !count(blob.byteSize) ||
+    !nonnegativeInteger(blob.byteSize) ||
     (blob.isBinary !== null && typeof blob.isBinary !== 'boolean') ||
     typeof blob.isTruncated !== 'boolean'
   ) {
@@ -374,10 +383,10 @@ function parseGraphQLMarketplaceBlob(value: unknown): GitHubGraphQLMarketplaceBl
 function parseGraphQLRateLimit(value: unknown): GraphQLRateLimit {
   if (
     !record(value) ||
-    !count(value.cost) ||
-    !count(value.remaining) ||
-    !count(value.limit) ||
-    !count(value.used) ||
+    !nonnegativeInteger(value.cost) ||
+    !nonnegativeInteger(value.remaining) ||
+    !nonnegativeInteger(value.limit) ||
+    !nonnegativeInteger(value.used) ||
     !nonempty(value.resetAt) ||
     Number.isNaN(Date.parse(value.resetAt))
   ) {
@@ -393,13 +402,49 @@ function safeEntityTag(value: string | null): string | null {
   return trimmed.length <= 512 && /^(?:W\/)?"[!#-~\x80-\xff]*"$/.test(trimmed) ? trimmed : null
 }
 
-function retryAfter(headers: Headers, now: number): number | null {
-  const raw = headers.get('retry-after')
-  if (raw === null) return null
-  const seconds = Number(raw)
-  if (raw.trim() !== '' && Number.isFinite(seconds) && seconds >= 0) return Math.ceil(seconds * 1000)
-  const date = Date.parse(raw)
-  return Number.isNaN(date) ? null : Math.max(0, date - now)
+export type ManifestType = 'plugin' | 'marketplace'
+
+export type ManifestParseResult<T> =
+  | { kind: 'found'; data: T; etag?: string }
+  | { kind: 'invalid-content'; etag?: string; failure: 'invalid-json' | 'invalid-manifest'; reason: string }
+  | { kind: 'parser-failure'; reason: string }
+
+export function parseManifestContent<T>(
+  manifestType: ManifestType,
+  parse: (value: unknown) => T,
+  text: string,
+  responseEtag: string | null,
+): ManifestParseResult<T> {
+  const invalidEtag = manifestType === 'plugin' ? safeEntityTag(responseEtag) : undefined
+  let value: unknown
+  try {
+    value = JSON.parse(text) as unknown
+  } catch {
+    return {
+      kind: 'invalid-content',
+      ...(invalidEtag ? { etag: invalidEtag } : {}),
+      failure: 'invalid-json',
+      reason: `Invalid ${manifestType} JSON`,
+    }
+  }
+
+  let data: T
+  try {
+    data = parse(value)
+  } catch (error) {
+    if (error instanceof MarketplaceFormatError || error instanceof StandalonePluginFormatError) {
+      return {
+        kind: 'invalid-content',
+        ...(invalidEtag ? { etag: invalidEtag } : {}),
+        failure: 'invalid-manifest',
+        reason: error.message,
+      }
+    }
+    return { kind: 'parser-failure', reason: `${manifestType === 'plugin' ? 'Plugin' : 'Marketplace'} parser failure` }
+  }
+
+  const etag = safeEntityTag(responseEtag)
+  return { kind: 'found', data, ...(etag ? { etag } : {}) }
 }
 
 const REPOSITORY_METADATA_QUERY = `query RepositoryMetadata($ids: [ID!]!) {
@@ -507,7 +552,7 @@ export class GitHubClient implements GitHubReader {
       parseRepositorySearch,
       'application/vnd.github+json',
       undefined,
-      false,
+      null,
       requestAttempts(options?.maxAttempts),
     )
     if (result.kind === 'not-found') throw new GitHubTemporaryError('Repository search not found', 404, result.retryCount ?? 0)
@@ -525,7 +570,7 @@ export class GitHubClient implements GitHubReader {
       parseRepository,
       'application/vnd.github+json',
       etag,
-      false,
+      null,
       requestAttempts(options?.maxAttempts),
     )
     if (result.kind === 'found' && result.data.private) return { kind: 'not-found' }
@@ -571,13 +616,7 @@ export class GitHubClient implements GitHubReader {
           } catch {
             throwIfShutdown(this.signal)
           }
-          return {
-            kind: 'repository-blocked',
-            status: 451,
-            reason: 'Repository access blocked',
-            blockReason: 'Unavailable for legal reasons',
-            retryCount: 0,
-          }
+          return blockedRepositoryResult(451, null, 0, 'Unavailable for legal reasons')
         }
         if (response.status === 200) return { kind: 'found', data: { html_url: url } }
         if (response.status !== 301 && response.status !== 302) return temporary(response.status, 'GitHub health check HTTP error')
@@ -622,28 +661,14 @@ export class GitHubClient implements GitHubReader {
       const body = await confirmation.text().catch(() => '')
       signal.throwIfAborted()
       const blocked = parseBlockedRepositoryResponse(body)
-      return {
-        kind: 'repository-blocked',
-        status: confirmation.status,
-        reason: 'Repository access blocked',
-        blockReason: blocked?.reason ?? 'Unavailable for legal reasons',
-        ...(blocked?.createdAt === undefined ? {} : { blockedAt: blocked.createdAt }),
-        retryCount: 0,
-      }
+      return blockedRepositoryResult(451, blocked, 0, 'Unavailable for legal reasons')
     }
     if (confirmation.status === 403) {
       const body = await confirmation.text().catch(() => '')
       signal.throwIfAborted()
       const blocked = parseBlockedRepositoryResponse(body)
       if (blocked) {
-        return {
-          kind: 'repository-blocked',
-          status: confirmation.status,
-          reason: 'Repository access blocked',
-          blockReason: blocked.reason,
-          ...(blocked.createdAt === undefined ? {} : { blockedAt: blocked.createdAt }),
-          retryCount: 0,
-        }
+        return blockedRepositoryResult(403, blocked, 0, 'Repository access blocked')
       }
     }
     if (confirmation.status === 200) {
@@ -669,7 +694,7 @@ export class GitHubClient implements GitHubReader {
       parseMarketplace,
       'application/vnd.github.raw+json',
       etag,
-      true,
+      'marketplace',
       requestAttempts(options?.maxAttempts),
     )
   }
@@ -686,7 +711,7 @@ export class GitHubClient implements GitHubReader {
       parseStandalonePlugin,
       'application/vnd.github.raw+json',
       etag,
-      true,
+      'plugin',
       requestAttempts(options?.maxAttempts),
     )
   }
@@ -697,12 +722,12 @@ export class GitHubClient implements GitHubReader {
     parse: (value: unknown) => T,
     accept = 'application/vnd.github+json',
     etag?: string,
-    permanentContentErrors = false,
+    manifestType: ManifestType | null = null,
     attempts = MAX_REQUEST_ATTEMPTS,
   ): Promise<RepoResult<T>> {
     etag = safeEntityTag(etag ?? null) ?? undefined
     throwIfShutdown(this.signal)
-    return this.perform(bucket, path, parse, accept, etag, permanentContentErrors, attempts)
+    return this.perform(bucket, path, parse, accept, etag, manifestType, attempts)
   }
 
   getRepositoriesByNodeId(ids: readonly string[]): Promise<GraphQLBatchResult> {
@@ -1079,9 +1104,9 @@ export class GitHubClient implements GitHubReader {
     path: string,
     parse: (value: unknown) => T,
     accept: string,
-    etag?: string,
-    permanentContentErrors = false,
-    attempts = MAX_REQUEST_ATTEMPTS,
+    etag: string | undefined,
+    manifestType: ManifestType | null,
+    attempts: number,
   ): Promise<RepoResult<T>> {
     let secondaryCount = 0
     for (let attempt = 0; attempt < attempts; attempt++) {
@@ -1122,7 +1147,7 @@ export class GitHubClient implements GitHubReader {
         attempt,
         secondaryCount,
         etag !== undefined,
-        permanentContentErrors,
+        manifestType,
         attempt === attempts - 1,
       )
       throwIfShutdown(this.signal)
@@ -1164,17 +1189,7 @@ export class GitHubClient implements GitHubReader {
     })
     throwIfShutdown(this.signal)
     const blocked = parseBlockedRepositoryResponse(body)
-    return {
-      kind: 'result',
-      result: {
-        kind: 'repository-blocked',
-        status: 451,
-        reason: 'Repository access blocked',
-        blockReason: blocked?.reason ?? 'Unavailable for legal reasons',
-        ...(blocked?.createdAt === undefined ? {} : { blockedAt: blocked.createdAt }),
-        retryCount: attempt,
-      },
-    }
+    return { kind: 'result', result: blockedRepositoryResult(451, blocked, attempt, 'Unavailable for legal reasons') }
   }
 
   private async handleResponse<T>(
@@ -1184,7 +1199,7 @@ export class GitHubClient implements GitHubReader {
     attempt: number,
     secondaryCount: number,
     conditional: boolean,
-    permanentContentErrors: boolean,
+    manifestType: ManifestType | null,
     finalAttempt: boolean,
   ): Promise<ResponseAction<T>> {
     this.budget.observe(bucket, response.headers)
@@ -1210,7 +1225,7 @@ export class GitHubClient implements GitHubReader {
         },
       }
     }
-    return this.parseResponse(bucket, response, parse, attempt, secondaryCount, permanentContentErrors, finalAttempt)
+    return this.parseResponse(bucket, response, parse, attempt, secondaryCount, manifestType, finalAttempt)
   }
 
   private async handleForbidden403<T>(
@@ -1226,17 +1241,7 @@ export class GitHubClient implements GitHubReader {
     throwIfShutdown(this.signal)
     const blocked = parseBlockedRepositoryResponse(body)
     if (blocked) {
-      return {
-        kind: 'result',
-        result: {
-          kind: 'repository-blocked',
-          status: 403,
-          reason: 'Repository access blocked',
-          blockReason: blocked.reason,
-          ...(blocked.createdAt === undefined ? {} : { blockedAt: blocked.createdAt }),
-          retryCount: attempt,
-        },
-      }
+      return { kind: 'result', result: blockedRepositoryResult(403, blocked, attempt, 'Repository access blocked') }
     }
     if (/secondary rate limit|abuse detection/i.test(body) || (remaining !== '0' && delay !== null)) {
       return { secondary: true }
@@ -1326,11 +1331,9 @@ export class GitHubClient implements GitHubReader {
     parse: (value: unknown) => T,
     attempt: number,
     secondaryCount: number,
-    permanentContentErrors: boolean,
+    manifestType: ManifestType | null,
     finalAttempt: boolean,
   ): Promise<ResponseAction<T>> {
-    const manifestType = parse === parseStandalonePlugin ? 'plugin' : 'marketplace'
-    const invalidEtag = manifestType === 'plugin' ? safeEntityTag(response.headers.get('etag')) : undefined
     let text: string
     try {
       text = await response.text()
@@ -1346,25 +1349,43 @@ export class GitHubClient implements GitHubReader {
       )
     }
 
-    let value: unknown
-    try {
-      value = JSON.parse(text) as unknown
-    } catch {
-      if (permanentContentErrors) {
+    if (manifestType !== null) {
+      const parsed = parseManifestContent(manifestType, parse, text, response.headers.get('etag'))
+      if (parsed.kind === 'found') {
+        return { kind: 'result', result: { kind: 'found', data: parsed.data, ...(parsed.etag ? { etag: parsed.etag } : {}) } }
+      }
+      if (parsed.kind === 'invalid-content') {
         return {
           kind: 'result',
           result: {
             kind: 'invalid-content',
-            ...(invalidEtag ? { etag: invalidEtag } : {}),
-            failure: 'invalid-json',
+            ...(parsed.etag ? { etag: parsed.etag } : {}),
+            failure: parsed.failure,
             status: response.status,
-            reason: `Invalid ${manifestType} JSON`,
+            reason: parsed.reason,
             retryCount: attempt,
-            failureReason: 'invalid_json',
+            failureReason: parsed.failure === 'invalid-json' ? 'invalid_json' : 'invalid_manifest',
             retryable: false,
           },
         }
       }
+      return {
+        kind: 'result',
+        result: {
+          kind: 'temporary-error',
+          status: response.status,
+          reason: parsed.reason,
+          retryCount: attempt,
+          failureReason: 'parser_internal',
+          retryable: false,
+        },
+      }
+    }
+
+    let value: unknown
+    try {
+      value = JSON.parse(text) as unknown
+    } catch {
       return this.retryInvalidResponse(
         bucket,
         response,
@@ -1379,35 +1400,7 @@ export class GitHubClient implements GitHubReader {
     let data: T
     try {
       data = parse(value)
-    } catch (error) {
-      if (permanentContentErrors && (error instanceof MarketplaceFormatError || error instanceof StandalonePluginFormatError)) {
-        return {
-          kind: 'result',
-          result: {
-            kind: 'invalid-content',
-            ...(invalidEtag ? { etag: invalidEtag } : {}),
-            failure: 'invalid-manifest',
-            status: response.status,
-            reason: error.message,
-            retryCount: attempt,
-            failureReason: 'invalid_manifest',
-            retryable: false,
-          },
-        }
-      }
-      if (permanentContentErrors) {
-        return {
-          kind: 'result',
-          result: {
-            kind: 'temporary-error',
-            status: response.status,
-            reason: `${manifestType === 'plugin' ? 'Plugin' : 'Marketplace'} parser failure`,
-            retryCount: attempt,
-            failureReason: 'parser_internal',
-            retryable: false,
-          },
-        }
-      }
+    } catch {
       return this.retryInvalidResponse(
         bucket,
         response,

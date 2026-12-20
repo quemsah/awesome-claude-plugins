@@ -2,7 +2,7 @@
 
 import { afterEach, describe, expect, it, mock, vi } from 'bun:test'
 import * as originalCatalog from '../../lib/catalog.ts'
-import { generateMetadata } from './page.tsx'
+import RepoPage, { generateMetadata } from './page.tsx'
 
 const originalFindCatalogRepo = originalCatalog.findCatalogRepo
 const originalGetCatalogQualityForRepo = originalCatalog.getCatalogQualityForRepo
@@ -62,7 +62,20 @@ mock.module('../../lib/catalog.ts', () => {
                 manifest_kind: 'marketplace',
                 plugins: [{ name: 'claude-code-tips', description: 'Tips and practical advice for using Claude Code.' }],
               }
-            : originalFindCatalogRepo(path),
+            : path === 'bad!owner/repo'
+              ? {
+                  id: 123456792,
+                  owner: 'bad!owner',
+                  repo_name: 'repo',
+                  html_url: 'https://github.com/bad!owner/repo',
+                  owner_url: 'https://github.com/bad!owner',
+                  description: null,
+                  stargazers_count: 0,
+                  forks_count: 0,
+                  subscribers_count: 0,
+                  plugins_count: null,
+                }
+              : originalFindCatalogRepo(path),
     getCatalogQualityForRepo: (repo: Parameters<typeof original.getCatalogQualityForRepo>[0]) =>
       repo.owner === 'chrisliu298'
         ? { descriptionQuality: 'strong' as const, publicationState: 'indexable' as const, qualityReason: 'Validated plugins.' }
@@ -128,5 +141,16 @@ describe('generateMetadata', () => {
     expect(metadata.title).toBe('sparse/repo')
     expect(metadata.description).toBe('Explore sparse/repo in the Awesome Claude Plugins directory.')
     expect(metadata.robots).toEqual({ index: false, follow: true })
+  })
+
+  it('returns not found instead of rendering an invalid catalog repository snapshot', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    await expect(RepoPage({ params: Promise.resolve({ repo: ['bad!owner', 'repo'] }) })).rejects.toMatchObject({
+      digest: 'NEXT_HTTP_ERROR_FALLBACK;404',
+    })
+    expect(errorSpy).toHaveBeenCalledWith(
+      'Failed to build catalog repository snapshot',
+      expect.objectContaining({ repoPath: 'bad!owner/repo' })
+    )
   })
 })

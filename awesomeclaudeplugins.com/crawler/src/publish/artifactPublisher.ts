@@ -8,25 +8,22 @@ import {
   createReleasePointer,
   findReleasePointerMismatch,
 } from '@awesome-claude-plugins/catalog-snapshot/releasePointer'
+import { resolveCatalogReleasePath, resolveCatalogSqliteOutputPath } from '../config.js'
 import { type BuildPublicCatalogOptions, buildPublicCatalogFromCrawler } from '../output/publicCatalog.js'
+import {
+  type ArtifactPublicationRow,
+  getArtifactPublication,
+  markArtifactFailed,
+  markPublicationPrepared,
+  updatePublicationPointer,
+  updatePublicationRecovery,
+  upsertPreparedPublication,
+} from '../storage/artifactPublications.js'
 import { getRun } from '../storage/runs.js'
 
-export interface ArtifactPublicationRow {
-  run_id: string
-  snapshot_id: string
-  catalog_fingerprint: string
-  artifact_sha256: string
-  state: 'prepared' | 'uploaded' | 'failed'
-  byte_size: number
-  artifact_path: string | null
-  diagnostic_code: string | null
-  prepared_at: string
-  uploaded_at: string | null
-  artifact_url?: string | null
-  release_pointer?: string | null
-}
-
 export type { CatalogReleasePointer } from '@awesome-claude-plugins/catalog-snapshot/releasePointer'
+export type { ArtifactPublicationRow } from '../storage/artifactPublications.js'
+export { getArtifactPublication, hasArtifactTable, markArtifactFailed, markArtifactUploaded } from '../storage/artifactPublications.js'
 
 export class ArtifactPublicationError extends Error {
   constructor(
@@ -52,20 +49,6 @@ export function matchesPublicationIdentity(pointer: Partial<CatalogReleasePointe
       artifactSha256: publication.artifact_sha256,
     }) === undefined
   )
-}
-
-export function getArtifactPublication(db: Database, runId: string): ArtifactPublicationRow | null {
-  const row = db.prepare('SELECT * FROM artifact_publications WHERE run_id = ?').get(runId) as ArtifactPublicationRow | undefined
-  return row ?? null
-}
-
-export function hasArtifactTable(db: Database): boolean {
-  try {
-    const row = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='artifact_publications'").get()
-    return Boolean(row)
-  } catch {
-    return false
-  }
 }
 
 function formatTemplate(template: string, runId?: string): string {
@@ -101,21 +84,22 @@ export function resolveArtifactPaths(
   if (options?.artifactOutputPath === null) return null
 
   const defaultPaths = resolveDefaultPaths(runId)
-  if (process.env.CATALOG_SQLITE_OUTPUT_PATH || process.env.CATALOG_RELEASE_PATH) {
-    const rawOutput = process.env.CATALOG_SQLITE_OUTPUT_PATH
+  const configuredOutputPath = resolveCatalogSqliteOutputPath()
+  const configuredReleasePath = resolveCatalogReleasePath()
+  if (configuredOutputPath || configuredReleasePath) {
     let outputPath: string
-    if (rawOutput) {
-      if (runId && !rawOutput.includes('{runId}')) {
-        outputPath = join(dirname(rawOutput), runId, basename(rawOutput))
+    if (configuredOutputPath) {
+      if (runId && !configuredOutputPath.includes('{runId}')) {
+        outputPath = join(dirname(configuredOutputPath), runId, basename(configuredOutputPath))
       } else {
-        outputPath = formatTemplate(rawOutput, runId)
+        outputPath = formatTemplate(configuredOutputPath, runId)
       }
     } else {
       outputPath = defaultPaths.outputPath
     }
     return {
       outputPath,
-      pointerPath: process.env.CATALOG_RELEASE_PATH ? formatTemplate(process.env.CATALOG_RELEASE_PATH, runId) : defaultPaths.pointerPath,
+      pointerPath: configuredReleasePath ? formatTemplate(configuredReleasePath, runId) : defaultPaths.pointerPath,
     }
   }
 
@@ -194,7 +178,7 @@ function tryReusePreservedArtifact(
       createdAt: meta.created_at,
     }
     if (existingPub.state === 'failed') {
-      db.prepare("UPDATE artifact_publications SET state = 'prepared', diagnostic_code = NULL WHERE run_id = ?").run(runId)
+      markPublicationPrepared(db, runId)
       const updated = getArtifactPublication(db, runId)
       if (!updated) {
         throw new ArtifactPublicationError(`Artifact publication disappeared for run ${runId}`, 'PUBLICATION_MISSING')
@@ -220,12 +204,7 @@ function verifyDraftStatsMatch(outputPath: string, draftStats: NonNullable<Build
   }
 }
 
-function recoverExistingPublication(
-  db: Database,
-  runId: string,
-  existingPub: ArtifactPublicationRow,
-  options: BuildPublicCatalogOptions,
-): { manifest: SnapshotManifest; publication: ArtifactPublicationRow } {
+function assertUploadedPublicationCompatible(runId: string, existingPub: ArtifactPublicationRow, options: BuildPublicCatalogOptions): void {
   if (
     existingPub.state === 'uploaded' &&
     ((options.snapshotId && options.snapshotId !== existingPub.snapshot_id) ||
@@ -239,6 +218,15 @@ function recoverExistingPublication(
       'ALREADY_UPLOADED_CONFLICT',
     )
   }
+}
+
+function recoverExistingPublication(
+  db: Database,
+  runId: string,
+  existingPub: ArtifactPublicationRow,
+  options: BuildPublicCatalogOptions,
+): { manifest: SnapshotManifest; publication: ArtifactPublicationRow } {
+  assertUploadedPublicationCompatible(runId, existingPub, options)
 
   try {
     const effectiveSnapshotId = options.snapshotId ?? existingPub.snapshot_id
@@ -257,13 +245,7 @@ function recoverExistingPublication(
       )
     }
 
-    db.prepare(`
-      UPDATE artifact_publications
-      SET artifact_path = ?,
-          state = CASE WHEN state = 'failed' THEN 'prepared' ELSE state END,
-          diagnostic_code = NULL
-      WHERE run_id = ?
-    `).run(options.outputPath, runId)
+    updatePublicationRecovery(db, runId, options.outputPath)
 
     const updated = getArtifactPublication(db, runId)
     if (!updated) {
@@ -296,27 +278,7 @@ function registerNewPublication(
 
   const initialPointerJson = JSON.stringify(createReleasePointer(manifest), null, 2)
 
-  const insertSql = `
-    INSERT INTO artifact_publications (
-      run_id, snapshot_id, catalog_fingerprint, artifact_sha256,
-      state, byte_size, artifact_path, diagnostic_code, prepared_at, uploaded_at,
-      artifact_url, release_pointer
-    ) VALUES (
-      @run_id, @snapshot_id, @catalog_fingerprint, @artifact_sha256,
-      'prepared', @byte_size, @artifact_path, NULL, @prepared_at, NULL,
-      NULL, @release_pointer
-    )
-    ON CONFLICT(run_id) DO UPDATE SET
-      snapshot_id = excluded.snapshot_id,
-      catalog_fingerprint = excluded.catalog_fingerprint,
-      artifact_sha256 = excluded.artifact_sha256,
-      byte_size = excluded.byte_size,
-      artifact_path = excluded.artifact_path,
-      prepared_at = excluded.prepared_at,
-      release_pointer = excluded.release_pointer
-  `
-
-  db.prepare(insertSql).run({
+  upsertPreparedPublication(db, {
     run_id: runId,
     snapshot_id: manifest.snapshotId,
     catalog_fingerprint: manifest.catalogFingerprint,
@@ -346,19 +308,7 @@ export function prepareArtifactPublication(
 
   const existingPub = getArtifactPublication(db, runId)
   if (existingPub) {
-    if (
-      existingPub.state === 'uploaded' &&
-      ((options.snapshotId && options.snapshotId !== existingPub.snapshot_id) ||
-        (options.outputPath &&
-          existingPub.artifact_path &&
-          options.outputPath !== existingPub.artifact_path &&
-          existsSync(existingPub.artifact_path)))
-    ) {
-      throw new ArtifactPublicationError(
-        `Cannot re-prepare already uploaded publication with conflicting properties for run ${runId}`,
-        'ALREADY_UPLOADED_CONFLICT',
-      )
-    }
+    assertUploadedPublicationCompatible(runId, existingPub, options)
 
     const reused = tryReusePreservedArtifact(db, runId, existingPub)
     if (reused) return reused
@@ -370,28 +320,7 @@ export function prepareArtifactPublication(
   return { manifest, publication }
 }
 
-export function markArtifactUploaded(
-  db: Database,
-  runId: string,
-  uploadedAt = new Date().toISOString(),
-  details?: { releasePointer?: string; artifactUrl?: string },
-): boolean {
-  const result = db
-    .prepare(
-      "UPDATE artifact_publications SET state = 'uploaded', uploaded_at = ?, release_pointer = coalesce(?, release_pointer), artifact_url = coalesce(?, artifact_url) WHERE run_id = ? AND state = 'prepared'",
-    )
-    .run(uploadedAt, details?.releasePointer ?? null, details?.artifactUrl ?? null, runId)
-  return result.changes > 0
-}
-
-export function markArtifactFailed(db: Database, runId: string, diagnosticCode: string): boolean {
-  const result = db
-    .prepare("UPDATE artifact_publications SET state = 'failed', diagnostic_code = ? WHERE run_id = ? AND state != 'uploaded'")
-    .run(diagnosticCode, runId)
-  return result.changes > 0
-}
-
-function writePointerFileAtomically(pointerPath: string, pointerObj: unknown): void {
+export function writePointerFileAtomically(pointerPath: string, pointerObj: unknown): void {
   mkdirSync(dirname(pointerPath), { recursive: true })
   const tmpPath = `${pointerPath}.tmp.${process.pid}.${Date.now()}`
   writeFileSync(tmpPath, `${JSON.stringify(pointerObj, null, 2)}\n`, 'utf8')
@@ -490,11 +419,7 @@ export function ensureReleasePointerFile(
   const syncDb = (url: string, pointerObj: unknown) => {
     if (db) {
       try {
-        db.prepare('UPDATE artifact_publications SET artifact_url = ?, release_pointer = ? WHERE run_id = ?').run(
-          url,
-          JSON.stringify(pointerObj, null, 2),
-          publication.run_id,
-        )
+        updatePublicationPointer(db, publication.run_id, url, JSON.stringify(pointerObj, null, 2))
       } catch (_err) {
         /* ignore db update failure */
       }

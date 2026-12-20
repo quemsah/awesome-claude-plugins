@@ -4,14 +4,18 @@ export interface StatsRecord {
   size: number
 }
 
+export function isValidUtcTimestamp(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value) &&
+    !Number.isNaN(Date.parse(value)) &&
+    new Date(value).toISOString() === value
+  )
+}
+
 export function assertValidStatsDraft(draft: StatsRecord): void {
   if (!Number.isSafeInteger(draft.id) || draft.id <= 0) throw new Error('Stats draft id must be a positive safe integer')
-  if (
-    typeof draft.date !== 'string' ||
-    !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(draft.date) ||
-    Number.isNaN(Date.parse(draft.date)) ||
-    new Date(draft.date).toISOString() !== draft.date
-  ) {
+  if (!isValidUtcTimestamp(draft.date)) {
     throw new Error('Stats draft date must be a valid ISO UTC timestamp')
   }
   if (!Number.isSafeInteger(draft.size) || draft.size < 0) {

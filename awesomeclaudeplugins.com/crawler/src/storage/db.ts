@@ -3,6 +3,7 @@ import { lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { openSqliteDatabase } from '@awesome-claude-plugins/catalog-snapshot/sqliteDatabase'
 import { sqlitePragma } from '@awesome-claude-plugins/catalog-snapshot/sqlitePragma'
+import { isRailwayEnvironment, resolveDbPath } from '../config.js'
 import { initializeSchema } from './schema.js'
 
 function isWithinData(path: string): boolean {
@@ -27,13 +28,10 @@ export function assertRailwayTarget(dbPath: string, realDirectory: string): void
   }
 }
 
-export function openDatabase(
-  dbPath: string = process.env.DB_PATH ?? '',
-  options: { railway?: boolean; mountInfo?: string } = {},
-): Database {
-  const railway =
-    options.railway === true ||
-    Boolean(process.env.RAILWAY_PROJECT_ID || process.env.RAILWAY_ENVIRONMENT_ID || process.env.RAILWAY_SERVICE_ID)
+type DatabaseOpenOptions = { railway?: boolean; mountInfo?: string }
+
+function assertDatabasePath(dbPath: string, options: DatabaseOpenOptions): void {
+  const railway = options.railway === true || isRailwayEnvironment()
 
   if (railway) {
     if (!isAbsolute(dbPath) || !isWithinData(resolve(dbPath))) {
@@ -56,6 +54,10 @@ export function openDatabase(
   } else if (!dbPath) {
     throw new Error('DB_PATH is required to open the database')
   }
+}
+
+export function openDatabase(dbPath: string = resolveDbPath(), options: DatabaseOpenOptions = {}): Database {
+  assertDatabasePath(dbPath, options)
 
   const db = openSqliteDatabase(dbPath)
   try {
@@ -74,35 +76,8 @@ export function openDatabase(
 /**
  * Opens an existing database without allowing creation, schema migration, or writes.
  */
-export function openReadOnlyDatabase(
-  dbPath: string = process.env.DB_PATH ?? '',
-  options: { railway?: boolean; mountInfo?: string } = {},
-): Database {
-  const railway =
-    options.railway === true ||
-    Boolean(process.env.RAILWAY_PROJECT_ID || process.env.RAILWAY_ENVIRONMENT_ID || process.env.RAILWAY_SERVICE_ID)
-
-  if (railway) {
-    if (!isAbsolute(dbPath) || !isWithinData(resolve(dbPath))) {
-      throw new Error('Railway DB_PATH must be an absolute database file inside /data')
-    }
-    let mountInfo = options.mountInfo
-    if (mountInfo === undefined) {
-      try {
-        mountInfo = readFileSync('/proc/self/mountinfo', 'utf8')
-      } catch {
-        throw new Error('Cannot verify Railway /data mount; refusing to open the database')
-      }
-    }
-    assertRailwayVolume(dbPath, mountInfo)
-
-    if (lstatSync(dbPath, { throwIfNoEntry: false })?.isSymbolicLink()) {
-      throw new Error('Railway DB_PATH must not be a symbolic link')
-    }
-    assertRailwayTarget(dbPath, realpathSync(dirname(dbPath)))
-  } else if (!dbPath) {
-    throw new Error('DB_PATH is required to open the database')
-  }
+export function openReadOnlyDatabase(dbPath: string = resolveDbPath(), options: DatabaseOpenOptions = {}): Database {
+  assertDatabasePath(dbPath, options)
 
   const db = openSqliteDatabase(dbPath, { readonly: true, create: false })
   try {

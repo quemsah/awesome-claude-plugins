@@ -76,7 +76,7 @@ it('retains the newest three confirmed artifacts and never deletes unconfirmed o
   }
 })
 
-it('cleans only stale temporary files belonging to terminal runs without active owners', () => {
+it('cleans stale build and upload scratch files only for terminal runs without active owners', () => {
   const directory = realpathSync(mkdtempSync(join(tmpdir(), 'artifact-staging-')))
   const root = join(directory, 'catalog-artifacts')
   const db = new Database(join(directory, 'crawler.sqlite'))
@@ -107,6 +107,15 @@ it('cleans only stale temporary files belonging to terminal runs without active 
     const fresh = stage('terminal', 2147483647, now)
     const livePid = stage('terminal', process.pid, old)
     const pending = stage('pending', 2147483647, old)
+    const stageUpload = (id: string, nonce: string, at: Date) => {
+      const path = join(root, id, `catalog.sqlite.upload-staging.${nonce.repeat(32)}.sqlite`)
+      writeFileSync(path, 'upload')
+      utimesSync(path, at, at)
+      return path
+    }
+    const abandonedUpload = stageUpload('terminal', 'a', old)
+    const freshUpload = stageUpload('terminal', 'b', now)
+    const pendingUpload = stageUpload('pending', 'c', old)
     const lock = join(root, 'terminal', 'catalog.sqlite.build-lock')
     mkdirSync(lock)
     utimesSync(lock, old, old)
@@ -115,9 +124,10 @@ it('cleans only stale temporary files belonging to terminal runs without active 
     db.prepare("INSERT INTO publication_lease VALUES ('pending')").run()
     expect(cleanupPublishedArtifacts(db, root, now.getTime()).removed).toBe(0)
     db.prepare('DELETE FROM publication_lease').run()
-    expect(cleanupPublishedArtifacts(db, root, now.getTime())).toMatchObject({ removed: 1, bytesFreed: 7 })
+    expect(cleanupPublishedArtifacts(db, root, now.getTime())).toMatchObject({ removed: 2, bytesFreed: 13 })
     expect(existsSync(stale)).toBe(false)
-    for (const path of [fresh, livePid, pending, lock]) expect(existsSync(path)).toBe(true)
+    expect(existsSync(abandonedUpload)).toBe(false)
+    for (const path of [fresh, livePid, pending, freshUpload, pendingUpload, lock]) expect(existsSync(path)).toBe(true)
     rmSync(fresh)
     rmSync(livePid)
     cleanupPublishedArtifacts(db, root, now.getTime())
