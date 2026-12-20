@@ -1,6 +1,6 @@
 import type { Database } from 'bun:sqlite'
 import type { GitHubRateBuckets } from '../github/rateBudget.js'
-import { hasCanonicalIdentity, isPublishableRepository, listCoreComplete } from './repositories.js'
+import { hasCanonicalIdentity, isPublishableRepository, iterateCoreCompleteReadiness } from './repositories.js'
 import { getSetting } from './runs.js'
 
 export type CrawlProgressInspection = {
@@ -50,13 +50,28 @@ export type CrawlProgressInspection = {
 
 type LatestRun = NonNullable<CrawlProgressInspection['run']>
 
-type RepositoryBreakdown = {
-  total: number
-  latestUpdatedAt: string | null
-}
-
-function repositoryBreakdown(db: Database): RepositoryBreakdown {
-  return db.prepare('SELECT COUNT(*) AS total, MAX(updatedAt) AS latestUpdatedAt FROM repositories').get() as RepositoryBreakdown
+function repositoryBreakdown(db: Database) {
+  const { total, latestUpdatedAt } = db.prepare('SELECT COUNT(*) AS total, MAX(updatedAt) AS latestUpdatedAt FROM repositories').get() as {
+    total: number
+    latestUpdatedAt: string | null
+  }
+  let incomplete = total
+  let publishable = 0
+  let invalidIdentity = 0
+  let invalidMetrics = 0
+  let missingMarketplace = 0
+  for (const row of iterateCoreCompleteReadiness(db)) {
+    incomplete--
+    if (isPublishableRepository(row)) {
+      publishable++
+      if (row.plugins_count === null) missingMarketplace++
+    } else if (hasCanonicalIdentity(row)) {
+      invalidMetrics++
+    } else {
+      invalidIdentity++
+    }
+  }
+  return { total, publishable, incomplete, invalidIdentity, invalidMetrics, missingMarketplace, latestUpdatedAt }
 }
 
 function storedRateBuckets(db: Database, runId: string): GitHubRateBuckets | null {
@@ -108,20 +123,8 @@ function inspectProgressSnapshot(db: Database): CrawlProgressInspection {
       `)
       .get() as LatestRun | undefined) ?? null
 
-  const breakdown = repositoryBreakdown(db)
-  const coreCompleteRows = listCoreComplete(db)
-  const publishableRows = coreCompleteRows.filter(isPublishableRepository)
-  const publishable = publishableRows.length
-  const repositoryState = {
-    total: breakdown.total,
-    publishable,
-    incomplete: breakdown.total - coreCompleteRows.length,
-    invalidIdentity: coreCompleteRows.filter((row) => !hasCanonicalIdentity(row)).length,
-    invalidMetrics: coreCompleteRows.filter((row) => hasCanonicalIdentity(row) && !isPublishableRepository(row)).length,
-    missingMarketplace: publishableRows.filter((row) => row.plugins_count === null).length,
-    latestUpdatedAt: breakdown.latestUpdatedAt,
-  }
-  const publication = publicationState(db, publishable)
+  const repositoryState = repositoryBreakdown(db)
+  const publication = publicationState(db, repositoryState.publishable)
 
   if (!run) {
     return {
