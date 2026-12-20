@@ -68,6 +68,7 @@ async function cancelUnusedBody(response) {
 async function fetchWithSafeRedirects(initialUrl, maxRedirects = 5) {
   let currentUrl = initialUrl
   let redirects = 0
+  const timeoutSignal = AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS)
 
   while (true) {
     const currentParsed = validateDownloadUrl(currentUrl)
@@ -81,7 +82,6 @@ async function fetchWithSafeRedirects(initialUrl, maxRedirects = 5) {
       }
     }
 
-    const timeoutSignal = AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS)
     const response = await fetch(currentUrl, {
       method: 'GET',
       redirect: 'manual',

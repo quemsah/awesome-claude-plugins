@@ -49,22 +49,26 @@ test('builds the canonical GitHub release asset URL', () => {
   assert.equal(buildCatalogAssetUrl('quemsah/awesome-claude-plugins', 'snap-1'), artifactUrl)
 })
 
-test('downloads release artifacts through validated redirects and verifies SHA-256', async () => {
+test('downloads and verifies release artifacts through validated redirects within a single deadline', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'release-artifact-valid-'))
   const outputPath = join(directory, 'nested', 'catalog.sqlite')
   const bytes = Buffer.from('valid artifact bytes')
   const calls = []
   let redirectCancelled = false
+  let timeoutSignal
   try {
     const digest = await withMockedFetch(
       async (url, options) => {
         calls.push({ url: String(url), redirect: options.redirect })
         if (String(url) === artifactUrl) {
+          assert.ok(options.signal instanceof AbortSignal)
+          timeoutSignal = options.signal
           return responseWithUnreadBody({ status: 302, headers: { location: redirectUrl } }, () => {
             redirectCancelled = true
           })
         }
         if (String(url) === redirectUrl) {
+          assert.equal(options.signal, timeoutSignal)
           assert.equal(redirectCancelled, true)
           return new Response(bytes)
         }
