@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, mock } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test'
 import { setEnvironment } from '../../test/environment.ts'
 
 type UseReportWebVitals = typeof import('next/web-vitals').useReportWebVitals
@@ -22,14 +22,17 @@ afterEach(() => {
 })
 
 describe('WebVitals', () => {
-  it('sends only the LCP element type and resource origin', () => {
-    restoreEnvironment = setEnvironment([['NODE_ENV', 'production']])
+  beforeEach(() => {
     const navigatorDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
     const windowDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'window')
     previousGlobals = {
       ...(navigatorDescriptor === undefined ? {} : { navigator: navigatorDescriptor }),
       ...(windowDescriptor === undefined ? {} : { window: windowDescriptor }),
     }
+  })
+
+  it('sends only the LCP element type and resource origin', () => {
+    restoreEnvironment = setEnvironment([['NODE_ENV', 'production']])
     const sendBeacon = mock<(url: string, data: string) => boolean>()
     Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { sendBeacon } })
     Object.defineProperty(globalThis, 'window', { configurable: true, value: { location: { pathname: '/alice/repo' } } })
@@ -66,5 +69,24 @@ describe('WebVitals', () => {
     const payload = sendBeacon.mock.calls[0]?.[1]
     expect(payload).not.toContain('/u/123')
     expect(payload).not.toContain('token=private')
+  })
+
+  it('does not report metrics outside production', () => {
+    restoreEnvironment = setEnvironment([['NODE_ENV', 'test']])
+    const sendBeacon = mock<(url: string, data: string) => boolean>()
+    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { sendBeacon } })
+    Object.defineProperty(globalThis, 'window', { configurable: true, value: { location: { pathname: '/alice/repo' } } })
+
+    WebVitals()
+    const report = useReportWebVitals.mock.calls[0]?.[0]
+    report?.({
+      name: 'LCP',
+      navigationType: 'navigate',
+      entries: [],
+      rating: 'good',
+      value: 1_000,
+    })
+
+    expect(sendBeacon).not.toHaveBeenCalled()
   })
 })

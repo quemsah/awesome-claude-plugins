@@ -5,7 +5,7 @@ import RepoStructuredData from '../../components/repo/RepoStructuredData.tsx'
 import { findCatalogRepo, getCatalogQualityForRepo } from '../../lib/catalog.ts'
 import { BASE_URL } from '../../lib/constants.ts'
 import { GITHUB_API_URL, GITHUB_RAW_URL } from '../../lib/github.ts'
-import { withSiteAlternates } from '../../lib/metadata.ts'
+import { buildPageMetadata } from '../../lib/metadata.ts'
 import { getRepoPageMetadata } from '../../lib/repoPageMetadata.ts'
 import { getRepoCanonicalPath } from '../../lib/repositoryIdentity.ts'
 import { createCatalogRepositorySnapshot } from '../../lib/repositorySnapshot.ts'
@@ -37,15 +37,12 @@ export async function generateMetadata({ params }: RouteParams): Promise<Metadat
   const catalogQuality = getCatalogQualityForRepo(catalogRepo)
   const { title, description } = getRepoPageMetadata(catalogRepo)
 
-  return {
+  return buildPageMetadata({
     title,
     description,
-    alternates: withSiteAlternates({
-      canonical: `${BASE_URL}/${canonicalPath}`,
-      types: {
-        'text/markdown': `${BASE_URL}/${canonicalPath}.md`,
-      },
-    }),
+    url: `${BASE_URL}/${canonicalPath}`,
+    markdownUrl: `${BASE_URL}/${canonicalPath}.md`,
+    image: { url: `${BASE_URL}/og/${canonicalPath}`, alt: title, width: 1200, height: 630 },
     robots:
       catalogQuality.publicationState === 'indexable'
         ? { index: true, follow: true }
@@ -53,20 +50,7 @@ export async function generateMetadata({ params }: RouteParams): Promise<Metadat
             index: false,
             follow: true,
           },
-    openGraph: {
-      type: 'website',
-      url: `${BASE_URL}/${canonicalPath}`,
-      title,
-      description,
-      images: [{ alt: title, height: 630, url: `${BASE_URL}/og/${canonicalPath}`, width: 1200 }],
-    },
-    twitter: {
-      card: 'summary_large_image',
-      title,
-      description,
-      images: [`${BASE_URL}/og/${canonicalPath}`],
-    },
-  }
+  })
 }
 
 export default async function RepoPage({ params }: RouteParams) {

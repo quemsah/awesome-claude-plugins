@@ -6,14 +6,8 @@ import { formatDate } from '../../lib/utils.ts'
 import type { StatsItem } from '../../schemas/stats.schema.ts'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../ui/card.tsx'
 import { ChartContainer, ChartTooltipContent } from '../ui/chart.tsx'
-import { collapseDailySnapshots, resolveStatsDisplay } from './statsView.ts'
+import { collapseDailySnapshots, getTimeRangeLabel, resolveStatsDisplay } from './statsView.ts'
 import { TimeFilter } from './TimeFilter.tsx'
-
-const timeRangeLabels: Record<string, string> = {
-  '7days': 'Last 7 days',
-  '30days': 'Last 30 days',
-  all: 'All time',
-}
 
 const MILLISECONDS_IN_DAY = 1000 * 60 * 60 * 24
 
@@ -136,7 +130,7 @@ export function StatsPage({ stats }: StatsPageProps) {
 
   const trendData = useMemo(() => calculateTrend(displayStats), [displayStats])
 
-  const activeRangeLabel = isEmptyRange ? timeRangeLabels.all : (timeRangeLabels[timeRange] ?? 'the selected period')
+  const activeRangeLabel = isEmptyRange ? getTimeRangeLabel('all') : getTimeRangeLabel(timeRange)
   const latestSnapshotLabel = chartData.at(-1)?.formattedDate ?? ''
   const firstChartItem = chartData.at(0)
   const lastChartItem = chartData.at(-1)
@@ -176,7 +170,7 @@ export function StatsPage({ stats }: StatsPageProps) {
 
       {isEmptyRange ? (
         <div className="border-border bg-muted text-muted-foreground rounded-md border px-4 py-3 text-sm" role="status">
-          No snapshots were recorded for {timeRangeLabels[timeRange] ?? 'the selected period'}. Showing the latest snapshot from{' '}
+          No snapshots were recorded for {getTimeRangeLabel(timeRange)}. Showing the latest snapshot from{' '}
           <span className="text-foreground font-medium">{latestSnapshotLabel}</span>.
         </div>
       ) : null}

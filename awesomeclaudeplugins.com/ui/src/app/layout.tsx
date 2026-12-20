@@ -9,7 +9,7 @@ import { shouldLoadAnalytics } from '../lib/analytics.ts'
 import { getCatalogCanonicalCount } from '../lib/catalog.ts'
 import { BASE_URL, DEFAULT_OG_IMAGE } from '../lib/constants.ts'
 import { GITHUB_RAW_URL } from '../lib/github.ts'
-import { withSiteAlternates } from '../lib/metadata.ts'
+import { SITE_LOCALE, SITE_NAME, withSiteAlternates } from '../lib/metadata.ts'
 import { Providers } from '../providers/providers.tsx'
 import './globals.css'
 
@@ -23,8 +23,8 @@ export function generateMetadata(): Metadata {
   return {
     metadataBase: new URL(BASE_URL),
     title: {
-      default: 'Awesome Claude Plugins',
-      template: '%s | Awesome Claude Plugins',
+      default: SITE_NAME,
+      template: `%s | ${SITE_NAME}`,
     },
     description,
     authors: [{ name: 'Awesome Claude Plugins Team', url: BASE_URL }],
@@ -48,23 +48,23 @@ export function generateMetadata(): Metadata {
     manifest: '/manifest.webmanifest',
     openGraph: {
       type: 'website',
-      locale: 'en_US',
+      locale: SITE_LOCALE,
       url: BASE_URL,
-      title: 'Awesome Claude Plugins',
+      title: SITE_NAME,
       description,
-      siteName: 'Awesome Claude Plugins',
+      siteName: SITE_NAME,
       images: [
         {
           url: DEFAULT_OG_IMAGE,
           width: 1200,
           height: 630,
-          alt: 'Awesome Claude Plugins',
+          alt: SITE_NAME,
         },
       ],
     },
     twitter: {
       card: 'summary_large_image',
-      title: 'Awesome Claude Plugins',
+      title: SITE_NAME,
       description,
       images: [DEFAULT_OG_IMAGE],
     },

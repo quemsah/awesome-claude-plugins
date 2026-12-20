@@ -1,7 +1,7 @@
-/** biome-ignore-all lint/security/noDangerouslySetInnerHtml: <Used to inject ld+json> */
 import { getAboutBreadcrumbs } from '../../lib/breadcrumbs.ts'
 import { BASE_URL } from '../../lib/constants.ts'
-import { serializeJsonLd } from '../../lib/jsonLd.ts'
+import { buildBreadcrumbList } from '../../lib/jsonLd.ts'
+import { JsonLdScript } from '../common/JsonLdScript.tsx'
 
 export function AboutStructuredData() {
   const aboutPage = {
@@ -22,21 +22,10 @@ export function AboutStructuredData() {
     },
   }
 
-  const breadcrumb = {
-    '@context': 'https://schema.org',
-    '@type': 'BreadcrumbList',
-    itemListElement: getAboutBreadcrumbs().map((item, index) => ({
-      '@type': 'ListItem',
-      position: index + 1,
-      name: item.name,
-      item: item.url,
-    })),
-  }
-
   return (
     <>
-      <script dangerouslySetInnerHTML={{ __html: serializeJsonLd(aboutPage) }} type="application/ld+json" />
-      <script dangerouslySetInnerHTML={{ __html: serializeJsonLd(breadcrumb) }} type="application/ld+json" />
+      <JsonLdScript data={aboutPage} />
+      <JsonLdScript data={buildBreadcrumbList(getAboutBreadcrumbs())} />
     </>
   )
 }
