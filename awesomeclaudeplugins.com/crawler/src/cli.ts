@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { ConfigurationError, parseConfig, type RuntimeConfig } from './config.js'
 import { CrawlError } from './crawl/runCrawl.js'
 import { GitHubClient, type GitHubReader } from './github/client.js'
-import type { GitHubRateBuckets, RateLog } from './github/rateBudget.js'
+import type { RateLog } from './github/rateBudget.js'
 import type { SizeRange } from './github/sizeRanges.js'
 import type { LogEvent } from './logging.js'
 import { TelegramNotificationError, TelegramNotifier } from './notify/telegram.js'
@@ -14,6 +14,7 @@ import { maintainPublishedArtifacts } from './publish/artifactRetention.js'
 import { type GitHubGit, GitHubGitClient } from './publish/githubGit.js'
 import { PublicationError } from './publish/publishRun.js'
 import { ActiveRunError, executeCrawl, executePublish, type Notifier } from './service/execute.js'
+import { type RateTracker, rateTracker } from './service/rateTracker.js'
 import { ShutdownError } from './shutdown.js'
 import { openDatabase, openReadOnlyDatabase } from './storage/db.js'
 import { inspect } from './storage/inspect.js'
@@ -204,78 +205,6 @@ async function ensureCrawlAvailable(
   return active.run_id
 }
 
-function updateGraphQLRateBucket(bucket: NonNullable<GitHubRateBuckets['graphql']>, event: Parameters<RateLog>[0]): void {
-  if (event.cost !== undefined) {
-    bucket.totalCost += event.cost
-    bucket.lastCost = event.cost
-  }
-  if (event.limit !== undefined) bucket.lastLimit = event.limit
-  if (event.used !== undefined) bucket.lastUsed = event.used
-  if (event.resetAt !== undefined) bucket.resetAt = event.resetAt
-  if (event.latencyMs !== undefined) {
-    bucket.totalLatencyMs = (bucket.totalLatencyMs ?? 0) + event.latencyMs
-    bucket.latencySamples = (bucket.latencySamples ?? 0) + 1
-    bucket.lastLatencyMs = event.latencyMs
-  }
-}
-
-function rateTracker(checkpoint?: (buckets: GitHubRateBuckets) => void): {
-  buckets: GitHubRateBuckets
-  log: RateLog
-  observed: () => boolean
-  checkpoint: () => void
-} {
-  const buckets: GitHubRateBuckets = {
-    code_search: { requests: 0, waitMs: 0, lastRemaining: null },
-    core: { requests: 0, waitMs: 0, lastRemaining: null },
-    graphql: {
-      requests: 0,
-      waitMs: 0,
-      lastRemaining: null,
-      totalCost: 0,
-      lastCost: null,
-      lastLimit: null,
-      lastUsed: null,
-      resetAt: null,
-      totalLatencyMs: 0,
-      latencySamples: 0,
-      lastLatencyMs: null,
-    },
-  }
-  let hasObserved = false
-  let requestsSinceCheckpoint = 0
-  const persist = (force = false) => {
-    if (!checkpoint || (!force && requestsSinceCheckpoint < 100)) return
-    checkpoint(buckets)
-    requestsSinceCheckpoint = 0
-  }
-  const rateLog: RateLog = (event) => {
-    hasObserved = true
-    if (event.bucket === 'repo_search') buckets.repo_search ??= { requests: 0, waitMs: 0, lastRemaining: null }
-    const bucket = event.bucket === 'graphql' ? buckets.graphql : buckets[event.bucket]
-    if (!bucket) return
-    if (event.request) {
-      bucket.requests++
-      requestsSinceCheckpoint++
-    }
-    if (event.waitMs !== undefined) bucket.waitMs += event.waitMs
-    if (event.remaining !== undefined) bucket.lastRemaining = event.remaining
-    if (event.retryReason) {
-      bucket.retries = (bucket.retries ?? 0) + 1
-      bucket.retryWaitMs = (bucket.retryWaitMs ?? 0) + (event.retryWaitMs ?? 0)
-      let reasons = bucket.retryReasons
-      if (!reasons) {
-        reasons = {}
-        bucket.retryReasons = reasons
-      }
-      reasons[event.retryReason] = (reasons[event.retryReason] ?? 0) + 1
-    }
-    if (event.bucket === 'graphql' && buckets.graphql) updateGraphQLRateBucket(buckets.graphql, event)
-    persist(event.retryReason !== undefined)
-  }
-  return { buckets, log: rateLog, observed: () => hasObserved, checkpoint: () => checkpoint?.(buckets) }
-}
-
 async function runCrawl(
   db: Database,
   config: RuntimeConfig,
@@ -284,7 +213,7 @@ async function runCrawl(
   runId: string,
   now: () => Date,
   output: (line: string) => void,
-  rates: ReturnType<typeof rateTracker>,
+  rates: RateTracker,
 ): Promise<void> {
   const reader =
     dependencies.reader?.(config, rates.log, dependencies.signal) ??

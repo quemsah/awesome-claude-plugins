@@ -2,20 +2,23 @@ import { sleepWithShutdown, throwIfShutdown } from '../shutdown.js'
 
 export type RateResource = 'code_search' | 'repo_search' | 'core' | 'graphql'
 
-export type GitHubRetryReason =
-  | 'network'
-  | 'body_read'
-  | 'server_5xx'
-  | 'primary_rate_limit'
-  | 'secondary_rate_limit'
-  | 'invalid_json'
-  | 'invalid_manifest'
-  | 'parser_internal'
-  | 'invalid_response'
-  | 'http_error'
-  | 'unexpected_304'
-  | 'graphql_timeout'
-  | 'graphql_invalid_response'
+export const GITHUB_RETRY_REASONS = [
+  'network',
+  'body_read',
+  'server_5xx',
+  'primary_rate_limit',
+  'secondary_rate_limit',
+  'invalid_json',
+  'invalid_manifest',
+  'parser_internal',
+  'invalid_response',
+  'http_error',
+  'unexpected_304',
+  'graphql_timeout',
+  'graphql_invalid_response',
+] as const
+
+export type GitHubRetryReason = (typeof GITHUB_RETRY_REASONS)[number]
 
 export type Clock = {
   now: () => number

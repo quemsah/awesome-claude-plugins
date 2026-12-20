@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'bun:test'
 import { requiredTestValue } from '../../test/helpers/assertions.js'
-import { GitHubClient, GitHubFatalError, GitHubTemporaryError } from './client.js'
+import { GitHubClient, GitHubFatalError, GitHubTemporaryError, parseManifestContent } from './client.js'
+import { parseStandalonePlugin } from './standalonePlugin.js'
 
 const repo = {
   html_url: 'https://github.com/acme/catalog',
@@ -52,6 +53,41 @@ it('classifies an invalid standalone manifest as permanent content error', async
     failure: 'invalid-manifest',
     retryable: false,
   })
+})
+
+it('keeps plugin classification and invalid ETags when parseStandalonePlugin is wrapped', () => {
+  const wrapped = (value: unknown) => parseStandalonePlugin(value)
+  expect(parseManifestContent('plugin', wrapped, '{bad', 'W/"bad"')).toEqual({
+    kind: 'invalid-content',
+    etag: 'W/"bad"',
+    failure: 'invalid-json',
+    reason: 'Invalid plugin JSON',
+  })
+  expect(parseManifestContent('plugin', wrapped, JSON.stringify({ description: 'missing name' }), 'W/"bad"')).toMatchObject({
+    kind: 'invalid-content',
+    etag: 'W/"bad"',
+    failure: 'invalid-manifest',
+  })
+  expect(
+    parseManifestContent(
+      'plugin',
+      () => {
+        throw new Error('unexpected parser failure')
+      },
+      '{}',
+      null,
+    ),
+  ).toEqual({ kind: 'parser-failure', reason: 'Plugin parser failure' })
+  expect(
+    parseManifestContent(
+      'marketplace',
+      () => {
+        throw new Error('unexpected parser failure')
+      },
+      '{}',
+      'W/"marketplace"',
+    ),
+  ).toEqual({ kind: 'parser-failure', reason: 'Marketplace parser failure' })
 })
 const page = {
   total_count: 1,

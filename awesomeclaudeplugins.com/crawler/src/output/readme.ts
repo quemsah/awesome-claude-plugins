@@ -1,6 +1,12 @@
 import type { PublishableRepository } from '../storage/repositories.js'
 import { assertValidStatsDraft, type StatsRecord } from './statsDraft.js'
 
+const README_TITLE = '# Awesome Claude Code Plugins: Top 100 Repositories'
+const README_TABLE_HEADER = [
+  '| # | Repo Name | Description | Stars | Watchers | Plugins |',
+  '|---|-----------|-------------|-------|-------------|---------|',
+] as const
+
 export function tableCell(value: string | null): string {
   return (value ?? '')
     .replace(/\\/g, '&#92;')
@@ -8,31 +14,38 @@ export function tableCell(value: string | null): string {
     .replace(/\r\n?|\n/g, ' ')
 }
 
-export function renderReadme(repositories: readonly PublishableRepository[], draft: StatsRecord): string {
-  assertValidStatsDraft(draft)
-  if (draft.size !== repositories.length) throw new Error('Draft catalog size must match public repositories')
-  const date = new Date(draft.date)
-  const day = String(date.getUTCDate()).padStart(2, '0')
-  const month = String(date.getUTCMonth() + 1).padStart(2, '0')
-  const year = date.getUTCFullYear()
-  const lines = [
-    '# Awesome Claude Code Plugins: Top 100 Repositories',
+export function readmeHeaderLines(date: string, size: number): string[] {
+  const parsed = new Date(date)
+  const day = String(parsed.getUTCDate()).padStart(2, '0')
+  const month = String(parsed.getUTCMonth() + 1).padStart(2, '0')
+  return [
+    README_TITLE,
     '',
-    `> Last updated: ${day}.${month}.${year} with ${draft.size} total repositories indexed.`,
+    `> Last updated: ${day}.${month}.${parsed.getUTCFullYear()} with ${size} total repositories indexed.`,
     '',
-    '| # | Repo Name | Description | Stars | Watchers | Plugins |',
-    '|---|-----------|-------------|-------|-------------|---------|',
+    ...README_TABLE_HEADER,
   ]
-  const ranked = [...repositories]
+}
+
+export function rankReadmeRepositories(repositories: readonly PublishableRepository[]): PublishableRepository[] {
+  return [...repositories]
     .sort(
       (a, b) =>
         (b.stargazers_count ?? 0) - (a.stargazers_count ?? 0) || (b.subscribers_count ?? 0) - (a.subscribers_count ?? 0) || a.id - b.id,
     )
     .slice(0, 100)
-  ranked.forEach((repo, index) => {
-    lines.push(
-      `| ${index + 1} | [${repo.repo_name}](${repo.html_url}) | ${tableCell(repo.description)} | ${repo.stargazers_count} | ${repo.subscribers_count ?? 0} | ${repo.plugins_count ?? 0} |`,
-    )
+}
+
+export function renderReadmeRow(repo: PublishableRepository, rank: number): string {
+  return `| ${rank} | [${repo.repo_name}](${repo.html_url}) | ${tableCell(repo.description)} | ${repo.stargazers_count} | ${repo.subscribers_count ?? 0} | ${repo.plugins_count ?? 0} |`
+}
+
+export function renderReadme(repositories: readonly PublishableRepository[], draft: StatsRecord): string {
+  assertValidStatsDraft(draft)
+  if (draft.size !== repositories.length) throw new Error('Draft catalog size must match public repositories')
+  const lines = readmeHeaderLines(draft.date, draft.size)
+  rankReadmeRepositories(repositories).forEach((repo, index) => {
+    lines.push(renderReadmeRow(repo, index + 1))
   })
   return `${lines.join('\n')}\n`
 }
