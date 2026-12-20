@@ -90,13 +90,6 @@ export type PublishableRepository = Pick<
   manifest_kind?: 'marketplace' | 'standalone-plugin' | null
 }
 
-export function findRepositoryIdByUrl(db: Database, htmlUrl: string): number | null {
-  const row = db.prepare('SELECT id FROM repositories WHERE html_url = ? COLLATE NOCASE ORDER BY id LIMIT 1').get(htmlUrl) as
-    | { id: number }
-    | undefined
-  return row?.id ?? null
-}
-
 export function findDuplicateRepositoryRow(db: Database, htmlUrl: string, excludeId: number): RepositoryRow | null {
   const row = db
     .prepare('SELECT * FROM repositories WHERE html_url = ? COLLATE NOCASE AND id != ? ORDER BY id LIMIT 1')

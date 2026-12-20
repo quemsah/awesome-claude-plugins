@@ -161,7 +161,7 @@ type SearchContext = {
   log?: Log
   summary: RepositoryDiscoverySummary
   work: Work[]
-  countedUrls: Set<string>
+  countedUrls: Map<string, number>
   completed: Set<RepositorySearchPartition>
   attempted: Set<RepositorySearchPartition>
   activePushedStart: string
@@ -622,7 +622,7 @@ export async function discoverRepositories(
     incompletePartitions: 0,
   }
   const writeDiscovery = createDiscoveryWriter(db)
-  const countedUrls = new Set<string>()
+  const countedUrls = new Map<string, number>()
   const completed = new Set<RepositorySearchPartition>()
   const attempted = new Set<RepositorySearchPartition>()
   const work = prepareRepositoryWork(db, runId, at, reconcileExpiredGaps)

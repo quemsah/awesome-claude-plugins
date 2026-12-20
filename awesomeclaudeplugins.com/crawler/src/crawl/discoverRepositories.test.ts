@@ -1,5 +1,5 @@
 import { Database } from 'bun:sqlite'
-import { afterEach, expect, it } from 'bun:test'
+import { afterEach, expect, it, spyOn } from 'bun:test'
 import { sqlitePragma } from '@awesome-claude-plugins/catalog-snapshot/sqlitePragma'
 import { requiredTestValue } from '../../test/helpers/assertions.js'
 import { GitHubClient, GitHubFatalError, type GitHubReader, GitHubTemporaryError, type RepositorySearchPage } from '../github/client.js'
@@ -74,6 +74,7 @@ function checkpoint(db: Database, queryId = firstQuery.queryId, key = 'pushed:20
 
 it('prioritizes pushed work, paginates, and deduplicates public candidates across query families', async () => {
   const db = database()
+  const prepare = spyOn(db, 'prepare')
   const calls: Array<[string, number]> = []
   const result = await discoverRepositories(
     db,
@@ -105,6 +106,11 @@ it('prioritizes pushed work, paginates, and deduplicates public candidates acros
   expect(calls.findIndex(([query]) => query === firstCreated)).toBe(repositorySearchQueries.length + 1)
   expect(calls).toHaveLength(20)
   expect(result).toMatchObject({ pagesFetched: 20, uniqueCandidates: 2, newUrls: 2, existingUrls: 0, state: 'incomplete' })
+  // Only the writer prepares an ID lookup; repeated hits reuse its returned ID.
+  expect(
+    prepare.mock.calls.filter(([sql]) => sql === 'SELECT id FROM repositories WHERE html_url = ? COLLATE NOCASE ORDER BY id LIMIT 1'),
+  ).toHaveLength(1)
+  prepare.mockRestore()
   expect(db.prepare('SELECT html_url, plugins_count FROM repositories ORDER BY id').all()).toEqual([
     { html_url: 'https://github.com/example/catalog', plugins_count: null },
     { html_url: 'https://github.com/example/another', plugins_count: null },

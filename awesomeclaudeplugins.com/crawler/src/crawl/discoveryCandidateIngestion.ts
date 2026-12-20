@@ -2,7 +2,7 @@ import type { Database } from 'bun:sqlite'
 import { parseRepositoryUrl } from '../github/repositoryUrl.js'
 import { type DiscoverySource, recordDiscoveryCandidate } from '../storage/discoveryCandidates.js'
 import { isUnchangedRejectedCandidate } from '../storage/rejectedCandidates.js'
-import { type createDiscoveryWriter, findRepositoryIdByUrl, isBlockedRepositoryCandidate } from '../storage/repositories.js'
+import { type createDiscoveryWriter, isBlockedRepositoryCandidate } from '../storage/repositories.js'
 
 export type DiscoveryCandidate = {
   url: string
@@ -24,7 +24,7 @@ export type DiscoveryCandidateIngestionContext = {
   queryId: string
   now: () => string
   writeDiscovery: ReturnType<typeof createDiscoveryWriter>
-  countedUrls: Set<string>
+  countedUrls: Map<string, number>
 }
 
 /** Shared candidate eligibility, rejection cooldown, deduplication, and provenance seam. */
@@ -43,19 +43,14 @@ export function createDiscoveryCandidateIngestor(context: DiscoveryCandidateInge
     }
 
     const key = candidate.url.toLowerCase()
-    let id: number
-    let counted = false
+    let id = countedUrls.get(key)
+    const counted = id === undefined
     let existing = false
-    if (countedUrls.has(key)) {
-      const found = findRepositoryIdByUrl(db, candidate.url)
-      if (found === null) throw new Error(`Counted repository URL is missing: ${candidate.url}`)
-      id = found
-    } else {
+    if (id === undefined) {
       const written = writeDiscovery(candidate.url, candidate.description, at, candidate.githubNodeId ?? undefined)
       id = written.id
-      counted = true
       existing = written.existing
-      countedUrls.add(key)
+      countedUrls.set(key, id)
     }
     recordDiscoveryCandidate(db, runId, id, source, queryId)
     return { status: 'recorded', id, counted, existing }

@@ -48,7 +48,7 @@ type RangeState = {
   queryFamily: DiscoveryQueryFamily
   range: SizeRange
   warned: Set<DiscoveryWarningCategory>
-  countedUrls: Set<string>
+  countedUrls: Map<string, number>
   summary: DiscoverySummary
   now: () => string
   query: string
@@ -215,7 +215,7 @@ async function splitRange(
   summary: DiscoverySummary,
   now: () => string,
   onProgress: (() => void) | undefined,
-  countedUrls: Set<string>,
+  countedUrls: Map<string, number>,
   countedAsSuccessful: boolean,
   coverage: CoverageState,
 ): Promise<void> {
@@ -239,7 +239,7 @@ async function splitSaturatedRange(
   page: number,
   result: Awaited<ReturnType<GitHubReader['searchCode']>>,
   state: RangeState,
-  countedUrls: Set<string>,
+  countedUrls: Map<string, number>,
   coverage: CoverageState,
 ): Promise<boolean> {
   const [min, max] = range
@@ -304,7 +304,7 @@ async function recoverIncompleteRange(
   page: number,
   result: Awaited<ReturnType<GitHubReader['searchCode']>>,
   state: RangeState,
-  countedUrls: Set<string>,
+  countedUrls: Map<string, number>,
   coverage: CoverageState,
 ): Promise<boolean> {
   if (!result.incomplete_results) return false
@@ -342,7 +342,7 @@ async function loadSearchRangePage(
   page: number,
   found: number,
   state: RangeState,
-  countedUrls: Set<string>,
+  countedUrls: Map<string, number>,
 ): Promise<SearchRangePageResult> {
   state.page = page
   onProgress?.()
@@ -411,7 +411,7 @@ type RangeFinish = {
   now: () => string
   coverage: CoverageState
   onProgress?: () => void
-  countedUrls: Set<string>
+  countedUrls: Map<string, number>
   state: RangeState
   found: number
   lastTotalCount: number
@@ -468,7 +468,7 @@ async function searchRange(
   now: () => string,
   coverage: CoverageState,
   onProgress?: () => void,
-  countedUrls: Set<string> = new Set(),
+  countedUrls: Map<string, number> = new Map(),
 ): Promise<void> {
   const query = discoverySearchFamilies.find((family) => family.queryFamily === queryFamily)?.buildQuery(range)
   if (!query) throw new Error(`Unknown discovery query family: ${queryFamily}`)
@@ -555,7 +555,7 @@ type RootSearchContext = {
   onProgress: (() => void) | undefined
   log: Log | undefined
   metrics: CodeDiscoveryMetrics
-  countedUrls: Set<string>
+  countedUrls: Map<string, number>
 }
 
 async function searchCachedRootRange(
@@ -612,7 +612,7 @@ export async function discover(
     },
   }
   const writeDiscovery = createDiscoveryWriter(db)
-  const countedUrls = new Set<string>()
+  const countedUrls = new Map<string, number>()
   const coverageByFamily: NonNullable<CodeDiscoveryMetrics['coverageByFamily']> = {}
   for (const { queryFamily } of discoverySearchFamilies) coverageByFamily[queryFamily] = 'not_attempted'
   metrics.coverageByFamily = coverageByFamily
