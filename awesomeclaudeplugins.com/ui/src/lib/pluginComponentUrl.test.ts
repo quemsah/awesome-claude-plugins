@@ -257,6 +257,17 @@ describe('getPluginSourceLink', () => {
     expect(getPluginSourceLink({ source: 'url' }, repoPath, defaultBranch)).toBeNull()
   })
 
+  it('links root git-subdir sources to the selected GitHub ref or the external repository', () => {
+    for (const path of ['.', './']) {
+      expect(
+        getPluginSourceLink({ source: 'git-subdir', url: 'https://github.com/acme/demo', path, ref: 'v1' }, repoPath, defaultBranch)
+      ).toMatchObject({ href: 'https://github.com/acme/demo/tree/v1' })
+      expect(
+        getPluginSourceLink({ source: 'git-subdir', url: 'https://git.example.org/acme/demo.git', path }, repoPath, defaultBranch)
+      ).toMatchObject({ href: 'https://git.example.org/acme/demo' })
+    }
+  })
+
   it('resolves git-subdir and legacy object source shapes while rejecting unsafe paths', () => {
     expect(
       getPluginSourceLink(

@@ -203,11 +203,12 @@ function resolveSourceUrl(value: string): string | null {
 
 function getRepositoryPathUrl(sourceUrl: string, ref: string, path: string, kind: RepositoryPathKind): string | null {
   const filePath = normalizeRelativePath(path)
-  if (!filePath) return null
+  if (filePath === null || (!filePath && kind === 'blob')) return null
 
   const repository = getGitHubRepository(sourceUrl)
   if (repository) {
-    return `${getGitHubRepositoryUrl(repository)}/${kind}/${encodeGitHubPath(ref)}/${encodeGitHubPath(filePath)}`
+    const suffix = filePath ? `/${encodeGitHubPath(filePath)}` : ''
+    return `${getGitHubRepositoryUrl(repository)}/${kind}/${encodeGitHubPath(ref)}${suffix}`
   }
 
   if (DOT_SEGMENT_PATTERN.test(sourceUrl)) return null
