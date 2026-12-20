@@ -29,7 +29,7 @@ import {
   writePointerFileAtomically,
   writeReleasePointer,
 } from './artifactPublisher.js'
-import { type GitHubGit, GitHubGitConflictError, GitHubGitHttpError } from './githubGit.js'
+import { type GitHubGit, GitHubGitConflictError, GitHubGitHttpError, type UploadedReleaseAsset } from './githubGit.js'
 
 import { type DraftOptions, prepareDraftUpload, readVerifiedDraft, savedDraft } from './publicationDraft.js'
 import { databaseResult, PublicationError, snapshotDiagnostic } from './publicationError.js'
@@ -248,6 +248,26 @@ function verifyFinalPublication(
   }
 }
 
+async function uploadVerifiedSnapshot(
+  artifactPath: string,
+  expectedSha: string,
+  upload: (snapshotPath: string) => Promise<UploadedReleaseAsset>,
+): Promise<UploadedReleaseAsset> {
+  // Use build staging naming so retention can remove abandoned copies.
+  const uploadPath = `${artifactPath}.staging.${process.pid}.${Date.now()}.${randomUUID().replaceAll('-', '')}.sqlite`
+  copyFileSync(artifactPath, uploadPath, constants.COPYFILE_FICLONE | constants.COPYFILE_EXCL)
+  try {
+    verifyArtifactFile(uploadPath, expectedSha)
+    return await upload(uploadPath)
+  } finally {
+    try {
+      rmSync(uploadPath, { force: true })
+    } catch {
+      // Best effort: retention can remove this copy without hiding the outcome.
+    }
+  }
+}
+
 async function uploadPublicationAsset(
   db: Database,
   git: GitHubGit,
@@ -257,22 +277,18 @@ async function uploadPublicationAsset(
   manifest: SnapshotManifest | undefined,
   now: () => Date,
 ): Promise<void> {
-  if (!git.uploadReleaseAsset) {
+  const upload = git.uploadReleaseAsset
+  if (!upload) {
     recordArtifactFailure(db, runId, 'release_asset_uploader_missing')
     throw new PublicationError('snapshot_invalid', undefined, { stage: 'upload_asset', code: 'UPLOADER_MISSING' })
   }
   const tagName = `catalog-${publication.snapshot_id}`
   const assetName = 'catalog.sqlite'
   const artifactPath = publication.artifact_path ?? paths.outputPath
-  // Keep the verified bytes stable through the upload without buffering the catalog.
-  // Use the build staging naming convention so retention can remove abandoned copies.
-  const uploadPath = `${artifactPath}.staging.${process.pid}.${Date.now()}.${randomUUID().replaceAll('-', '')}.sqlite`
-  let staged = false
   try {
-    copyFileSync(artifactPath, uploadPath, constants.COPYFILE_FICLONE | constants.COPYFILE_EXCL)
-    staged = true
-    verifyArtifactFile(uploadPath, publication.artifact_sha256)
-    const uploaded = await git.uploadReleaseAsset(tagName, assetName, uploadPath)
+    const uploaded = await uploadVerifiedSnapshot(artifactPath, publication.artifact_sha256, (snapshotPath) =>
+      upload.call(git, tagName, assetName, snapshotPath),
+    )
     if (uploaded.sha256 !== publication.artifact_sha256) {
       throw new ArtifactPublicationError('Uploaded asset SHA-256 mismatch', 'ASSET_SHA_MISMATCH')
     }
@@ -309,14 +325,6 @@ async function uploadPublicationAsset(
     const diagnostic = snapshotDiagnostic('upload_asset', error)
     recordArtifactFailure(db, runId, diagnostic.code)
     throw new PublicationError('snapshot_invalid', undefined, diagnostic)
-  } finally {
-    if (staged) {
-      try {
-        rmSync(uploadPath, { force: true })
-      } catch {
-        // Best effort: retention can remove this copy without hiding the outcome.
-      }
-    }
   }
 }
 
