@@ -1,15 +1,13 @@
 import type { Database } from 'bun:sqlite'
 import { GitHubFatalError, type GitHubReader, GitHubTemporaryError } from '../github/client.js'
-import { parseRepositoryUrl } from '../github/repositoryUrl.js'
 import { type DiscoveryQueryFamily, discoverySearchFamilies } from '../github/searchFamilies.js'
 import type { SizeRange } from '../github/sizeRanges.js'
 import type { Log } from '../logging.js'
-import { recordDiscoveryCandidate } from '../storage/discoveryCandidates.js'
 import { listCachedDiscoveryRanges, replaceCachedDiscoveryRanges } from '../storage/discoveryRanges.js'
 import { recordDiscoverySourceOutcome } from '../storage/discoverySources.js'
-import { isUnchangedRejectedCandidate } from '../storage/rejectedCandidates.js'
-import { createDiscoveryWriter, isBlockedRepositoryCandidate } from '../storage/repositories.js'
+import { createDiscoveryWriter } from '../storage/repositories.js'
 import { recordRunError, runWhileActive } from '../storage/runs.js'
+import { createDiscoveryCandidateIngestor } from './discoveryCandidateIngestion.js'
 
 export type { SizeRange } from '../github/sizeRanges.js'
 
@@ -168,27 +166,29 @@ function processItems(
       (state.metrics.pluginNonRootHits ?? 0) + result.items.filter(({ path }) => path !== expectedPath).length
   }
   runWhileActive(db, state.runId, () => {
+    const ingest = createDiscoveryCandidateIngestor({
+      db,
+      runId: state.runId,
+      source: 'code_search',
+      queryId: state.queryFamily,
+      now: state.now,
+      writeDiscovery,
+      countedUrls: state.countedUrls,
+    })
     for (const { path, repository } of result.items) {
       if (expectedPath && path !== expectedPath) continue
-      if (repository.private === true) continue
-      const url = repository.html_url
-      if (!parseRepositoryUrl(url)) {
-        warn(db, state, 'invalid-url', 0, { repositoryUrl: url })
+      const outcome = ingest({
+        url: repository.html_url,
+        description: repository.description,
+        private: repository.private,
+        githubNodeId: repository.node_id,
+      })
+      if (outcome.status === 'invalid-url') {
+        warn(db, state, 'invalid-url', 0, { repositoryUrl: repository.html_url })
         continue
       }
-      if (isBlockedRepositoryCandidate(db, url, repository.node_id, state.now())) continue
-      // Code Search omits pushed_at: retry rejected repositories on an age-based TTL.
-      if (isUnchangedRejectedCandidate(db, url, repository.node_id, undefined, state.now())) continue
-      const countKey = url.toLowerCase()
-      if (state.countedUrls.has(countKey)) {
-        const row = db.prepare('SELECT id FROM repositories WHERE html_url = ? COLLATE NOCASE').get(url) as { id: number }
-        recordDiscoveryCandidate(db, state.runId, row.id, 'code_search', state.queryFamily)
-        continue
-      }
-      const { id, existing } = writeDiscovery(url, repository.description, state.now(), repository.node_id)
-      recordDiscoveryCandidate(db, state.runId, id, 'code_search', state.queryFamily)
-      state.countedUrls.add(countKey)
-      if (existing) state.summary.existingUrls++
+      if (outcome.status !== 'recorded' || !outcome.counted) continue
+      if (outcome.existing) state.summary.existingUrls++
       else state.summary.newUrls++
     }
   })

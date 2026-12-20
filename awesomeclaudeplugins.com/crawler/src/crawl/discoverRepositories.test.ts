@@ -1275,6 +1275,24 @@ it('does not rediscover unchanged marketplace 404 rejections but retries after a
   expect(db.prepare('SELECT COUNT(*) AS n FROM rejected_repository_candidates').get()).toEqual({ n: 0 })
 })
 
+it('retries a rejected candidate without pushed_at after the 90-day TTL expires', async () => {
+  const db = database()
+  recordRejectedCandidate(db, 'https://github.com/example/rejected', 'node-rejected', '2026-07-01T00:00:00Z')
+  recordRejectedCandidate(db, 'https://github.com/example/recent', 'node-recent', '2026-10-15T00:00:00Z')
+  const result = await discoverRepositories(
+    db,
+    reader(async (query) => (query === firstPushed ? page([item('rejected'), item('recent')]) : page())),
+    'run',
+    undefined,
+    () => at,
+  )
+  expect(result).toMatchObject({ uniqueCandidates: 1, newUrls: 1 })
+  expect(db.prepare('SELECT html_url FROM repositories').all()).toEqual([{ html_url: 'https://github.com/example/rejected' }])
+  expect(db.prepare('SELECT html_url FROM rejected_repository_candidates').all()).toEqual([
+    { html_url: 'https://github.com/example/recent' },
+  ])
+})
+
 it('replays exact disjoint expired windows only when explicitly enabled and clears verified leaves individually', async () => {
   const db = database()
   const first = { field: 'pushed' as const, start: '2026-08-01', end: '2026-08-01' }

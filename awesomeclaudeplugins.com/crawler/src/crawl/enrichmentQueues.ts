@@ -3,10 +3,16 @@ import { MARKETPLACE_INVALID_CONTENT_CACHE_VERSION } from '../github/marketplace
 import { STANDALONE_PLUGIN_PARSER_VERSION } from '../github/standalonePlugin.js'
 import type { Log } from '../logging.js'
 import {
-  BLOCKED_REPOSITORY_RECHECK_INTERVAL_MS,
+  BLOCKED_REPOSITORY_PENDING_SQL,
+  blockedRepositoryCutoff,
   isBlockedRepositoryCandidate,
+  isKnownInvalidMarketplace,
+  isStandaloneManifestInCooldown,
+  KNOWN_INVALID_MARKETPLACE_SQL,
+  KNOWN_INVALID_STANDALONE_SQL,
   listForEnrichment,
   type RepositoryRow,
+  standaloneInvalidCutoff,
 } from '../storage/repositories.js'
 import { advanceRunPhase, getRun, getSetting, setSetting, startRunPhase } from '../storage/runs.js'
 
@@ -44,41 +50,19 @@ export type EnrichmentProgress = {
 const PENDING_CANDIDATE_CURSOR_SETTING = 'enrichment_pending_candidate_cursor'
 const READY_REFRESH_CURSOR_SETTING = 'enrichment_ready_refresh_cursor'
 
-// Use the same identity and strict TTL boundary as isBlockedRepositoryCandidate.
-// Materialize blocked identities once per query instead of scanning them for every pending row.
-const BLOCKED_PENDING = `
-  (COALESCE(r.html_url COLLATE NOCASE IN (
-    SELECT b.html_url FROM repositories b
-    WHERE b.blocked_at IS NOT NULL AND julianday(b.blocked_at) > julianday(?) AND b.html_url IS NOT NULL
-  ), 0) OR COALESCE(r.github_node_id IN (
-    SELECT b.github_node_id FROM repositories b
-    WHERE b.blocked_at IS NOT NULL AND julianday(b.blocked_at) > julianday(?) AND b.github_node_id IS NOT NULL
-  ), 0))
-`
-const KNOWN_INVALID_MARKETPLACE = `
-  r.marketplace_failed_oid IS NOT NULL AND r.marketplace_failed_parser_version IS NOT NULL
-    AND r.marketplace_failed_parser_version = ?
-`
-// A known-invalid standalone manifest has a bounded cooldown, not permanent exclusion.
-// Its parser version and conditional validator are checked again after the cooldown.
-const STANDALONE_INVALID_RECHECK_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000
-const KNOWN_INVALID_STANDALONE = `
-  r.plugin_manifest_failed_parser_version IS NOT NULL AND r.plugin_manifest_failed_parser_version = ?
-    AND COALESCE(julianday(r.plugin_manifest_failed_checked_at) > julianday(?), 0)
-`
 const ACTIVE_PENDING = `
-  r.plugins_count IS NULL AND NOT (${BLOCKED_PENDING}) AND NOT (${KNOWN_INVALID_MARKETPLACE})
-    AND NOT (${KNOWN_INVALID_STANDALONE})
+  r.plugins_count IS NULL AND NOT (${BLOCKED_REPOSITORY_PENDING_SQL}) AND NOT (${KNOWN_INVALID_MARKETPLACE_SQL})
+    AND NOT (${KNOWN_INVALID_STANDALONE_SQL})
 `
 
 function pendingQueueBindings(at: string): [string, string, number, number, string] {
-  const blockedCutoff = new Date(Date.parse(at) - BLOCKED_REPOSITORY_RECHECK_INTERVAL_MS).toISOString()
+  const blockedCutoff = blockedRepositoryCutoff(at)
   return [
     blockedCutoff,
     blockedCutoff,
     MARKETPLACE_INVALID_CONTENT_CACHE_VERSION,
     STANDALONE_PLUGIN_PARSER_VERSION,
-    new Date(Date.parse(at) - STANDALONE_INVALID_RECHECK_INTERVAL_MS).toISOString(),
+    standaloneInvalidCutoff(at),
   ]
 }
 
@@ -148,9 +132,9 @@ function pendingCooldownCounts(db: Database, at: string): PendingCooldownCounts 
   const buckets = db
     .prepare(`
       SELECT CASE
-        WHEN ${BLOCKED_PENDING} THEN 'blockedCooldown'
-        WHEN ${KNOWN_INVALID_MARKETPLACE} THEN 'knownInvalidMarketplace'
-        WHEN ${KNOWN_INVALID_STANDALONE} THEN 'knownInvalidStandalone'
+        WHEN ${BLOCKED_REPOSITORY_PENDING_SQL} THEN 'blockedCooldown'
+        WHEN ${KNOWN_INVALID_MARKETPLACE_SQL} THEN 'knownInvalidMarketplace'
+        WHEN ${KNOWN_INVALID_STANDALONE_SQL} THEN 'knownInvalidStandalone'
         ELSE 'active'
       END AS bucket, COUNT(*) AS count
       FROM repositories r WHERE r.plugins_count IS NULL
@@ -210,13 +194,6 @@ function pendingQueueHealth(db: Database, at: string): PendingQueueHealth {
   }
 }
 
-function isStandaloneInCooldown(row: RepositoryRow, at: string): boolean {
-  return (
-    row.plugin_manifest_failed_parser_version === STANDALONE_PLUGIN_PARSER_VERSION &&
-    Date.parse(row.plugin_manifest_failed_checked_at ?? '') > Date.parse(at) - STANDALONE_INVALID_RECHECK_INTERVAL_MS
-  )
-}
-
 function selectEligibleRows(
   rows: RepositoryRow[],
   { db, now, counts, canReuseReadyCache }: QueueRun,
@@ -237,11 +214,9 @@ function selectEligibleRows(
       markProcessed(row.id)
       continue
     }
-    const knownInvalidMarketplace =
-      row.marketplace_failed_oid !== null && row.marketplace_failed_parser_version === MARKETPLACE_INVALID_CONTENT_CACHE_VERSION
-    if (row.plugins_count !== null || knownInvalidMarketplace || pending.has(row.id)) {
+    if (row.plugins_count !== null || isKnownInvalidMarketplace(row) || pending.has(row.id)) {
       eligibleRows.push(row)
-    } else if (isStandaloneInCooldown(row, now())) {
+    } else if (isStandaloneManifestInCooldown(row, now())) {
       markProcessed(row.id)
     } else {
       counts.deferredCandidates++
