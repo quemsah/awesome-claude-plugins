@@ -1,8 +1,15 @@
 import type { Database } from 'bun:sqlite'
 import { lstatSync, readdirSync, realpathSync, rmdirSync, unlinkSync } from 'node:fs'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { hasRailwayEnvironmentId } from '../config.js'
 import type { Log } from '../logging.js'
-import { type ArtifactPublicationRow, type CatalogReleasePointer, matchesPublicationIdentity } from './artifactPublisher.js'
+import {
+  type ArtifactPublicationRow,
+  countArtifactPublicationsByPath,
+  listPublishedUploadedArtifactPublications,
+} from '../storage/artifactPublications.js'
+import { getActiveRun, hasPublicationLease, listTerminalRunIds } from '../storage/runs.js'
+import { type CatalogReleasePointer, matchesPublicationIdentity } from './artifactPublisher.js'
 
 export const ARTIFACT_ROOT = '/data/catalog-artifacts'
 export const RETAIN_PUBLISHED_ARTIFACTS = 3
@@ -115,21 +122,11 @@ export function cleanupPublishedArtifacts(db: Database, root = ARTIFACT_ROOT, no
   }
   return db
     .transaction(() => {
-      const rows = db
-        .prepare(`
-      SELECT a.* FROM artifact_publications a
-      JOIN runs r ON r.run_id = a.run_id
-      WHERE a.state = 'uploaded' AND r.status = 'published'
-        AND r.commit_sha IS NOT NULL AND r.pending_commit_sha IS NULL
-        AND NOT EXISTS (SELECT 1 FROM publication_lease l WHERE l.run_id = a.run_id)
-      ORDER BY r.published_at DESC, a.run_id DESC
-    `)
-        .all() as ArtifactPublicationRow[]
-      const references = db.prepare('SELECT count(*) AS count FROM artifact_publications WHERE artifact_path = ?')
+      const rows = listPublishedUploadedArtifactPublications(db)
       let retained = 0
       for (const row of rows.filter(isConfirmed)) {
         const path = expectedPath(root, row)
-        if (!path || (references.get(path) as { count: number }).count !== 1) {
+        if (!path || countArtifactPublicationsByPath(db, path) !== 1) {
           result.skipped++
           continue
         }
@@ -151,14 +148,8 @@ export function cleanupPublishedArtifacts(db: Database, root = ARTIFACT_ROOT, no
         }
       }
       // Temporary files are eligible only for terminal runs, while no crawl or publication owns the database.
-      if (!db.prepare("SELECT 1 FROM runs WHERE status = 'running'").get() && !db.prepare('SELECT 1 FROM publication_lease').get()) {
-        const terminal = db
-          .prepare(`
-          SELECT run_id FROM runs
-          WHERE status IN ('failed', 'published') AND pending_commit_sha IS NULL
-        `)
-          .all() as { run_id: string }[]
-        for (const { run_id: runId } of terminal) cleanupRunTemps(root, runId, db.filename, now, result)
+      if (!getActiveRun(db) && !hasPublicationLease(db)) {
+        for (const runId of listTerminalRunIds(db)) cleanupRunTemps(root, runId, db.filename, now, result)
       }
       return result
     })
@@ -167,7 +158,7 @@ export function cleanupPublishedArtifacts(db: Database, root = ARTIFACT_ROOT, no
 
 export function maintainPublishedArtifacts(db: Database, log: Log): void {
   // Production uses the canonical per-run artifact directory. Do not touch custom outputs.
-  if (!process.env.RAILWAY_ENVIRONMENT_ID) return
+  if (!hasRailwayEnvironmentId()) return
   try {
     const result = cleanupPublishedArtifacts(db)
     log({ level: result.errors ? 'warn' : 'info', phase: 'publish', category: 'artifact_cleanup', ...result })

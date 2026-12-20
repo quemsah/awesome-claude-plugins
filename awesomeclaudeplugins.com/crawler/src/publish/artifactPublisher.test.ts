@@ -13,6 +13,7 @@ import {
   markArtifactFailed,
   markArtifactUploaded,
   prepareArtifactPublication,
+  resolveArtifactPaths,
   verifyReleasePointer,
   writeReleasePointer,
 } from './artifactPublisher.js'
@@ -30,6 +31,38 @@ describe('artifactPublisher', () => {
   afterEach(() => {
     db.close(true)
     rmSync(tempDir, { recursive: true, force: true })
+  })
+
+  it('resolves configured catalog artifact paths with per-run isolation', () => {
+    const previousOutput = process.env.CATALOG_SQLITE_OUTPUT_PATH
+    const previousRelease = process.env.CATALOG_RELEASE_PATH
+    try {
+      process.env.CATALOG_SQLITE_OUTPUT_PATH = join(tempDir, 'catalog.sqlite')
+      delete process.env.CATALOG_RELEASE_PATH
+      expect(resolveArtifactPaths(undefined, 'run-1')).toMatchObject({
+        outputPath: join(tempDir, 'run-1', 'catalog.sqlite'),
+        pointerPath: expect.any(String),
+      })
+
+      process.env.CATALOG_SQLITE_OUTPUT_PATH = join(tempDir, 'artifacts', '{runId}', 'catalog.sqlite')
+      process.env.CATALOG_RELEASE_PATH = join(tempDir, '{runId}', 'catalog-release.json')
+      expect(resolveArtifactPaths(undefined, 'run-2')).toEqual({
+        outputPath: join(tempDir, 'artifacts', 'run-2', 'catalog.sqlite'),
+        pointerPath: join(tempDir, 'run-2', 'catalog-release.json'),
+      })
+
+      delete process.env.CATALOG_SQLITE_OUTPUT_PATH
+      process.env.CATALOG_RELEASE_PATH = join(tempDir, 'catalog-release.json')
+      expect(resolveArtifactPaths(undefined)).toMatchObject({
+        outputPath: expect.any(String),
+        pointerPath: join(tempDir, 'catalog-release.json'),
+      })
+    } finally {
+      if (previousOutput === undefined) delete process.env.CATALOG_SQLITE_OUTPUT_PATH
+      else process.env.CATALOG_SQLITE_OUTPUT_PATH = previousOutput
+      if (previousRelease === undefined) delete process.env.CATALOG_RELEASE_PATH
+      else process.env.CATALOG_RELEASE_PATH = previousRelease
+    }
   })
 
   it('throws ArtifactPublicationError when run does not exist', () => {

@@ -1,13 +1,13 @@
 import type { Database } from 'bun:sqlite'
 import { randomUUID } from 'node:crypto'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import type { SnapshotManifest } from '@awesome-claude-plugins/catalog-snapshot'
-import type { StatsRecord } from '../output/statsDraft.js'
 import { ShutdownError } from '../shutdown.js'
 import {
   claimPublicationLease,
   clearPendingCommit,
   getRun,
+  getRunStats,
   markPublished,
   PublicationLeaseError,
   type RunDraft,
@@ -26,6 +26,7 @@ import {
   recordArtifactFailure,
   resolveArtifactPaths,
   verifyArtifactFile,
+  writePointerFileAtomically,
   writeReleasePointer,
 } from './artifactPublisher.js'
 import { type GitHubGit, GitHubGitConflictError, GitHubGitHttpError } from './githubGit.js'
@@ -57,7 +58,7 @@ function publishedCommit(db: Database, runId: string): string {
       } catch {
         throw new PublicationError('invalid_run')
       }
-      const stat = db.prepare('SELECT id, date, size FROM stats WHERE run_id = ?').get(runId) as StatsRecord | undefined
+      const stat = getRunStats(db, runId)
       if (!stat || stat.id !== draft.id || stat.date !== draft.date || stat.size !== draft.size) {
         throw new PublicationError('invalid_run')
       }
@@ -289,7 +290,7 @@ async function uploadPublicationAsset(
       if (uploaded.assetId) pointer.assetId = uploaded.assetId
       if (uploaded.size) pointer.byteSize = uploaded.size
       pointer.sourceProvenance = `github-release:${tagName}/${assetName}`
-      writeFileSync(paths.pointerPath, `${JSON.stringify(pointer, null, 2)}\n`, 'utf8')
+      writePointerFileAtomically(paths.pointerPath, pointer)
     }
     if (!matchesPublicationIdentity(pointer, publication)) {
       throw new ArtifactPublicationError('Release pointer mismatch', 'POINTER_MISMATCH')

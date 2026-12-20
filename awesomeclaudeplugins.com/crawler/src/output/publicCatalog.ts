@@ -2,6 +2,7 @@ import type { Database } from 'bun:sqlite'
 import { randomUUID } from 'node:crypto'
 import { buildPublicCatalog, type CatalogRecord, type SnapshotInput, type SnapshotManifest } from '@awesome-claude-plugins/catalog-snapshot'
 import { listPublishable } from '../storage/repositories.js'
+import { listStats } from '../storage/runs.js'
 import { formatPublicCatalogRecord } from './catalogSnapshot.js'
 import { assertValidStatsDraft, type StatsRecord } from './statsDraft.js'
 
@@ -17,7 +18,7 @@ export interface BuildPublicCatalogOptions {
 }
 
 export function getHistoricalStats(db: Database): StatsRecord[] {
-  return db.prepare('SELECT id, date, size FROM stats ORDER BY id').all() as StatsRecord[]
+  return listStats(db)
 }
 
 export function buildPublicCatalogFromCrawler(db: Database, options: BuildPublicCatalogOptions): SnapshotManifest {

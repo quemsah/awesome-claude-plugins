@@ -10,7 +10,6 @@ import * as artifactRetention from '../src/publish/artifactRetention.js'
 import type { GitHubGit } from '../src/publish/githubGit.js'
 import { PublicationError, prepareDraft } from '../src/publish/publishRun.js'
 import { openDatabase } from '../src/storage/db.js'
-import { populateFixture } from '../src/storage/fixtureDb.js'
 import { inspect } from '../src/storage/inspect.js'
 import { ensureRepositorySearchPartition, saveRepositorySearchPartition } from '../src/storage/repositorySearch.js'
 import {
@@ -24,6 +23,7 @@ import {
   listRunErrors,
   setSetting,
 } from '../src/storage/runs.js'
+import { populateFixture } from './helpers/fixtureDb.js'
 import { completeRepositoryHistory } from './repositorySearchFixture.js'
 
 const scratch: string[] = []

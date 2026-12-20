@@ -2,6 +2,7 @@ import type { Database } from 'bun:sqlite'
 import type { CatalogRecord } from '@awesome-claude-plugins/catalog-snapshot'
 import { parsePluginSummariesJson } from '../github/pluginSummaries.js'
 import type { PublishableRepository } from '../storage/repositories.js'
+import { listStats } from '../storage/runs.js'
 import { buildRepoDetailsShards, buildSearchIndex, type CatalogRecordInput } from './splitCatalog.js'
 import { assertValidStatsDraft, type StatsRecord } from './statsDraft.js'
 
@@ -153,7 +154,7 @@ export function renderMarkdownPaths(repositories: readonly PublishableRepository
 }
 
 export function renderStats(db: Database, draft?: StatsRecord): string {
-  const history = db.prepare('SELECT id, date, size FROM stats ORDER BY id').all() as StatsRecord[]
+  const history = listStats(db)
   if (draft) {
     assertValidStatsDraft(draft)
     if (history.some((record) => record.id >= draft.id)) throw new Error('Stats draft already present or older than history')

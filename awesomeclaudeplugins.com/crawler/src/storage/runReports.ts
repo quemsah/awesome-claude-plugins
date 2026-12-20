@@ -91,7 +91,7 @@ function validRateBucket(value: unknown): boolean {
   )
 }
 
-function validRateBuckets(value: unknown): boolean {
+export function validRateBuckets(value: unknown): value is GitHubRateBuckets {
   if (!record(value)) return false
   if (!['code_search', 'core'].every((bucket) => validRateBucket(value[bucket]))) return false
   if (Object.hasOwn(value, 'repo_search') && !validRateBucket(value.repo_search)) return false
