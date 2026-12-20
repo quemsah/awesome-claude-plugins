@@ -4,7 +4,14 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openSqliteDatabase } from '@awesome-claude-plugins/catalog-snapshot/sqliteDatabase'
-import { deserializeBaseline, loadBaseline, saveBaseline, sendIndexNowBatch, serializeBaseline } from './indexnow-state.mjs'
+import {
+  deserializeBaseline,
+  hasSqliteHeader,
+  loadBaseline,
+  saveBaseline,
+  sendIndexNowBatch,
+  serializeBaseline,
+} from './indexnow-state.mjs'
 
 const url = 'https://awesomeclaudeplugins.com/org/repo'
 const INVALID_BASELINE_PATTERN = /Invalid IndexNow baseline/
@@ -100,6 +107,47 @@ test('loadBaseline transparently migrates/reads legacy JSON baseline files', () 
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test('detects SQLite baselines from the fixed magic header while still reading legacy JSON', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'indexnow-header-test-'))
+  const dbPath = join(dir, 'indexnow-state.sqlite')
+  const jsonPath = join(dir, 'repos.json')
+  const truncatedPath = join(dir, 'truncated.sqlite')
+  try {
+    const records = new Map([['org/repo', { fingerprint: 'f1', url }]])
+    saveBaseline(dbPath, records)
+    writeFileSync(jsonPath, `  \n${serializeBaseline(records)}`)
+    writeFileSync(truncatedPath, 'SQLite format')
+
+    assert.equal(hasSqliteHeader(dbPath), true)
+    assert.equal(hasSqliteHeader(jsonPath), false)
+    assert.equal(hasSqliteHeader(truncatedPath), false)
+    assert.deepEqual([...loadBaseline(dbPath)], [...records])
+    assert.deepEqual([...loadBaseline(jsonPath)], [...records])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('loadBaseline reads SQLite rows without running DDL on readonly handles', () => {
+  const row = { key: 'org/repo', url, fingerprint: 'f1' }
+  const preparedSql = []
+  const db = {
+    exec(sql) {
+      throw new Error(`loadBaseline must not execute DDL: ${sql}`)
+    },
+    prepare(sql) {
+      preparedSql.push(sql)
+      return {
+        all: () => [row],
+      }
+    },
+  }
+
+  assert.deepEqual([...loadBaseline(db)], [[row.key, { url, fingerprint: row.fingerprint }]])
+  assert.equal(preparedSql.length, 1)
+  assert.ok(preparedSql[0].startsWith('SELECT'))
 })
 
 test('rejects invalid or truncated baseline and cannot silently advance it', () => {

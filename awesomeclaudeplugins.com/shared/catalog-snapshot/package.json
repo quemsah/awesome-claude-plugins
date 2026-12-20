@@ -12,6 +12,10 @@
       "types": "./src/build.d.ts",
       "import": "./src/build.js"
     },
+    "./hash": {
+      "types": "./src/hash.d.ts",
+      "import": "./src/hash.js"
+    },
     "./read": {
       "types": "./src/read.d.ts",
       "import": "./src/read.js"
