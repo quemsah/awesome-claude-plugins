@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test'
-import { getPluginComponentFileUrl } from './pluginComponentUrl.ts'
+import type { PluginSource } from '../app/types/plugin.type.ts'
+import { getGitHubRepository, getPluginComponentFileUrl, getPluginSourceLink } from './pluginComponentUrl.ts'
 
 describe('getPluginComponentFileUrl', () => {
   const marketplaceRepo = 'anthropics/claude-plugins'
@@ -174,5 +175,138 @@ describe('getPluginComponentFileUrl', () => {
         )
       ).toBeNull()
     })
+
+    it('rejects dot segments in GitHub repository identities and shorthand sources', () => {
+      expect(getPluginComponentFileUrl('github:../plugins', marketplaceRepo, defaultBranch, 'file.md')).toBeNull()
+      expect(getPluginComponentFileUrl('github:owner/repo.git/extra', marketplaceRepo, defaultBranch, 'file.md')).toBeNull()
+      expect(getPluginComponentFileUrl({ source: 'github', repo: 'owner/.git' }, marketplaceRepo, defaultBranch, 'file.md')).toBeNull()
+      expect(
+        getPluginComponentFileUrl({ source: 'github', repo: 'https://[invalid' }, marketplaceRepo, defaultBranch, 'file.md')
+      ).toBeNull()
+    })
+
+    it('normalizes GitHub repository URLs and .git suffixes', () => {
+      expect(getGitHubRepository('https://www.github.com/Owner/Repo.git/')).toBe('Owner/Repo')
+      expect(getGitHubRepository('https://github.com/Owner/Repo/tree/main')).toBeNull()
+      expect(getGitHubRepository('https://github.com/Owner/Repo?token=1')).toBeNull()
+      expect(getGitHubRepository('https://user:pass@github.com/Owner/Repo')).toBeNull()
+      expect(getGitHubRepository('Owner/Repo/')).toBe('Owner/Repo')
+      expect(getGitHubRepository(undefined)).toBeNull()
+      expect(
+        getPluginComponentFileUrl(
+          { source: 'github', url: 'https://www.github.com/external/plugin.git' },
+          marketplaceRepo,
+          defaultBranch,
+          'file.md'
+        )
+      ).toBe('https://github.com/external/plugin/blob/HEAD/file.md')
+    })
+  })
+})
+
+describe('getPluginSourceLink', () => {
+  const repoPath = 'owner/repo'
+  const defaultBranch = 'main'
+
+  it('resolves relative sources, root sources, and GitHub shorthand', () => {
+    expect(getPluginSourceLink(undefined, repoPath, defaultBranch)).toBeNull()
+    expect(getPluginSourceLink('.', repoPath, defaultBranch)).toEqual({
+      href: 'https://github.com/owner/repo',
+      displayText: '.',
+      ariaLabel: 'Open source repository owner/repo in a new tab',
+    })
+    expect(getPluginSourceLink('./plugins/review', repoPath, defaultBranch)).toEqual({
+      href: 'https://github.com/owner/repo/blob/main/plugins/review',
+      displayText: './plugins/review',
+      ariaLabel: 'Open source file ./plugins/review in a new tab',
+    })
+    expect(getPluginSourceLink('plugins/review', repoPath, undefined)).toBeNull()
+    expect(getPluginSourceLink('github:other-owner/other-repo.git', repoPath, defaultBranch)).toMatchObject({
+      href: 'https://github.com/other-owner/other-repo',
+      displayText: 'github:other-owner/other-repo.git',
+    })
+  })
+
+  it('rejects unsafe source strings and shorthand identities', () => {
+    expect(getPluginSourceLink('github:../plugins', repoPath, defaultBranch)).toBeNull()
+    expect(getPluginSourceLink('../outside', repoPath, defaultBranch)).toBeNull()
+    expect(getPluginSourceLink('npm:package', repoPath, defaultBranch)).toBeNull()
+  })
+
+  it('normalizes structured GitHub and URL sources', () => {
+    expect(
+      getPluginSourceLink({ source: 'github', repo: 'other-owner/other-repo.git', ref: 'feature/100%' }, repoPath, defaultBranch)
+    ).toEqual({
+      href: 'https://github.com/other-owner/other-repo/tree/feature/100%25',
+      displayText: 'other-owner/other-repo.git',
+      ariaLabel: 'Open source repository other-owner/other-repo in a new tab',
+    })
+    expect(getPluginSourceLink({ source: 'github', repo: '../plugins' }, repoPath, defaultBranch)).toBeNull()
+    expect(getPluginSourceLink({ source: 'url', url: 'https://www.github.com/Owner/Repo.git/' }, repoPath, defaultBranch)).toEqual({
+      href: 'https://github.com/Owner/Repo',
+      displayText: 'https://www.github.com/Owner/Repo.git/',
+      ariaLabel: 'Open source URL https://github.com/Owner/Repo in a new tab',
+    })
+    expect(getPluginSourceLink({ source: 'url', url: 'https://example.com/repo' }, repoPath, defaultBranch)).toEqual({
+      href: 'https://example.com/repo',
+      displayText: 'https://example.com/repo',
+      ariaLabel: 'Open source URL https://example.com/repo in a new tab',
+    })
+    expect(getPluginSourceLink({ source: 'url', url: 'not a url' }, repoPath, defaultBranch)).toBeNull()
+    expect(getPluginSourceLink({ source: 'url', url: '../plugins' }, repoPath, defaultBranch)).toBeNull()
+    expect(getPluginSourceLink({ source: 'url' }, repoPath, defaultBranch)).toBeNull()
+  })
+
+  it('resolves git-subdir and legacy object source shapes while rejecting unsafe paths', () => {
+    expect(
+      getPluginSourceLink(
+        { source: 'git-subdir', url: 'https://github.com/other-owner/other-repo.git/', path: './plugins/my-plugin', ref: 'main' },
+        repoPath,
+        defaultBranch
+      )
+    ).toEqual({
+      href: 'https://github.com/other-owner/other-repo/tree/main/plugins/my-plugin',
+      displayText: './plugins/my-plugin',
+      ariaLabel: 'Open source directory ./plugins/my-plugin in a new tab',
+    })
+    expect(
+      getPluginSourceLink(
+        { source: 'git-subdir', url: 'https://git.example.org/team/repo.git', path: 'plugins/my-plugin' },
+        repoPath,
+        defaultBranch
+      )
+    ).toMatchObject({ href: 'https://git.example.org/team/repo' })
+    expect(
+      getPluginSourceLink(
+        { source: 'git-subdir', url: 'https://github.com/owner/repo/tree/main', path: 'plugins/x' },
+        repoPath,
+        defaultBranch
+      )
+    ).toBeNull()
+    expect(
+      getPluginSourceLink({ source: 'git-subdir', url: 'ftp://example.com/team/repo', path: 'plugins/x' }, repoPath, defaultBranch)
+    ).toBeNull()
+    expect(getPluginSourceLink({ source: 'git-subdir', url: 'not a url', path: 'plugins/x' }, repoPath, defaultBranch)).toBeNull()
+    expect(
+      getPluginSourceLink({ source: 'git-subdir', url: 'https://github.com/owner/repo', path: '../x' }, repoPath, defaultBranch)
+    ).toBeNull()
+
+    const legacyPath = { source: 'plugins/fallback.json', repo: 'elsewhere/shared-plugins', branch: 'main' } satisfies PluginSource
+    expect(getPluginSourceLink(legacyPath, repoPath, defaultBranch)).toEqual({
+      href: 'https://github.com/elsewhere/shared-plugins/blob/main/plugins/fallback.json',
+      displayText: 'plugins/fallback.json',
+      ariaLabel: 'Open source file plugins/fallback.json in a new tab',
+    })
+    expect(
+      getPluginSourceLink(
+        { source: 'legacy/path', url: 'https://github.com/group/repo.git', path: 'plugins/special.json' },
+        repoPath,
+        defaultBranch
+      )
+    ).toMatchObject({ href: 'https://github.com/group/repo/blob/HEAD/plugins/special.json' })
+    expect(getPluginSourceLink({ source: 'legacy/path', url: 'not a url' }, repoPath, defaultBranch)).toBeNull()
+    expect(getPluginSourceLink({ source: 'legacy/path', url: 'not a url', path: 'plugins/x' }, repoPath, defaultBranch)).toBeNull()
+    expect(getPluginSourceLink({ source: 'legacy/path', repo: 'owner/..' }, repoPath, defaultBranch)).toBeNull()
+    expect(getPluginSourceLink({ source: 'npm', repo: 'owner/repo' }, repoPath, defaultBranch)).toBeNull()
   })
 })

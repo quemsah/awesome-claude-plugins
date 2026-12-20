@@ -67,4 +67,23 @@ describe('WebVitals', () => {
     expect(payload).not.toContain('/u/123')
     expect(payload).not.toContain('token=private')
   })
+
+  it('does not report metrics outside production', () => {
+    restoreEnvironment = setEnvironment([['NODE_ENV', 'test']])
+    const sendBeacon = mock<(url: string, data: string) => boolean>()
+    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { sendBeacon } })
+    Object.defineProperty(globalThis, 'window', { configurable: true, value: { location: { pathname: '/alice/repo' } } })
+
+    WebVitals()
+    const report = useReportWebVitals.mock.calls[0]?.[0]
+    report?.({
+      name: 'LCP',
+      navigationType: 'navigate',
+      entries: [],
+      rating: 'good',
+      value: 1_000,
+    })
+
+    expect(sendBeacon).not.toHaveBeenCalled()
+  })
 })

@@ -1,6 +1,7 @@
 import { type NextRequest, NextResponse } from 'next/server'
 
 import { isRepoPageEndingInMd } from './lib/markdownPaths.ts'
+import { RESERVED_REPOSITORY_ROOTS } from './lib/webVitalsPath.ts'
 
 const STATIC_MARKDOWN_PATHS: Readonly<Record<string, string>> = {
   '/': '/index.md',
@@ -8,7 +9,6 @@ const STATIC_MARKDOWN_PATHS: Readonly<Record<string, string>> = {
   '/stats': '/stats.md',
 }
 
-const RESERVED_REPOSITORY_ROOTS = new Set(['.well-known', '_next', 'api', 'browse', 'sitemap'])
 const QUALITY_PARAMETER_PATTERN = /^q\s*=/i
 
 // Certain malformed requests contain encoded separators or Unicode lookalikes.

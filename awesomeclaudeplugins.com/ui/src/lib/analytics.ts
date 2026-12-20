@@ -92,26 +92,6 @@ export function trackEvent(event: AnalyticsEvent, metadata?: AnalyticsMetadata):
   }
 }
 
-export function trackCopyMarketplaceAdd(): boolean {
-  return trackEvent('copy_marketplace_add')
-}
-
 export function trackCopyPluginInstall(): boolean {
   return trackEvent('copy_plugin_install')
-}
-
-export function trackOpenGithub(): boolean {
-  return trackEvent('open_github')
-}
-
-export function trackSearchNoResults(): boolean {
-  return trackEvent('search_no_results')
-}
-
-export function trackSortChange(sort: string): boolean {
-  return trackEvent('sort_change', { sort })
-}
-
-export function trackFilterChange(filter: string): boolean {
-  return trackEvent('filter_change', { filter })
 }

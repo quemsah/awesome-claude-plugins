@@ -1,35 +1,24 @@
 import { NextResponse } from 'next/server'
-import { getRateLimitKey, RateLimiter } from '../../../lib/rateLimit.ts'
-import { readBoundedBody } from '../../../lib/readBoundedBody.ts'
-import { toRouteTemplate } from '../../../lib/webVitalsPath.ts'
+import { createTelemetryIngest, isRecord } from '../../../lib/telemetryIngest.ts'
+import { getHttpOrigin, toRouteTemplate } from '../../../lib/webVitalsPath.ts'
 
-const MAX_REPORTS_PER_MINUTE = 30
 const MAX_BODY_BYTES = 4_096
 const MAX_RATING_LENGTH = 32
 const MAX_CONTEXT_LENGTH = 128
 const MAX_RESOURCE_ORIGIN_LENGTH = 256
 const CONTROL_CHARACTER_PATTERN = /[\r\n]/
 const ELEMENT_NAME_PATTERN = /^[A-Za-z][A-Za-z0-9-]{0,31}$/
-const rateLimiter = new RateLimiter(10_000, MAX_REPORTS_PER_MINUTE, 60_000)
+const ingestVital = createTelemetryIngest(MAX_BODY_BYTES)
 const VALID_METRICS = new Set(['CLS', 'FCP', 'INP', 'LCP', 'TTFB'])
 const VALID_RATINGS = new Set(['good', 'needs-improvement', 'poor'])
 
 export async function POST(request: Request) {
-  if (rateLimiter.isRateLimited(getRateLimitKey(request.headers))) {
-    return new NextResponse(null, { status: 429, headers: { 'Retry-After': '60' } })
+  const ingested = await ingestVital(request)
+  if (!ingested.ok) {
+    return ingested.response
   }
 
-  const declaredLength = Number.parseInt(request.headers.get('content-length') ?? '', 10)
-  if (Number.isSafeInteger(declaredLength) && declaredLength > MAX_BODY_BYTES) {
-    return new NextResponse(null, { status: 413 })
-  }
-
-  const body = await readBoundedBody(request, MAX_BODY_BYTES)
-  if (body === null) {
-    return new NextResponse(null, { status: 413 })
-  }
-
-  const payload = parsePayload(body)
+  const payload = ingested.payload
   if (!isWebVital(payload)) {
     return new NextResponse(null, { status: 400 })
   }
@@ -53,17 +42,6 @@ export async function POST(request: Request) {
     })
   )
   return new NextResponse(null, { status: 204 })
-}
-
-function parsePayload(body: string): unknown {
-  try {
-    return JSON.parse(body)
-  } catch (error) {
-    if (error instanceof SyntaxError) {
-      return null
-    }
-    throw error
-  }
 }
 
 function isWebVital(value: unknown): value is {
@@ -93,10 +71,6 @@ function isWebVital(value: unknown): value is {
   )
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
-}
-
 function isContextString(value: unknown, maxLength = MAX_CONTEXT_LENGTH): value is string {
   return typeof value === 'string' && value.length <= maxLength && !CONTROL_CHARACTER_PATTERN.test(value)
 }
@@ -111,12 +85,5 @@ function normalizeHttpOrigin(value: unknown): string | null {
 
 function isHttpOrigin(value: unknown): value is string {
   if (!isContextString(value, MAX_RESOURCE_ORIGIN_LENGTH)) return false
-
-  try {
-    const url = new URL(value)
-    return (url.protocol === 'http:' || url.protocol === 'https:') && url.origin === value
-  } catch (error) {
-    if (error instanceof TypeError) return false
-    throw error
-  }
+  return getHttpOrigin(value) === value
 }
