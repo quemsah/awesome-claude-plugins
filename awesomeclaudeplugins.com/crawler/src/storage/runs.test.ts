@@ -250,3 +250,43 @@ it('does not allow a Git candidate to be attached to a run without a prepared dr
   runStorage.completeRun(db, 'not-ready', '2025-01-01T01:00:00Z', 0)
   expect(() => runStorage.setPendingCommit(db, 'not-ready', 'a'.repeat(40))).toThrow(/draft/)
 })
+
+it('lists stats in id order and looks up stats assigned to a published run', () => {
+  const db = database()
+  runStorage.beginRun(db, 'stats-run', '2025-01-01T00:00:00Z')
+  runStorage.completeRun(db, 'stats-run', '2025-01-01T01:00:00Z', 0)
+  runStorage.saveRunDraft(db, 'stats-run', { id: 7, date: '2025-01-01T01:00:00.000Z', size: 3, hash: 'd'.repeat(64) })
+  db.prepare("INSERT INTO stats (id, date, size, createdAt, updatedAt) VALUES (2, '2025-01-02T00:00:00.000Z', 1, 'x', 'x')").run()
+  runStorage.setPendingCommit(db, 'stats-run', 'a'.repeat(40))
+  runStorage.markPublished(db, 'stats-run', {
+    date: '2025-01-01T01:00:00.000Z',
+    size: 3,
+    publishedAt: '2025-01-01T02:00:00Z',
+    commitSha: 'a'.repeat(40),
+  })
+
+  expect(runStorage.listStats(db)).toEqual([
+    { id: 2, date: '2025-01-02T00:00:00.000Z', size: 1 },
+    { id: 7, date: '2025-01-01T01:00:00.000Z', size: 3 },
+  ])
+  expect(runStorage.getRunStats(db, 'stats-run')).toEqual({ id: 7, date: '2025-01-01T01:00:00.000Z', size: 3 })
+  expect(runStorage.getRunStats(db, 'missing-run')).toBeNull()
+})
+
+it('reports publication leases and terminal run ids for retention cleanup', () => {
+  const db = database()
+  expect(runStorage.hasPublicationLease(db)).toBe(false)
+  expect(runStorage.listTerminalRunIds(db)).toEqual([])
+
+  runStorage.beginRun(db, 'failed-run', '2025-01-01T00:00:00Z')
+  runStorage.failRun(db, 'failed-run', '2025-01-01T01:00:00Z', 'failed')
+  runStorage.beginRun(db, 'completed-run', '2025-01-02T00:00:00Z')
+  runStorage.completeRun(db, 'completed-run', '2025-01-02T01:00:00Z', 0)
+  runStorage.beginRun(db, 'running-run', '2025-01-03T00:00:00Z')
+
+  expect(runStorage.listTerminalRunIds(db)).toEqual(['failed-run'])
+  db.prepare("UPDATE runs SET status = 'failed' WHERE run_id = 'running-run'").run()
+  expect(runStorage.listTerminalRunIds(db)).toEqual(['failed-run', 'running-run'])
+  db.prepare("INSERT INTO publication_lease (slot, run_id, owner) VALUES (1, 'failed-run', 'publisher')").run()
+  expect(runStorage.hasPublicationLease(db)).toBe(true)
+})

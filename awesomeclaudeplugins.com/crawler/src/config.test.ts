@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'bun:test'
-import { parseConfig } from './config.js'
+import {
+  hasRailwayEnvironmentId,
+  isRailwayEnvironment,
+  parseConfig,
+  resolveCatalogReleasePath,
+  resolveCatalogSqliteOutputPath,
+  resolveDbPath,
+} from './config.js'
 
 const base = { DB_PATH: 'catalog.sqlite', GITHUB_READ_TOKEN: 'read-secret' }
 
@@ -16,6 +23,20 @@ describe('parseConfig', () => {
     expect(parseConfig('crawl', { ...base, REPOSITORY_SEARCH_ENABLED: 'true' }).repositorySearchEnabled).toBe(true)
     for (const value of ['TRUE', '1', 'yes', '']) {
       expect(() => parseConfig('crawl', { ...base, REPOSITORY_SEARCH_ENABLED: value })).toThrow(/configuration/)
+    }
+  })
+
+  it.each(['PUBLISH_ENABLED', 'REPOSITORY_SEARCH_ENABLED'])('does not accept whitespace around %s even with valid credentials', (key) => {
+    const env = {
+      ...base,
+      TELEGRAM_BOT_TOKEN: 'bot',
+      TELEGRAM_CHAT_ID: 'chat',
+      GITHUB_REPOSITORY: 'owner/repo',
+      GITHUB_BRANCH: 'main',
+      GITHUB_PUBLISH_TOKEN: 'write',
+    }
+    for (const value of [' true ', ' false ', ' ']) {
+      expect(() => parseConfig('crawl', { ...env, [key]: value })).toThrow(/configuration/)
     }
   })
 
@@ -63,6 +84,36 @@ describe('parseConfig', () => {
     for (const invalid of ['0', '-1', 'abc', '1.5']) {
       expect(() => parseConfig('crawl', { ...base, READY_REFRESH_MAX_CANDIDATES: invalid })).toThrow(/configuration/)
     }
+  })
+
+  it('allows blank RECONCILE_EXPIRED_GAPS to fall back to false', () => {
+    expect(parseConfig('crawl', { ...base, RECONCILE_EXPIRED_GAPS: '' }).reconcileExpiredGaps).toBe(false)
+  })
+
+  it('resolves database, Railway, and catalog environment overrides through shared helpers', () => {
+    expect(resolveDbPath({ DB_PATH: '/data/catalog.sqlite' })).toBe('/data/catalog.sqlite')
+    expect(resolveDbPath({})).toBe('')
+    expect(resolveDbPath()).toBe(process.env.DB_PATH ?? '')
+
+    expect(isRailwayEnvironment({ RAILWAY_PROJECT_ID: 'project' })).toBe(true)
+    expect(isRailwayEnvironment({ RAILWAY_ENVIRONMENT_ID: 'environment' })).toBe(true)
+    expect(isRailwayEnvironment({ RAILWAY_SERVICE_ID: 'service' })).toBe(true)
+    expect(isRailwayEnvironment({})).toBe(false)
+    expect(isRailwayEnvironment()).toBe(
+      Boolean(process.env.RAILWAY_PROJECT_ID || process.env.RAILWAY_ENVIRONMENT_ID || process.env.RAILWAY_SERVICE_ID),
+    )
+
+    expect(hasRailwayEnvironmentId({ RAILWAY_ENVIRONMENT_ID: 'environment' })).toBe(true)
+    expect(hasRailwayEnvironmentId({ RAILWAY_PROJECT_ID: 'project' })).toBe(false)
+    expect(hasRailwayEnvironmentId({})).toBe(false)
+    expect(hasRailwayEnvironmentId()).toBe(Boolean(process.env.RAILWAY_ENVIRONMENT_ID))
+
+    expect(resolveCatalogSqliteOutputPath({ CATALOG_SQLITE_OUTPUT_PATH: '/data/catalog.sqlite' })).toBe('/data/catalog.sqlite')
+    expect(resolveCatalogSqliteOutputPath({})).toBeUndefined()
+    expect(resolveCatalogSqliteOutputPath()).toBe(process.env.CATALOG_SQLITE_OUTPUT_PATH)
+    expect(resolveCatalogReleasePath({ CATALOG_RELEASE_PATH: '/data/catalog-release.json' })).toBe('/data/catalog-release.json')
+    expect(resolveCatalogReleasePath({})).toBeUndefined()
+    expect(resolveCatalogReleasePath()).toBe(process.env.CATALOG_RELEASE_PATH)
   })
 
   it('configures gap reconciliation flag with default false and accepts boolean values', () => {

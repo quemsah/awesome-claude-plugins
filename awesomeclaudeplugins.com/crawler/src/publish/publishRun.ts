@@ -1,13 +1,13 @@
 import type { Database } from 'bun:sqlite'
 import { randomUUID } from 'node:crypto'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { constants, copyFileSync, existsSync, readFileSync, rmSync } from 'node:fs'
 import type { SnapshotManifest } from '@awesome-claude-plugins/catalog-snapshot'
-import type { StatsRecord } from '../output/statsDraft.js'
 import { ShutdownError } from '../shutdown.js'
 import {
   claimPublicationLease,
   clearPendingCommit,
   getRun,
+  getRunStats,
   markPublished,
   PublicationLeaseError,
   type RunDraft,
@@ -26,9 +26,10 @@ import {
   recordArtifactFailure,
   resolveArtifactPaths,
   verifyArtifactFile,
+  writePointerFileAtomically,
   writeReleasePointer,
 } from './artifactPublisher.js'
-import { type GitHubGit, GitHubGitConflictError, GitHubGitHttpError } from './githubGit.js'
+import { type GitHubGit, GitHubGitConflictError, GitHubGitHttpError, type UploadedReleaseAsset } from './githubGit.js'
 
 import { type DraftOptions, prepareDraftUpload, readVerifiedDraft, savedDraft } from './publicationDraft.js'
 import { databaseResult, PublicationError, snapshotDiagnostic } from './publicationError.js'
@@ -57,7 +58,7 @@ function publishedCommit(db: Database, runId: string): string {
       } catch {
         throw new PublicationError('invalid_run')
       }
-      const stat = db.prepare('SELECT id, date, size FROM stats WHERE run_id = ?').get(runId) as StatsRecord | undefined
+      const stat = getRunStats(db, runId)
       if (!stat || stat.id !== draft.id || stat.date !== draft.date || stat.size !== draft.size) {
         throw new PublicationError('invalid_run')
       }
@@ -247,6 +248,26 @@ function verifyFinalPublication(
   }
 }
 
+async function uploadVerifiedSnapshot(
+  artifactPath: string,
+  expectedSha: string,
+  upload: (snapshotPath: string) => Promise<UploadedReleaseAsset>,
+): Promise<UploadedReleaseAsset> {
+  // Use a distinct name so stale upload copies are owned by the publication lease, not an OS PID.
+  const uploadPath = `${artifactPath}.upload-staging.${randomUUID().replaceAll('-', '')}.sqlite`
+  copyFileSync(artifactPath, uploadPath, constants.COPYFILE_FICLONE | constants.COPYFILE_EXCL)
+  try {
+    verifyArtifactFile(uploadPath, expectedSha)
+    return await upload(uploadPath)
+  } finally {
+    try {
+      rmSync(uploadPath, { force: true })
+    } catch {
+      // Best effort: retention can remove this copy without hiding the outcome.
+    }
+  }
+}
+
 async function uploadPublicationAsset(
   db: Database,
   git: GitHubGit,
@@ -256,7 +277,8 @@ async function uploadPublicationAsset(
   manifest: SnapshotManifest | undefined,
   now: () => Date,
 ): Promise<void> {
-  if (!git.uploadReleaseAsset) {
+  const upload = git.uploadReleaseAsset
+  if (!upload) {
     recordArtifactFailure(db, runId, 'release_asset_uploader_missing')
     throw new PublicationError('snapshot_invalid', undefined, { stage: 'upload_asset', code: 'UPLOADER_MISSING' })
   }
@@ -264,8 +286,9 @@ async function uploadPublicationAsset(
   const assetName = 'catalog.sqlite'
   const artifactPath = publication.artifact_path ?? paths.outputPath
   try {
-    verifyArtifactFile(artifactPath, publication.artifact_sha256)
-    const uploaded = await git.uploadReleaseAsset(tagName, assetName, artifactPath)
+    const uploaded = await uploadVerifiedSnapshot(artifactPath, publication.artifact_sha256, (snapshotPath) =>
+      upload.call(git, tagName, assetName, snapshotPath),
+    )
     if (uploaded.sha256 !== publication.artifact_sha256) {
       throw new ArtifactPublicationError('Uploaded asset SHA-256 mismatch', 'ASSET_SHA_MISMATCH')
     }
@@ -289,7 +312,7 @@ async function uploadPublicationAsset(
       if (uploaded.assetId) pointer.assetId = uploaded.assetId
       if (uploaded.size) pointer.byteSize = uploaded.size
       pointer.sourceProvenance = `github-release:${tagName}/${assetName}`
-      writeFileSync(paths.pointerPath, `${JSON.stringify(pointer, null, 2)}\n`, 'utf8')
+      writePointerFileAtomically(paths.pointerPath, pointer)
     }
     if (!matchesPublicationIdentity(pointer, publication)) {
       throw new ArtifactPublicationError('Release pointer mismatch', 'POINTER_MISMATCH')

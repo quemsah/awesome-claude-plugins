@@ -496,6 +496,36 @@ it('isolates a blocked repository, updates last_health_check_at, and excludes it
   expect(listForHealthCheck(db, eightDaysLater).map((r) => r.id)).toContain(id)
 })
 
+it('advances last_health_check_at for the checked blocked repository even when it was previously checked', async () => {
+  const db = database()
+  const id = seed(db, 'https://github.com/team/blocked-again')
+  const previous = '2026-10-01T00:00:00.000Z'
+  const checkTime = '2026-11-05T10:00:00.000Z'
+  db.prepare('UPDATE repositories SET last_health_check_at = ? WHERE id = ?').run(previous, id)
+  const reader = client(() => new Response(null, { status: 200 }))
+  reader.checkRepository = async () => ({
+    kind: 'repository-blocked' as const,
+    status: 403,
+    reason: 'Repository access blocked',
+    blockReason: 'private_information',
+    blockedAt: '2020-01-01T00:00:00Z',
+    retryCount: 0,
+  })
+
+  await healthCheck(
+    db,
+    reader,
+    'health',
+    () => {},
+    () => checkTime,
+  )
+
+  expect(getRepositoryById(db, id)).toMatchObject({
+    blocked_at: checkTime,
+    last_health_check_at: checkTime,
+  })
+})
+
 it('retains blocked state during health check even when page is accessible until authenticated enrichment succeeds', async () => {
   const db = database()
   const id = seed(db, 'https://github.com/restored/repo')

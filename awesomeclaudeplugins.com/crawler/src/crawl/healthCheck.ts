@@ -67,6 +67,8 @@ export async function healthCheck(
           }
           if (result?.kind === 'repository-blocked') {
             markRepositoryBlocked(db, row.id, result.blockReason ?? result.reason, at, at)
+            // Blocking propagates to aliases with COALESCE(last_health_check_at, ?); advance the
+            // row that was actually checked so it rotates behind unchecked repositories.
             db.prepare('UPDATE repositories SET last_health_check_at = ? WHERE id = ?').run(at, row.id)
             counts.warnings++
             recordRunError(db, {
