@@ -11,6 +11,7 @@ const scriptSource = [
   "'unsafe-inline'",
   ...(process.env.NODE_ENV === 'development' ? ["'unsafe-eval'"] : []),
   'https://scripts.simpleanalyticscdn.com',
+  'https://analytics.ahrefs.com/analytics.js',
   // Cloudflare injects its beacon at the edge, including versioned paths in production.
   'https://static.cloudflareinsights.com/beacon.min.js',
   'https://static.cloudflareinsights.com/beacon.min.js/',
@@ -44,6 +45,7 @@ const connectSource = [
   apiOrigin,
   rawOrigin,
   'https://queue.simpleanalyticscdn.com',
+  'https://analytics.ahrefs.com',
   'https://scripts.simpleanalyticscdn.com',
   // Frozen at build time while the browser gets the mock origin from the runtime `rawBaseUrl` prop.
   ...(process.env.PLAYWRIGHT_BASE_URL ? [mockGithubUrl] : []),

@@ -40,6 +40,12 @@ export default function PrivacyPage() {
               >
                 Simple Analytics privacy policy
               </a>
+              . We also use Ahrefs Web Analytics for pageview statistics, without analytics cookies. It receives page URLs with only UTM
+              campaign parameters, device information and referrers; automatic link and form tracking is disabled. The same privacy signals
+              apply to both services. See{' '}
+              <a href="https://ahrefs.com/legal/privacy-policy" rel="noopener noreferrer" target="_blank">
+                Ahrefs privacy policy
+              </a>
               .
             </p>
             <p className="mt-3">
