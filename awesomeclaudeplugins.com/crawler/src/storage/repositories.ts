@@ -1,6 +1,8 @@
 import type { Database } from 'bun:sqlite'
 import { isValidGitHubPathSegment } from '../github/identifiers.js'
+import { MARKETPLACE_INVALID_CONTENT_CACHE_VERSION } from '../github/marketplace.js'
 import { parseRepositoryUrl } from '../github/repositoryUrl.js'
+import { STANDALONE_PLUGIN_PARSER_VERSION } from '../github/standalonePlugin.js'
 
 export interface RepositoryRow {
   id: number
@@ -89,6 +91,20 @@ export type PublishableRepository = Pick<
   manifest_kind?: 'marketplace' | 'standalone-plugin' | null
 }
 
+export function findDuplicateRepositoryRow(db: Database, htmlUrl: string, excludeId: number): RepositoryRow | null {
+  const row = db
+    .prepare('SELECT * FROM repositories WHERE html_url = ? COLLATE NOCASE AND id != ? ORDER BY id LIMIT 1')
+    .get(htmlUrl, excludeId) as RepositoryRow | undefined
+  return row ?? null
+}
+
+export function findDuplicateRepositoryId(db: Database, htmlUrl: string, excludeId: number): number | null {
+  const row = db
+    .prepare('SELECT id FROM repositories WHERE html_url = ? COLLATE NOCASE AND id != ? ORDER BY id LIMIT 1')
+    .get(htmlUrl, excludeId) as { id: number } | undefined
+  return row?.id ?? null
+}
+
 export function createDiscoveryWriter(db: Database) {
   const find = db.prepare('SELECT id FROM repositories WHERE html_url = ? COLLATE NOCASE ORDER BY id LIMIT 1')
   const updateNodeId = db.prepare('UPDATE repositories SET github_node_id = ? WHERE id = ? AND github_node_id IS NOT ?')
@@ -147,11 +163,104 @@ const enrichedUpdateSql = `
     repository_etag = COALESCE(@repository_etag, repository_etag),
     marketplace_etag = CASE WHEN @manifest_kind = 'standalone-plugin' THEN NULL ELSE COALESCE(@marketplace_etag, marketplace_etag) END,
     marketplace_parser_version = CASE WHEN @manifest_kind = 'standalone-plugin' THEN NULL ELSE COALESCE(@marketplace_parser_version, marketplace_parser_version) END,
-    blocked_at = NULL,
-    blocked_reason = NULL,
     updatedAt = @updatedAt
   WHERE id = @id
 `
+
+const deleteRepositorySql = 'DELETE FROM repositories WHERE id = ?'
+const clearMarketplaceFailureSql =
+  'UPDATE repositories SET marketplace_failed_oid = NULL, marketplace_failed_parser_version = NULL WHERE id = ?'
+const clearMarketplaceEtagSql = 'UPDATE repositories SET marketplace_etag = NULL WHERE id = ?'
+const setMarketplaceFailureSql = 'UPDATE repositories SET marketplace_failed_oid = ?, marketplace_failed_parser_version = ? WHERE id = ?'
+const clearRepositoryIdentitySql = `
+  UPDATE repositories SET
+    owner = NULL,
+    owner_url = NULL,
+    repo_name = NULL,
+    github_node_id = COALESCE(?, github_node_id),
+    repository_etag = COALESCE(?, repository_etag),
+    updatedAt = ?
+  WHERE id = ?
+`
+const clearPluginManifestFailureSql = `
+  UPDATE repositories SET plugin_manifest_failed_etag = NULL, plugin_manifest_failed_parser_version = NULL,
+    plugin_manifest_failed_checked_at = NULL WHERE id = ?
+`
+const persistInvalidStandaloneManifestSql = `
+  UPDATE repositories SET plugin_manifest_failed_etag = ?, plugin_manifest_failed_parser_version = ?,
+    plugin_manifest_failed_checked_at = ?, marketplace_failed_oid = NULL, marketplace_failed_parser_version = NULL
+  WHERE id = ?
+`
+const markRepositoryBlockedSql = `
+  UPDATE repositories SET
+    blocked_at = ?,
+    blocked_reason = ?,
+    repository_etag = NULL,
+    marketplace_etag = NULL,
+    plugin_manifest_etag = NULL,
+    last_health_check_at = COALESCE(last_health_check_at, ?),
+    updatedAt = ?
+  WHERE id = ? OR (html_url = ? COLLATE NOCASE OR (github_node_id IS NOT NULL AND github_node_id = ?))
+`
+
+export interface EnrichmentPersistence {
+  updateEnriched(id: number, fields: EnrichmentFields, at: string): boolean
+  deleteRepository(id: number): void
+  clearMarketplaceFailure(id: number): void
+  clearMarketplaceEtag(id: number): void
+  setMarketplaceFailure(id: number, marketplaceFailedOid: string, parserVersion: number): void
+  clearRepositoryIdentity(id: number, githubNodeId: string | null, repositoryEtag: string | null, updatedAt: string): void
+  clearPluginManifestFailure(id: number): void
+  persistInvalidStandaloneManifest(id: number, etag: string | null, parserVersion: number, checkedAt: string): void
+  markBlocked(id: number, htmlUrl: string | null, githubNodeId: string | null, reason: string, blockedAt: string, updatedAt: string): void
+}
+
+const enrichmentPersistenceByDatabase = new WeakMap<Database, EnrichmentPersistence>()
+
+export function createEnrichmentPersistence(db: Database): EnrichmentPersistence {
+  const cached = enrichmentPersistenceByDatabase.get(db)
+  if (cached) return cached
+
+  const updateEnrichedStatement = prepareEnrichedUpdate(db)
+  const deleteRepository = db.prepare(deleteRepositorySql)
+  const clearMarketplaceFailure = db.prepare(clearMarketplaceFailureSql)
+  const clearMarketplaceEtag = db.prepare(clearMarketplaceEtagSql)
+  const setMarketplaceFailure = db.prepare(setMarketplaceFailureSql)
+  const clearRepositoryIdentity = db.prepare(clearRepositoryIdentitySql)
+  const clearPluginManifestFailure = db.prepare(clearPluginManifestFailureSql)
+  const persistInvalidStandaloneManifest = db.prepare(persistInvalidStandaloneManifestSql)
+  const markBlocked = db.prepare(markRepositoryBlockedSql)
+
+  const persistence: EnrichmentPersistence = {
+    updateEnriched: updateEnrichedStatement,
+    deleteRepository(id) {
+      deleteRepository.run(id)
+    },
+    clearMarketplaceFailure(id) {
+      clearMarketplaceFailure.run(id)
+    },
+    clearMarketplaceEtag(id) {
+      clearMarketplaceEtag.run(id)
+    },
+    setMarketplaceFailure(id, marketplaceFailedOid, parserVersion) {
+      setMarketplaceFailure.run(marketplaceFailedOid, parserVersion, id)
+    },
+    clearRepositoryIdentity(id, githubNodeId, repositoryEtag, updatedAt) {
+      clearRepositoryIdentity.run(githubNodeId, repositoryEtag, updatedAt, id)
+    },
+    clearPluginManifestFailure(id) {
+      clearPluginManifestFailure.run(id)
+    },
+    persistInvalidStandaloneManifest(id, etag, parserVersion, checkedAt) {
+      persistInvalidStandaloneManifest.run(etag, parserVersion, checkedAt, id)
+    },
+    markBlocked(id, htmlUrl, githubNodeId, reason, blockedAt, updatedAt) {
+      markBlocked.run(blockedAt, reason, blockedAt, updatedAt, id, htmlUrl ?? '', githubNodeId)
+    },
+  }
+  enrichmentPersistenceByDatabase.set(db, persistence)
+  return persistence
+}
 
 function assertValidEnrichmentCounts(fields: EnrichmentFields): void {
   for (const field of ['stargazers_count', 'forks_count', 'subscribers_count', 'plugins_count'] as const) {
@@ -200,7 +309,7 @@ export function updateEnriched(db: Database, id: number, fields: EnrichmentField
 }
 
 export function deleteById(db: Database, id: number): boolean {
-  return db.prepare('DELETE FROM repositories WHERE id = ?').run(id).changes !== 0
+  return db.prepare(deleteRepositorySql).run(id).changes !== 0
 }
 
 export type CanonicalRebindResult = {
@@ -283,7 +392,7 @@ export function listForEnrichment(db: Database, cursor: number, limit: number): 
 }
 
 export function listForHealthCheck(db: Database, at = new Date().toISOString()): RepositoryRow[] {
-  const cutoff = new Date(Date.parse(at) - BLOCKED_REPOSITORY_RECHECK_INTERVAL_MS).toISOString()
+  const cutoff = blockedRepositoryCutoff(at)
   return db
     .prepare(`
     SELECT r.* FROM repositories r WHERE r.html_url IS NOT NULL
@@ -394,6 +503,57 @@ export function listReadyRepositoryIdentities(db: Database): ReadyRepositoryIden
 }
 
 export const BLOCKED_REPOSITORY_RECHECK_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000
+export const STANDALONE_INVALID_RECHECK_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000
+
+// Use the same identity and strict TTL boundary as isBlockedRepositoryCandidate.
+// Materialize blocked identities once per query instead of scanning them for every pending row.
+export const BLOCKED_REPOSITORY_PENDING_SQL = `
+  (COALESCE(r.html_url COLLATE NOCASE IN (
+    SELECT b.html_url FROM repositories b
+    WHERE b.blocked_at IS NOT NULL AND julianday(b.blocked_at) > julianday(?) AND b.html_url IS NOT NULL
+  ), 0) OR COALESCE(r.github_node_id IN (
+    SELECT b.github_node_id FROM repositories b
+    WHERE b.blocked_at IS NOT NULL AND julianday(b.blocked_at) > julianday(?) AND b.github_node_id IS NOT NULL
+  ), 0))
+`
+export const KNOWN_INVALID_MARKETPLACE_SQL = `
+  r.marketplace_failed_oid IS NOT NULL AND r.marketplace_failed_parser_version IS NOT NULL
+    AND r.marketplace_failed_parser_version = ?
+`
+// A known-invalid standalone manifest has a bounded cooldown, not permanent exclusion.
+// Its parser version and conditional validator are checked again after the cooldown.
+export const KNOWN_INVALID_STANDALONE_SQL = `
+  r.plugin_manifest_failed_parser_version IS NOT NULL AND r.plugin_manifest_failed_parser_version = ?
+    AND COALESCE(julianday(r.plugin_manifest_failed_checked_at) > julianday(?), 0)
+`
+
+export function repositoryCooldownCutoff(at: string, intervalMs: number): string {
+  return new Date(Date.parse(at) - intervalMs).toISOString()
+}
+
+export function blockedRepositoryCutoff(at: string): string {
+  return repositoryCooldownCutoff(at, BLOCKED_REPOSITORY_RECHECK_INTERVAL_MS)
+}
+
+export function standaloneInvalidCutoff(at: string): string {
+  return repositoryCooldownCutoff(at, STANDALONE_INVALID_RECHECK_INTERVAL_MS)
+}
+
+export function isKnownInvalidMarketplace(
+  row: Pick<RepositoryRow, 'marketplace_failed_oid' | 'marketplace_failed_parser_version'>,
+): boolean {
+  return row.marketplace_failed_oid !== null && row.marketplace_failed_parser_version === MARKETPLACE_INVALID_CONTENT_CACHE_VERSION
+}
+
+export function isStandaloneManifestInCooldown(
+  row: Pick<RepositoryRow, 'plugin_manifest_failed_parser_version' | 'plugin_manifest_failed_checked_at'>,
+  at: string,
+): boolean {
+  return (
+    row.plugin_manifest_failed_parser_version === STANDALONE_PLUGIN_PARSER_VERSION &&
+    Date.parse(row.plugin_manifest_failed_checked_at ?? '') > Date.parse(at) - STANDALONE_INVALID_RECHECK_INTERVAL_MS
+  )
+}
 
 export function markRepositoryBlocked(
   db: Database,
@@ -405,19 +565,8 @@ export function markRepositoryBlocked(
   const row = getRepositoryById(db, id)
   if (!row) return false
   return (
-    db
-      .prepare(`
-        UPDATE repositories SET
-          blocked_at = ?,
-          blocked_reason = ?,
-          repository_etag = NULL,
-          marketplace_etag = NULL,
-          plugin_manifest_etag = NULL,
-          last_health_check_at = COALESCE(last_health_check_at, ?),
-          updatedAt = ?
-        WHERE id = ? OR (html_url = ? COLLATE NOCASE OR (github_node_id IS NOT NULL AND github_node_id = ?))
-      `)
-      .run(blockedAt, reason, blockedAt, updatedAt, id, row.html_url ?? '', row.github_node_id ?? null).changes !== 0
+    db.prepare(markRepositoryBlockedSql).run(blockedAt, reason, blockedAt, updatedAt, id, row.html_url ?? '', row.github_node_id ?? null)
+      .changes !== 0
   )
 }
 

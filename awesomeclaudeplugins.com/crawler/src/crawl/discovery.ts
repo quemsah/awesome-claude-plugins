@@ -118,6 +118,10 @@ export function prepareDiscovery(
   heartbeat: () => void,
   now: () => string,
 ) {
+  // Readiness is snapshotted before Health Check so a deleted-then-rediscovered
+  // repository retains its prior Code Search readiness; catalog additions compare
+  // against accepted rows still present when Discovery starts. The snapshots
+  // intentionally differ for that rediscovery contract.
   const previousReady = listReadyRepositoryIdentities(db)
   return async function runDiscovery() {
     // Measure additions against accepted manifests still present when Discovery starts.

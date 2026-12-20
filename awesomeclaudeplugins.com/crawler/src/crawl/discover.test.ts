@@ -4,7 +4,7 @@ import { requiredTestValue } from '../../test/helpers/assertions.js'
 import { GitHubClient, GitHubFatalError, type GitHubReader, GitHubTemporaryError, type SearchPage } from '../github/client.js'
 import type { SizeRange } from '../github/sizeRanges.js'
 import { recordRejectedCandidate } from '../storage/rejectedCandidates.js'
-import { updateEnriched, upsertDiscovery } from '../storage/repositories.js'
+import { markRepositoryBlocked, updateEnriched, upsertDiscovery } from '../storage/repositories.js'
 import { beginRun, listRunErrors } from '../storage/runs.js'
 import { initializeSchema } from '../storage/schema.js'
 import { discover } from './discover.js'
@@ -139,6 +139,24 @@ it('honors rejection caching in Code Search but retries after the 90-day TTL', a
   const second = await discover(db, client, 'run-1', [firstRange], undefined, () => '2027-01-01T00:00:00Z')
   expect(second.newUrls).toBe(1)
   expect(db.prepare('SELECT COUNT(*) AS count FROM repositories').get()).toEqual({ count: 1 })
+})
+
+it('skips blocked candidate URLs during Code Search ingestion', async () => {
+  const db = database()
+  const url = 'https://github.com/example/blocked'
+  const id = upsertDiscovery(db, url, null)
+  markRepositoryBlocked(db, id, 'dmca', '2026-09-23T00:00:00Z')
+  const result = await discover(
+    db,
+    reader(async () => page([item(url, 'blocked')])),
+    'run-1',
+    [firstRange],
+    undefined,
+    () => '2026-09-23T12:00:00Z',
+  )
+  expect(result.newUrls).toBe(0)
+  expect(result.existingUrls).toBe(0)
+  expect(db.prepare('SELECT COUNT(*) AS count FROM discovery_candidates').get()).toEqual({ count: 0 })
 })
 
 it('discovers the original repository after a transient Code Search secondary limit', async () => {
