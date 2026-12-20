@@ -42,7 +42,7 @@ describe('catalog search index lifetime', () => {
     try {
       delete holder[key]
       const { searchCatalogRepos } = await importFreshCatalog()
-      const { hasSearchableTerms } = await import('./fuzzySearch.ts')
+      const { hasSearchableTerms } = await import('@awesome-claude-plugins/catalog-snapshot/read')
 
       for (const query of ['c', 'c?', '?', '!!!', '   !!!   ', '+', '#']) {
         expect(hasSearchableTerms(query.trim().toLowerCase())).toBe(false)

@@ -1,8 +1,7 @@
 import type { MetadataRoute } from 'next'
-import { getCatalogLastModified } from './catalog.ts'
+import { getCatalogLastModified, getIndexableRepoCount, getSitemapPage } from './catalog.ts'
 import { BASE_URL } from './constants.ts'
 import { getRepoCanonicalPath } from './repositoryIdentity.ts'
-import { getSqliteReader } from './sqliteCatalogStore.ts'
 
 export const SITEMAP_SHARD_SIZE = 25_000
 
@@ -18,7 +17,7 @@ export function getSitemapShardCount(): number {
 }
 
 export function getSitemapEntryCount(): number {
-  return prefixEntries.length + getSqliteReader().getIndexableCount()
+  return prefixEntries.length + getIndexableRepoCount()
 }
 
 export function getSitemapShard(shardId: number): MetadataRoute.Sitemap {
@@ -35,7 +34,7 @@ export function getSitemapShard(shardId: number): MetadataRoute.Sitemap {
   const repoStart = Math.max(0, start - prefixEntries.length)
   const repoEnd = Math.max(0, end - prefixEntries.length)
   if (repoEnd > repoStart) {
-    const rows = getSqliteReader().getSitemapPage(repoEnd - repoStart, repoStart)
+    const rows = getSitemapPage(repoEnd - repoStart, repoStart)
     for (const row of rows) {
       entries.push({
         url: `${BASE_URL}/${getRepoCanonicalPath(row)}`,

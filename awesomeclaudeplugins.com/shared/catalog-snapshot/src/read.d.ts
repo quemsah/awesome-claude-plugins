@@ -34,4 +34,6 @@ export {
 
 export const SUPPORTED_SCHEMA_VERSION: number
 
+export function hasSearchableTerms(query: string): boolean
+
 export function openPublicCatalog(path: string, expected?: ExpectedSnapshot): PublicCatalogReader

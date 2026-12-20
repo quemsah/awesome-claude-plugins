@@ -1,11 +1,10 @@
 import { withPluginSummaries } from '@awesome-claude-plugins/catalog-contract'
-import type { PublicCatalogReader } from '@awesome-claude-plugins/catalog-snapshot/read'
+import { hasSearchableTerms, type PublicCatalogReader } from '@awesome-claude-plugins/catalog-snapshot/read'
 import type { Repo } from '../schemas/repo.schema.ts'
 import { StatsArraySchema, type StatsItem } from '../schemas/stats.schema.ts'
 import { getLatestValidStatsDate } from './catalogDates.ts'
 import { CATALOG_PAGE_SIZE } from './catalogPagination.ts'
 import { type CatalogQuality, getCatalogQuality } from './catalogQuality.ts'
-import { hasSearchableTerms } from './fuzzySearch.ts'
 import type { CatalogSummary } from './llmsText.ts'
 import { normalizeSearchQuery } from './searchQuery.ts'
 import type { SortOption } from './sortOptions.ts'
@@ -98,6 +97,14 @@ export function getBrowsePageCount(): number {
   return Math.ceil(getCatalogCanonicalCount() / CATALOG_PAGE_SIZE)
 }
 
+export function getIndexableRepoCount(): number {
+  return getSqliteReader().getIndexableCount()
+}
+
+export function getSitemapPage(limit: number, offset: number) {
+  return getSqliteReader().getSitemapPage(limit, offset)
+}
+
 export function getCatalogVersion() {
   const metadata = getSqliteReader().getCatalogMetadata()
   return { sha256: metadata.catalog_fingerprint, snapshotId: metadata.snapshot_id }
@@ -119,23 +126,13 @@ export function getPublishedCatalogSummary(): CatalogSummary {
   if (cached) return cached
 
   const meta = reader.getCatalogMetadata()
-  const stats = reader.getStatistics()
-  let latestDate: string | null = null
-  let latestDateValue = 0
-  for (const s of stats) {
-    const parsed = Date.parse(s.date)
-    if (!Number.isNaN(parsed) && parsed > latestDateValue) {
-      latestDateValue = parsed
-      latestDate = s.date
-    }
-  }
-
+  const latestDate = getLatestValidStatsDate(reader.getStatistics())
   const pluginRepositoryCount = reader.getIndexableCount()
   const summary = {
     repoCount: meta.canonical_count,
     pluginRepositoryCount,
     pluginCount: meta.plugins_count,
-    updatedAt: latestDate,
+    updatedAt: latestDate.toISOString(),
   }
 
   summaryByReader.set(reader, summary)
