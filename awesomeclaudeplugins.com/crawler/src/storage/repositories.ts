@@ -105,7 +105,10 @@ export function findDuplicateRepositoryRow(db: Database, htmlUrl: string, exclud
 }
 
 export function findDuplicateRepositoryId(db: Database, htmlUrl: string, excludeId: number): number | null {
-  return findDuplicateRepositoryRow(db, htmlUrl, excludeId)?.id ?? null
+  const row = db
+    .prepare('SELECT id FROM repositories WHERE html_url = ? COLLATE NOCASE AND id != ? ORDER BY id LIMIT 1')
+    .get(htmlUrl, excludeId) as { id: number } | undefined
+  return row?.id ?? null
 }
 
 export function createDiscoveryWriter(db: Database) {

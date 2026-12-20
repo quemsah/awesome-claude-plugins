@@ -14,8 +14,7 @@ export function recordRejectedCandidate(db: Database, htmlUrl: string, githubNod
   `).run(htmlUrl, githubNodeId, rejectedAt, REPOSITORY_ELIGIBILITY_VERSION)
 }
 
-/** Allow a previously rejected repository to be retried only after GitHub reports a newer push.
- * A missing push timestamp means it has no evidence of changed marketplace content. */
+/** Retry a rejected repository after a newer push, or use the TTL when no valid push timestamp is available. */
 export function isUnchangedRejectedCandidate(
   db: Database,
   htmlUrl: string,
@@ -36,8 +35,8 @@ export function isUnchangedRejectedCandidate(
   if (!rejected) return false
   const pushed = pushedAt ? Date.parse(pushedAt) : Number.NaN
   const rejectedTime = Date.parse(rejected.rejected_at)
-  // Code Search has no pushed_at; give a previously rejected repository a new chance after 90 days.
-  const recheckDue = now !== undefined && Number.isFinite(rejectedTime) && Date.parse(now) - rejectedTime >= 90 * 86_400_000
+  const recheckDue =
+    !Number.isFinite(pushed) && now !== undefined && Number.isFinite(rejectedTime) && Date.parse(now) - rejectedTime >= 90 * 86_400_000
   if (
     rejected.eligibility_version !== REPOSITORY_ELIGIBILITY_VERSION ||
     (Number.isFinite(pushed) && Number.isFinite(rejectedTime) && pushed > rejectedTime) ||

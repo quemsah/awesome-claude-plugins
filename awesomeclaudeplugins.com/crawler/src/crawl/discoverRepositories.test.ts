@@ -1275,21 +1275,34 @@ it('does not rediscover unchanged marketplace 404 rejections but retries after a
   expect(db.prepare('SELECT COUNT(*) AS n FROM rejected_repository_candidates').get()).toEqual({ n: 0 })
 })
 
-it('retries a rejected candidate without pushed_at after the 90-day TTL expires', async () => {
+it('uses the 90-day rejection TTL only for candidates without a valid pushed_at', async () => {
   const db = database()
-  recordRejectedCandidate(db, 'https://github.com/example/rejected', 'node-rejected', '2026-07-01T00:00:00Z')
+  const expiredAt = '2026-07-01T00:00:00Z'
+  recordRejectedCandidate(db, 'https://github.com/example/missing', 'node-missing', expiredAt)
+  recordRejectedCandidate(db, 'https://github.com/example/invalid', 'node-invalid', expiredAt)
+  recordRejectedCandidate(db, 'https://github.com/example/unchanged', 'node-unchanged', expiredAt)
   recordRejectedCandidate(db, 'https://github.com/example/recent', 'node-recent', '2026-10-15T00:00:00Z')
+  const candidates = [
+    item('missing'),
+    item('invalid', { pushed_at: 'not-a-timestamp' }),
+    item('unchanged', { pushed_at: '2026-06-30T00:00:00Z' }),
+    item('recent'),
+  ]
   const result = await discoverRepositories(
     db,
-    reader(async (query) => (query === firstPushed ? page([item('rejected'), item('recent')]) : page())),
+    reader(async (query) => (query === firstPushed ? page(candidates) : page())),
     'run',
     undefined,
     () => at,
   )
-  expect(result).toMatchObject({ uniqueCandidates: 1, newUrls: 1 })
-  expect(db.prepare('SELECT html_url FROM repositories').all()).toEqual([{ html_url: 'https://github.com/example/rejected' }])
-  expect(db.prepare('SELECT html_url FROM rejected_repository_candidates').all()).toEqual([
+  expect(result).toMatchObject({ uniqueCandidates: 2, newUrls: 2 })
+  expect(db.prepare('SELECT html_url FROM repositories ORDER BY html_url').all()).toEqual([
+    { html_url: 'https://github.com/example/invalid' },
+    { html_url: 'https://github.com/example/missing' },
+  ])
+  expect(db.prepare('SELECT html_url FROM rejected_repository_candidates ORDER BY html_url').all()).toEqual([
     { html_url: 'https://github.com/example/recent' },
+    { html_url: 'https://github.com/example/unchanged' },
   ])
 })
 
