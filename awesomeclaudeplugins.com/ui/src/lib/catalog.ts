@@ -126,13 +126,24 @@ export function getPublishedCatalogSummary(): CatalogSummary {
   if (cached) return cached
 
   const meta = reader.getCatalogMetadata()
-  const latestDate = getLatestValidStatsDate(reader.getStatistics())
+  // Unlike sitemap lastmod, the published summary has no synthetic fallback date.
+  const stats = reader.getStatistics()
+  let latestDate: string | null = null
+  let latestDateValue = 0
+  for (const s of stats) {
+    const parsed = Date.parse(s.date)
+    if (!Number.isNaN(parsed) && parsed > latestDateValue) {
+      latestDateValue = parsed
+      latestDate = s.date
+    }
+  }
+
   const pluginRepositoryCount = reader.getIndexableCount()
   const summary = {
     repoCount: meta.canonical_count,
     pluginRepositoryCount,
     pluginCount: meta.plugins_count,
-    updatedAt: latestDate.toISOString(),
+    updatedAt: latestDate,
   }
 
   summaryByReader.set(reader, summary)
