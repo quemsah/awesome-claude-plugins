@@ -60,6 +60,11 @@ export function validateDownloadUrl(urlStr) {
   return parsed
 }
 
+async function cancelUnusedBody(response) {
+  // Cleanup must not hide a download error or stop an otherwise valid redirect.
+  await response.body?.cancel().catch(() => {})
+}
+
 async function fetchWithSafeRedirects(initialUrl, maxRedirects = 5) {
   let currentUrl = initialUrl
   let redirects = 0
@@ -84,6 +89,7 @@ async function fetchWithSafeRedirects(initialUrl, maxRedirects = 5) {
     })
 
     if (response.status >= 300 && response.status < 400) {
+      await cancelUnusedBody(response)
       const location = response.headers.get('location')
       if (!location) {
         throw new Error(`Redirect from ${currentUrl} returned status ${response.status} without Location header`)
@@ -99,6 +105,7 @@ async function fetchWithSafeRedirects(initialUrl, maxRedirects = 5) {
     }
 
     if (!response.ok) {
+      await cancelUnusedBody(response)
       throw new Error(`Failed to download catalog artifact from ${currentUrl}: ${response.status} ${response.statusText}`)
     }
 
@@ -133,9 +140,11 @@ export async function downloadVerifiedReleaseArtifact({
 
     const contentLength = Number(response.headers.get('content-length'))
     if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+      await cancelUnusedBody(response)
       throw new Error(`Artifact size ${contentLength} bytes exceeds limit of ${maxBytes} bytes`)
     }
     if (expectedSize !== undefined && Number.isFinite(contentLength) && contentLength > expectedSize) {
+      await cancelUnusedBody(response)
       throw new Error(`Catalog release artifact size ${contentLength} exceeds declared size ${expectedSize}`)
     }
 

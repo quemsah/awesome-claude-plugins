@@ -4,7 +4,6 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { Readable } from 'node:stream'
 import { pathToFileURL } from 'node:url'
 import {
   buildCatalogAssetUrl,
@@ -32,6 +31,10 @@ function sha256(bytes) {
   return createHash('sha256').update(bytes).digest('hex')
 }
 
+function responseWithUnreadBody(options, onCancel) {
+  return new Response(new ReadableStream({ cancel: onCancel }), options)
+}
+
 async function withMockedFetch(fetcher, run) {
   const previousFetch = globalThis.fetch
   globalThis.fetch = fetcher
@@ -51,14 +54,20 @@ test('downloads release artifacts through validated redirects and verifies SHA-2
   const outputPath = join(directory, 'nested', 'catalog.sqlite')
   const bytes = Buffer.from('valid artifact bytes')
   const calls = []
+  let redirectCancelled = false
   try {
     const digest = await withMockedFetch(
       async (url, options) => {
         calls.push({ url: String(url), redirect: options.redirect })
         if (String(url) === artifactUrl) {
-          return new Response(null, { status: 302, headers: { location: redirectUrl } })
+          return responseWithUnreadBody({ status: 302, headers: { location: redirectUrl } }, () => {
+            redirectCancelled = true
+          })
         }
-        if (String(url) === redirectUrl) return new Response(bytes)
+        if (String(url) === redirectUrl) {
+          assert.equal(redirectCancelled, true)
+          return new Response(bytes)
+        }
         throw new Error(`Unexpected request: ${url}`)
       },
       () =>
@@ -115,15 +124,14 @@ test('rejects redirects to unauthorized download hosts', async () => {
 test('rejects oversized artifact content lengths before streaming', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'release-artifact-length-'))
   const outputPath = join(directory, 'catalog.sqlite')
+  let cancelled = false
   try {
     await assert.rejects(
       withMockedFetch(
-        async () => ({
-          ok: true,
-          status: 200,
-          headers: new Headers({ 'content-length': String(MAX_CATALOG_ARTIFACT_BYTES + 1) }),
-          body: Readable.toWeb(Readable.from([Buffer.from('small body')])),
-        }),
+        async () =>
+          responseWithUnreadBody({ headers: { 'content-length': String(MAX_CATALOG_ARTIFACT_BYTES + 1) } }, () => {
+            cancelled = true
+          }),
         () =>
           downloadVerifiedReleaseArtifact({
             artifactUrl,
@@ -133,6 +141,7 @@ test('rejects oversized artifact content lengths before streaming', async () => 
       ),
       OVERSIZED_CONTENT_LENGTH_PATTERN
     )
+    assert.equal(cancelled, true)
     assert.equal(existsSync(outputPath), false)
   } finally {
     rmSync(directory, { recursive: true, force: true })
@@ -284,10 +293,15 @@ test('rejects redirect loops beyond the maximum hop count', async () => {
 test('rejects failed artifact HTTP responses', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'release-artifact-http-error-'))
   const outputPath = join(directory, 'catalog.sqlite')
+  let cancelled = false
   try {
     await assert.rejects(
       withMockedFetch(
-        async () => new Response('missing', { status: 404, statusText: 'Not Found' }),
+        async () =>
+          responseWithUnreadBody({ status: 404, statusText: 'Not Found' }, () => {
+            cancelled = true
+            throw new Error('Cancellation failed')
+          }),
         () =>
           downloadVerifiedReleaseArtifact({
             artifactUrl,
@@ -297,6 +311,7 @@ test('rejects failed artifact HTTP responses', async () => {
       ),
       HTTP_FAILURE_PATTERN
     )
+    assert.equal(cancelled, true)
     assert.equal(existsSync(outputPath), false)
   } finally {
     rmSync(directory, { recursive: true, force: true })
@@ -306,15 +321,14 @@ test('rejects failed artifact HTTP responses', async () => {
 test('rejects content lengths larger than the declared artifact size', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'release-artifact-declared-size-'))
   const outputPath = join(directory, 'catalog.sqlite')
+  let cancelled = false
   try {
     await assert.rejects(
       withMockedFetch(
-        async () => ({
-          ok: true,
-          status: 200,
-          headers: new Headers({ 'content-length': '100' }),
-          body: Readable.toWeb(Readable.from([Buffer.from('small')])),
-        }),
+        async () =>
+          responseWithUnreadBody({ headers: { 'content-length': '100' } }, () => {
+            cancelled = true
+          }),
         () =>
           downloadVerifiedReleaseArtifact({
             artifactUrl,
@@ -325,6 +339,7 @@ test('rejects content lengths larger than the declared artifact size', async () 
       ),
       DECLARED_HEADER_SIZE_PATTERN
     )
+    assert.equal(cancelled, true)
     assert.equal(existsSync(outputPath), false)
   } finally {
     rmSync(directory, { recursive: true, force: true })
