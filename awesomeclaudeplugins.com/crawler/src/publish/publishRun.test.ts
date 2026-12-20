@@ -837,6 +837,7 @@ it('uploads the verified snapshot even if the build path changes while waiting f
   git.uploadReleaseAsset = async (tagName, assetName, filePath) => {
     await Promise.resolve()
     writeFileSync(paths.artifactOutputPath, Buffer.alloc(original.length))
+    expect(filePath).toMatch(/catalog\.sqlite\.upload-staging\.[a-f0-9]{32}\.sqlite$/)
     expect(readFileSync(filePath)).toEqual(original)
     return upload(tagName, assetName, filePath)
   }

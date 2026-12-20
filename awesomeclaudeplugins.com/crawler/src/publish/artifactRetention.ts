@@ -68,6 +68,24 @@ function processMayBeAlive(pid: number): boolean {
   }
 }
 
+function cleanupTempFile(root: string, path: string, databasePath: string, now: number, result: CleanupResult, buildPid?: number): boolean {
+  try {
+    const size = safeFileSize(root, path, databasePath)
+    if (size === null || now - lstatSync(path).mtimeMs < STALE_TEMP_MS || (buildPid !== undefined && processMayBeAlive(buildPid))) {
+      result.skipped++
+      return false
+    }
+    unlinkSync(path)
+    result.removed++
+    result.bytesFreed += size
+    return true
+  } catch (error) {
+    if (isMissing(error)) return true
+    result.errors++
+    return false
+  }
+}
+
 function cleanupRunTemps(root: string, runId: string, databasePath: string, now: number, result: CleanupResult): void {
   if (!/^[a-zA-Z0-9_-]+$/.test(runId)) return
   const directory = join(root, runId)
@@ -77,24 +95,12 @@ function cleanupRunTemps(root: string, runId: string, databasePath: string, now:
     const staging = entries.filter((name) => /^catalog\.sqlite\.staging\.\d+\.\d+\.[a-z0-9]+\.sqlite(?:-wal|-shm)?$/.test(name))
     let safeToUnlock = true
     for (const name of staging) {
-      const path = join(directory, name)
       const pid = Number(name.split('.')[3])
-      try {
-        const size = safeFileSize(root, path, databasePath)
-        if (size === null || now - lstatSync(path).mtimeMs < STALE_TEMP_MS || processMayBeAlive(pid)) {
-          safeToUnlock = false
-          result.skipped++
-          continue
-        }
-        unlinkSync(path)
-        result.removed++
-        result.bytesFreed += size
-      } catch (error) {
-        if (!isMissing(error)) {
-          safeToUnlock = false
-          result.errors++
-        }
-      }
+      if (!cleanupTempFile(root, join(directory, name), databasePath, now, result, pid)) safeToUnlock = false
+    }
+    // Upload scratch files belong to the database lease, not to an OS PID that may be reused after a restart.
+    for (const name of entries.filter((entry) => /^catalog\.sqlite\.upload-staging\.[a-f0-9]{32}\.sqlite$/.test(entry))) {
+      cleanupTempFile(root, join(directory, name), databasePath, now, result)
     }
     const lock = join(directory, 'catalog.sqlite.build-lock')
     if (safeToUnlock && entries.includes('catalog.sqlite.build-lock')) {

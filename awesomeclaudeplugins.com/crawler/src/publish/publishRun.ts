@@ -253,8 +253,8 @@ async function uploadVerifiedSnapshot(
   expectedSha: string,
   upload: (snapshotPath: string) => Promise<UploadedReleaseAsset>,
 ): Promise<UploadedReleaseAsset> {
-  // Use build staging naming so retention can remove abandoned copies.
-  const uploadPath = `${artifactPath}.staging.${process.pid}.${Date.now()}.${randomUUID().replaceAll('-', '')}.sqlite`
+  // Use a distinct name so stale upload copies are owned by the publication lease, not an OS PID.
+  const uploadPath = `${artifactPath}.upload-staging.${randomUUID().replaceAll('-', '')}.sqlite`
   copyFileSync(artifactPath, uploadPath, constants.COPYFILE_FICLONE | constants.COPYFILE_EXCL)
   try {
     verifyArtifactFile(uploadPath, expectedSha)
