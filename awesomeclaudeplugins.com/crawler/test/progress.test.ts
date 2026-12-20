@@ -85,6 +85,17 @@ describe('crawl progress inspection', () => {
     db.close(true)
   })
 
+  it('does not read catalog payloads to count repositories', () => {
+    const db = openDatabase(databasePath())
+    populateFixture(db)
+    const expected = inspectProgress(db)
+    // These expressions fail if SQLite is asked to return either unused column.
+    db.exec(`CREATE TEMP VIEW repositories AS
+      SELECT json('unread') AS plugins_json, json('unread') AS description, r.* FROM main.repositories r`)
+    expect(inspectProgress(db)).toEqual(expected)
+    db.close(true)
+  })
+
   it('exposes persisted retry cost and known-invalid skips for the active run', () => {
     const db = openDatabase(databasePath())
     populateFixture(db)

@@ -318,7 +318,12 @@ export function recordHealthCheck(db: Database, id: number, at: string, canonica
   })()
 }
 
-export function hasCanonicalIdentity(row: PublishableRepository): boolean {
+type RepositoryReadiness = Pick<
+  PublishableRepository,
+  'html_url' | 'owner' | 'owner_url' | 'repo_name' | 'stargazers_count' | 'forks_count' | 'subscribers_count' | 'plugins_count'
+>
+
+export function hasCanonicalIdentity(row: RepositoryReadiness): boolean {
   const { html_url, owner, owner_url, repo_name } = row
   if (!owner || !repo_name || !owner_url || !html_url) return false
   if (!isValidGitHubPathSegment(owner) || !isValidGitHubPathSegment(repo_name)) return false
@@ -337,6 +342,16 @@ const coreCompletePredicate = `
       )
 `
 
+/** Stream only the fields needed to classify rows for progress reporting. */
+export function iterateCoreCompleteReadiness(db: Database) {
+  return db
+    .prepare<RepositoryReadiness, []>(`
+      SELECT r.html_url, r.owner, r.owner_url, r.repo_name, r.stargazers_count, r.forks_count, r.subscribers_count, r.plugins_count
+      FROM repositories r ${coreCompletePredicate}
+    `)
+    .iterate()
+}
+
 export function listCoreComplete(db: Database): PublishableRepository[] {
   return db
     .prepare(`
@@ -350,7 +365,7 @@ export function listCoreComplete(db: Database): PublishableRepository[] {
     .all() as PublishableRepository[]
 }
 
-export function isPublishableRepository(row: PublishableRepository): boolean {
+export function isPublishableRepository(row: RepositoryReadiness): boolean {
   return (
     hasCanonicalIdentity(row) &&
     [row.stargazers_count, row.forks_count, row.subscribers_count].every(
