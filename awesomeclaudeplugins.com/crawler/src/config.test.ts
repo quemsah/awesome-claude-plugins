@@ -26,6 +26,20 @@ describe('parseConfig', () => {
     }
   })
 
+  it.each(['PUBLISH_ENABLED', 'REPOSITORY_SEARCH_ENABLED'])('does not accept whitespace around %s even with valid credentials', (key) => {
+    const env = {
+      ...base,
+      TELEGRAM_BOT_TOKEN: 'bot',
+      TELEGRAM_CHAT_ID: 'chat',
+      GITHUB_REPOSITORY: 'owner/repo',
+      GITHUB_BRANCH: 'main',
+      GITHUB_PUBLISH_TOKEN: 'write',
+    }
+    for (const value of [' true ', ' false ', ' ']) {
+      expect(() => parseConfig('crawl', { ...env, [key]: value })).toThrow(/configuration/)
+    }
+  })
+
   it('requires both Telegram credentials for production and refuses partial credentials in pilot', () => {
     expect(() => parseConfig('crawl', { ...base, PUBLISH_ENABLED: 'true' })).toThrow(/configuration/)
     expect(() => parseConfig('crawl', { ...base, TELEGRAM_CHAT_ID: 'chat' })).toThrow(/configuration/)

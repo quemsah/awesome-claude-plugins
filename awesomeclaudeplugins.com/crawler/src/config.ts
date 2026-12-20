@@ -75,9 +75,10 @@ function parsePositiveInteger(value: string | undefined, defaultValue: number): 
   return parsed
 }
 
-function parseBooleanFlag(value: string | undefined, defaultValue = false, allowBlank = false): boolean {
-  if (value === undefined || (allowBlank && value.trim() === '')) return defaultValue
-  const flag = value.trim()
+function parseBooleanFlag(value: string | undefined, allowWhitespace = false): boolean {
+  if (value === undefined) return false
+  const flag = allowWhitespace ? value.trim() : value
+  if (allowWhitespace && flag === '') return false
   if (flag !== 'true' && flag !== 'false') throw new ConfigurationError()
   return flag === 'true'
 }
@@ -92,7 +93,7 @@ export function parseConfig(command: 'crawl' | 'publish', env: NodeJS.ProcessEnv
     DEFAULT_ENRICHMENT_MAX_PENDING_CANDIDATES,
   )
   const readyRefreshMaxCandidates = parsePositiveInteger(env.READY_REFRESH_MAX_CANDIDATES, DEFAULT_READY_REFRESH_MAX_CANDIDATES)
-  const reconcileExpiredGaps = parseBooleanFlag(env.RECONCILE_EXPIRED_GAPS, false, true)
+  const reconcileExpiredGaps = parseBooleanFlag(env.RECONCILE_EXPIRED_GAPS, true)
   const credentials = telegramCredentials(env, publishEnabled)
   if (command === 'publish' && !publishEnabled) throw new ConfigurationError()
   const readToken = env.GITHUB_READ_TOKEN?.trim()

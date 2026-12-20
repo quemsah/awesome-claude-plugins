@@ -825,6 +825,28 @@ it('uploads and verifies release asset before creating and committing release po
   expect(artifactRow.state).toBe('uploaded')
 })
 
+it('uploads the verified snapshot even if the build path changes while waiting for GitHub', async () => {
+  const db = fixture()
+  const git = new Branch()
+  const directory = mkdtempSync(join(tmpdir(), 'publish-upload-snapshot-'))
+  directories.push(directory)
+  const paths = { artifactOutputPath: join(directory, 'catalog.sqlite'), releasePointerPath: join(directory, 'pointer.json') }
+  prepareDraft(db, 'r1', timestamp, paths)
+  const original = readFileSync(paths.artifactOutputPath)
+  const upload = requiredTestValue(git.uploadReleaseAsset)
+  git.uploadReleaseAsset = async (tagName, assetName, filePath) => {
+    await Promise.resolve()
+    writeFileSync(paths.artifactOutputPath, Buffer.alloc(original.length))
+    expect(readFileSync(filePath)).toEqual(original)
+    return upload(tagName, assetName, filePath)
+  }
+
+  await expect(publishRun(db, git, 'r1', { writeEnabled: true, ...paths })).resolves.toBeString()
+  const uploaded = requiredTestValue(git.uploadedAssets[0])
+  expect(uploaded.filePath).not.toBe(paths.artifactOutputPath)
+  expect(existsSync(uploaded.filePath)).toBe(false)
+})
+
 it('refuses a corrupted local artifact before any Git request and resumes after the verified file is restored', async () => {
   const db = fixture()
   const git = new Branch()

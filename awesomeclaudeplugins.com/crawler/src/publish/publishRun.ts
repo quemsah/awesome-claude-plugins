@@ -1,6 +1,6 @@
 import type { Database } from 'bun:sqlite'
 import { randomUUID } from 'node:crypto'
-import { existsSync, readFileSync } from 'node:fs'
+import { constants, copyFileSync, existsSync, readFileSync, rmSync } from 'node:fs'
 import type { SnapshotManifest } from '@awesome-claude-plugins/catalog-snapshot'
 import { ShutdownError } from '../shutdown.js'
 import {
@@ -264,9 +264,15 @@ async function uploadPublicationAsset(
   const tagName = `catalog-${publication.snapshot_id}`
   const assetName = 'catalog.sqlite'
   const artifactPath = publication.artifact_path ?? paths.outputPath
+  // Keep the verified bytes stable through the upload without buffering the catalog.
+  // Use the build staging naming convention so retention can remove abandoned copies.
+  const uploadPath = `${artifactPath}.staging.${process.pid}.${Date.now()}.${randomUUID().replaceAll('-', '')}.sqlite`
+  let staged = false
   try {
-    verifyArtifactFile(artifactPath, publication.artifact_sha256)
-    const uploaded = await git.uploadReleaseAsset(tagName, assetName, artifactPath)
+    copyFileSync(artifactPath, uploadPath, constants.COPYFILE_FICLONE | constants.COPYFILE_EXCL)
+    staged = true
+    verifyArtifactFile(uploadPath, publication.artifact_sha256)
+    const uploaded = await git.uploadReleaseAsset(tagName, assetName, uploadPath)
     if (uploaded.sha256 !== publication.artifact_sha256) {
       throw new ArtifactPublicationError('Uploaded asset SHA-256 mismatch', 'ASSET_SHA_MISMATCH')
     }
@@ -303,6 +309,14 @@ async function uploadPublicationAsset(
     const diagnostic = snapshotDiagnostic('upload_asset', error)
     recordArtifactFailure(db, runId, diagnostic.code)
     throw new PublicationError('snapshot_invalid', undefined, diagnostic)
+  } finally {
+    if (staged) {
+      try {
+        rmSync(uploadPath, { force: true })
+      } catch {
+        // Best effort: retention can remove this copy without hiding the outcome.
+      }
+    }
   }
 }
 
