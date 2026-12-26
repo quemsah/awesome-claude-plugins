@@ -1,23 +1,16 @@
 'use client'
 
 import { usePathname } from 'next/navigation'
-import Script from 'next/script'
 import { useEffect, useRef, useState } from 'react'
-import { flushPendingEvents, isPrivacyRestricted, SIMPLE_ANALYTICS_IGNORED_METRICS } from '../../lib/analytics.ts'
-
-declare global {
-  interface Navigator {
-    globalPrivacyControl?: boolean
-  }
-}
+import { flushPendingEvents, isPrivacyRestricted } from '../../lib/analytics.ts'
 
 const sensitiveReferrerPattern = /[?#]/u
 
-type SimpleAnalyticsProps = {
+type AhrefsAnalyticsProps = {
   enabled: boolean
 }
 
-export function SimpleAnalytics({ enabled }: SimpleAnalyticsProps) {
+export function AhrefsAnalytics({ enabled }: AhrefsAnalyticsProps) {
   const [mayLoad, setMayLoad] = useState(false)
   const [ahrefsReady, setAhrefsReady] = useState(false)
   const pathname = usePathname()
@@ -37,7 +30,10 @@ export function SimpleAnalytics({ enabled }: SimpleAnalyticsProps) {
     script.setAttribute('data-no-form-submit', '')
     script.setAttribute('data-no-link-click', '')
     script.setAttribute('data-no-pageview-auto', '')
-    script.onload = () => setAhrefsReady(true)
+    script.onload = () => {
+      flushPendingEvents()
+      setAhrefsReady(true)
+    }
     script.onerror = () => script.remove()
     document.head.append(script)
   }, [mayLoad])
@@ -64,12 +60,5 @@ export function SimpleAnalytics({ enabled }: SimpleAnalyticsProps) {
     }
   }, [mayLoad, ahrefsReady, pathname])
 
-  return mayLoad ? (
-    <Script
-      data-ignore-metrics={SIMPLE_ANALYTICS_IGNORED_METRICS}
-      onReady={flushPendingEvents}
-      src="https://scripts.simpleanalyticscdn.com/latest.js"
-      strategy="afterInteractive"
-    />
-  ) : null
+  return null
 }

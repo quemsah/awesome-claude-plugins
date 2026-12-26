@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, type Page, test } from '@playwright/test'
 import { copiedText, mockClipboard } from './helpers.ts'
 
 const noPluginsText = 'No Claude Code plugins found in this repository.'
@@ -12,6 +12,21 @@ const repoMarkdownAlternatePattern = /\/ykdojo\/claude-code-tips\.md$/
 const repoOpenGraphImagePattern = /\/og\/ykdojo\/claude-code-tips$/
 const mockGithubApiUrl = `http://127.0.0.1:${process.env.MOCK_GITHUB_PORT ?? '3100'}`
 const standaloneManifestPattern = /\/HEAD\/\.claude-plugin\/plugin\.json$/
+
+async function mockInstallAnalytics(page: Page) {
+  await page.evaluate(() => {
+    // Opt into a local spy only; no real analytics script or request is needed.
+    document.documentElement.setAttribute('data-ahrefs-enabled', '')
+    const marker = document.createElement('meta')
+    marker.id = 'ahrefs-analytics'
+    document.head.append(marker)
+    window.AhrefsAnalytics = {
+      sendEvent(event) {
+        if (event === 'copy_plugin_install') window.sessionStorage.setItem('lastPluginInstallEvent', event)
+      },
+    }
+  })
+}
 
 // Next.js may serialize the public GitHub API origin into the server-rendered page.
 // Keep browser-side repository requests deterministic regardless of that runtime prop.
@@ -90,12 +105,8 @@ test('loads a standalone root plugin without suggesting marketplace installation
 
 test('repo detail page refreshes repository and marketplace data in the browser', { tag: '@cross-browser-smoke' }, async ({ page }) => {
   await mockClipboard(page)
-  await page.addInitScript(() => {
-    window.sa_event = (event) => {
-      if (event === 'copy_plugin_install') window.sessionStorage.setItem('lastPluginInstallEvent', event)
-    }
-  })
   await page.goto('/ykdojo/claude-code-tips')
+  await mockInstallAnalytics(page)
 
   await expect(page.getByRole('heading', { name: 'claude-code-tips' })).toBeVisible()
   await expect(page.getByText('A mocked Claude Code plugin repository')).toBeVisible()
@@ -358,12 +369,8 @@ test('unrecognized multi-segment paths render a generic 404', async ({ page }) =
 
 test('repo detail page provides one-step plugin installation for external marketplaces', async ({ page }) => {
   await mockClipboard(page)
-  await page.addInitScript(() => {
-    window.sa_event = (event) => {
-      if (event === 'copy_plugin_install') window.sessionStorage.setItem('lastPluginInstallEvent', event)
-    }
-  })
   await page.goto('/ykdojo/claude-code-tips')
+  await mockInstallAnalytics(page)
 
   const plugin = page.locator('article').filter({ has: page.getByRole('heading', { name: 'Example Plugin@1.2.3' }) })
   const command = '/plugin install example-plugin --marketplace ykdojo/claude-code-tips'

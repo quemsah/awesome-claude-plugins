@@ -1,27 +1,15 @@
+import { sortOptionValues } from './sortOptions.ts'
+
 declare global {
   interface Window {
-    // biome-ignore lint/style/useNamingConvention: Simple Analytics global function name
-    sa_event?: (event: string, metadata?: Record<string, string | number>, callback?: () => void) => void
+    // biome-ignore lint/style/useNamingConvention: the tracker exposes this exact global name
+    AhrefsAnalytics?: { sendEvent(name: string, options?: { props: Record<string, string> }): void }
     doNotTrack?: string
   }
   interface Navigator {
     globalPrivacyControl?: boolean
   }
 }
-
-export type AnalyticsEvent =
-  | 'copy_marketplace_add'
-  | 'copy_plugin_install'
-  | 'open_github'
-  | 'search_no_results'
-  | 'sort_change'
-  | 'filter_change'
-
-export type AnalyticsMetadata = Record<string, string | number>
-
-// Simple Analytics otherwise includes UTM/ref query parameters, referrers, and a
-// page-load session ID in events. Keep them disabled to match the privacy policy.
-export const SIMPLE_ANALYTICS_IGNORED_METRICS = 'referrer,utm,session'
 
 export function shouldLoadAnalytics(railwayEnvironmentName: string | undefined): boolean {
   return railwayEnvironmentName === 'production'
@@ -42,54 +30,67 @@ export function isPrivacyRestricted(): boolean {
   return [nav.doNotTrack, nav.msDoNotTrack, win?.doNotTrack, win?.msDoNotTrack].some((dnt) => dnt === '1' || dnt === 'yes')
 }
 
-export function isAnalyticsActive(): boolean {
-  return typeof window !== 'undefined' && typeof window.sa_event === 'function' && !isPrivacyRestricted()
+type CatalogEvent = 'copy_marketplace_add' | 'copy_plugin_install' | 'open_github' | 'search_no_results' | 'sort_change' | 'filter_change'
+type PendingEvent = { name: CatalogEvent; page: string; props?: Record<string, string> }
+const pendingEvents: PendingEvent[] = []
+const maxPending = 25
+const sensitiveReferrer = /[?#]/u
+
+function maySendEvents(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    document.documentElement.hasAttribute('data-ahrefs-enabled') &&
+    !isPrivacyRestricted() &&
+    !sensitiveReferrer.test(document.referrer)
+  )
 }
 
-// A user can click before the deferred analytics script becomes ready. Keep a small
-// bounded, anonymous queue and deliver it when the script reports readiness.
-const pendingEvents: Array<{ event: AnalyticsEvent; metadata?: AnalyticsMetadata }> = []
-const MAX_PENDING_EVENTS = 25
-
-export function flushPendingEvents(): void {
-  if (isPrivacyRestricted()) {
-    pendingEvents.length = 0
-    return
-  }
-  if (!isAnalyticsActive()) return
-  while (pendingEvents.length > 0) {
-    const item = pendingEvents.shift()
-    if (!item) break
-    try {
-      window.sa_event?.(item.event, item.metadata)
-    } catch {
-      // Analytics must never interfere with user interactions.
-    }
-  }
-}
-
-export function trackEvent(event: AnalyticsEvent, metadata?: AnalyticsMetadata): boolean {
-  if (typeof window === 'undefined') return false
-  if (isPrivacyRestricted()) {
-    pendingEvents.length = 0
-    return false
-  }
-  if (!isAnalyticsActive()) {
-    if (pendingEvents.length === MAX_PENDING_EVENTS) pendingEvents.shift()
-    pendingEvents.push({ event, ...(metadata ? { metadata } : {}) })
-    return false
-  }
-
+function send(script: HTMLElement, tracker: NonNullable<Window['AhrefsAnalytics']>, item: PendingEvent): boolean {
+  // The tracker reads data-page-location for every event. Capture the original
+  // pathname for queued clicks; never send the search, UTM values or fragment here.
+  const previous = script.getAttribute('data-page-location')
   try {
-    if (metadata && Object.keys(metadata).length > 0) {
-      window.sa_event?.(event, metadata)
-    } else {
-      window.sa_event?.(event)
-    }
+    script.setAttribute('data-page-location', item.page)
+    if (item.props) tracker.sendEvent(item.name, { props: item.props })
+    else tracker.sendEvent(item.name)
     return true
   } catch {
     return false
+  } finally {
+    if (previous === null) script.removeAttribute('data-page-location')
+    else script.setAttribute('data-page-location', previous)
   }
+}
+
+export function flushPendingEvents(): void {
+  if (!maySendEvents()) {
+    pendingEvents.length = 0
+    return
+  }
+  const script = document.getElementById('ahrefs-analytics')
+  const tracker = window.AhrefsAnalytics
+  if (!(script && tracker)) return
+  for (const item of pendingEvents.splice(0)) send(script, tracker, item)
+}
+
+export function trackEvent(name: CatalogEvent, values?: { sort?: string; filter?: string }): boolean {
+  if (!maySendEvents()) {
+    pendingEvents.length = 0
+    return false
+  }
+  const item: PendingEvent = { name, page: window.location.origin + window.location.pathname }
+  if (name === 'sort_change' && values?.sort && sortOptionValues.some((option) => option === values.sort)) {
+    item.props = { sort: values.sort }
+  }
+  if (name === 'filter_change' && values?.filter && ['7days', '30days', 'all'].includes(values.filter)) {
+    item.props = { filter: values.filter }
+  }
+  const script = document.getElementById('ahrefs-analytics')
+  const tracker = window.AhrefsAnalytics
+  if (script && tracker) return send(script, tracker, item)
+  if (pendingEvents.length === maxPending) pendingEvents.shift()
+  pendingEvents.push(item)
+  return false
 }
 
 export function trackCopyPluginInstall(): boolean {

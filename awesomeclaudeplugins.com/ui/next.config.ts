@@ -10,7 +10,6 @@ const scriptSource = [
   "'self'",
   "'unsafe-inline'",
   ...(process.env.NODE_ENV === 'development' ? ["'unsafe-eval'"] : []),
-  'https://scripts.simpleanalyticscdn.com',
   'https://analytics.ahrefs.com/analytics.js',
   // Cloudflare injects its beacon at the edge, including versioned paths in production.
   'https://static.cloudflareinsights.com/beacon.min.js',
@@ -44,9 +43,7 @@ const connectSource = [
   "'self'",
   apiOrigin,
   rawOrigin,
-  'https://queue.simpleanalyticscdn.com',
   'https://analytics.ahrefs.com',
-  'https://scripts.simpleanalyticscdn.com',
   // Frozen at build time while the browser gets the mock origin from the runtime `rawBaseUrl` prop.
   ...(process.env.PLAYWRIGHT_BASE_URL ? [mockGithubUrl] : []),
 ].join(' ')
@@ -107,7 +104,7 @@ const nextConfig: NextConfig = {
             // `script-src` still needs 'unsafe-inline' because Next.js streams the RSC payload
             // through inline scripts; switching to a nonce would opt every page out of static
             // rendering. The JSON-LD payloads that could be injected are escaped in `serializeJsonLd`.
-            value: `default-src 'self'; script-src ${scriptSource}; img-src 'self' data: https://queue.simpleanalyticscdn.com https://avatars.githubusercontent.com; connect-src ${connectSource}; style-src 'self' 'unsafe-inline'; font-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; report-to csp`,
+            value: `default-src 'self'; script-src ${scriptSource}; img-src 'self' data: https://avatars.githubusercontent.com; connect-src ${connectSource}; style-src 'self' 'unsafe-inline'; font-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; report-to csp`,
           },
         ],
       },

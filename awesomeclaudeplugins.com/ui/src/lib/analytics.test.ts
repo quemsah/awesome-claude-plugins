@@ -1,26 +1,9 @@
-/** biome-ignore-all lint/style/useNamingConvention: Simple Analytics global is sa_event */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'bun:test'
-import {
-  flushPendingEvents,
-  isAnalyticsActive,
-  isPrivacyRestricted,
-  SIMPLE_ANALYTICS_IGNORED_METRICS,
-  shouldLoadAnalytics,
-  trackCopyPluginInstall,
-  trackEvent,
-} from './analytics.ts'
+import { afterEach, describe, expect, it } from 'bun:test'
+import { flushPendingEvents, isPrivacyRestricted, shouldLoadAnalytics, trackCopyPluginInstall, trackEvent } from './analytics.ts'
 
 describe('analytics', () => {
   const originalNavigator = globalThis.navigator
   const originalWindow = globalThis.window
-
-  beforeEach(() => {
-    vi.restoreAllMocks()
-  })
-
-  it('configures Simple Analytics to omit URL parameters and referrers from events', () => {
-    expect(SIMPLE_ANALYTICS_IGNORED_METRICS.split(',')).toEqual(['referrer', 'utm', 'session'])
-  })
 
   afterEach(() => {
     Object.defineProperty(globalThis, 'navigator', {
@@ -99,173 +82,112 @@ describe('analytics', () => {
       expect(isPrivacyRestricted()).toBe(true)
     })
   })
+})
 
-  describe('isAnalyticsActive', () => {
-    it('returns false when window.sa_event is not available', () => {
-      Object.defineProperty(globalThis, 'navigator', {
-        value: {},
-        configurable: true,
-        writable: true,
-      })
-      Object.defineProperty(globalThis, 'window', {
-        value: {},
-        configurable: true,
-        writable: true,
-      })
-      expect(isAnalyticsActive()).toBe(false)
-    })
+describe('Ahrefs catalog events', () => {
+  const priorWindow = Object.getOwnPropertyDescriptor(globalThis, 'window')
+  const priorDocument = Object.getOwnPropertyDescriptor(globalThis, 'document')
+  const priorNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
 
-    it('returns false when privacy is restricted despite sa_event being defined', () => {
-      Object.defineProperty(globalThis, 'navigator', {
-        value: { globalPrivacyControl: true },
-        configurable: true,
-        writable: true,
-      })
-      Object.defineProperty(globalThis, 'window', {
-        value: { sa_event: vi.fn() },
-        configurable: true,
-        writable: true,
-      })
-      expect(isAnalyticsActive()).toBe(false)
-    })
-
-    it('returns true when sa_event is defined and privacy is not restricted', () => {
-      Object.defineProperty(globalThis, 'navigator', {
-        value: { globalPrivacyControl: false, doNotTrack: '0' },
-        configurable: true,
-        writable: true,
-      })
-      Object.defineProperty(globalThis, 'window', {
-        value: { sa_event: vi.fn() },
-        configurable: true,
-        writable: true,
-      })
-      expect(isAnalyticsActive()).toBe(true)
-    })
+  afterEach(() => {
+    for (const [name, descriptor] of [
+      ['window', priorWindow],
+      ['document', priorDocument],
+      ['navigator', priorNavigator],
+    ] as const) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor)
+      else Reflect.deleteProperty(globalThis, name)
+    }
   })
 
-  describe('trackEvent', () => {
-    it('safely returns false when analytics is not active', () => {
-      Object.defineProperty(globalThis, 'navigator', {
-        value: {},
-        configurable: true,
-        writable: true,
-      })
-      Object.defineProperty(globalThis, 'window', {
-        value: {},
-        configurable: true,
-        writable: true,
-      })
-      expect(trackEvent('copy_marketplace_add')).toBe(false)
-    })
+  function setup() {
+    const calls: unknown[][] = []
+    const attrs = new Map<string, string>([['data-page-location', 'https://catalog.test/?utm_source=campaign']])
+    const location = new URL('https://catalog.test/browse/2?q=private#secret')
+    const marker = {
+      getAttribute: (key: string) => attrs.get(key) ?? null,
+      setAttribute: (key: string, value: string) => attrs.set(key, value),
+      removeAttribute: (key: string) => attrs.delete(key),
+    }
+    const nav = { globalPrivacyControl: false, doNotTrack: '0' }
+    const doc = { documentElement: { hasAttribute: () => true }, referrer: '', getElementById: () => marker }
+    const win: Pick<Window, 'AhrefsAnalytics'> & { location: URL } = { location }
+    for (const [key, value] of Object.entries({ window: win, document: doc, navigator: nav })) {
+      Object.defineProperty(globalThis, key, { value, configurable: true, writable: true })
+    }
+    function ready() {
+      win.AhrefsAnalytics = {
+        sendEvent: (...args) => {
+          calls.push([attrs.get('data-page-location'), ...args])
+        },
+      }
+    }
+    return { calls, attrs, location, nav, doc, win, ready }
+  }
 
-    it('does not send events when GPC or DNT is active', () => {
-      const saEventMock = vi.fn()
-      Object.defineProperty(globalThis, 'navigator', {
-        value: { globalPrivacyControl: true },
-        configurable: true,
-        writable: true,
-      })
-      Object.defineProperty(globalThis, 'window', {
-        value: { sa_event: saEventMock },
-        configurable: true,
-        writable: true,
-      })
+  it('sends the six historical actions once, on their original path and with only the old sort/filter values', () => {
+    const { calls, attrs, location, ready } = setup()
+    trackEvent('copy_marketplace_add')
+    trackCopyPluginInstall()
+    location.pathname = '/stats'
+    ready()
+    flushPendingEvents()
+    flushPendingEvents()
+    trackEvent('open_github')
+    trackEvent('search_no_results')
+    trackEvent('sort_change', { sort: 'stars-desc' })
+    trackEvent('filter_change', { filter: '7days' })
+    expect(calls).toEqual([
+      ['https://catalog.test/browse/2', 'copy_marketplace_add'],
+      ['https://catalog.test/browse/2', 'copy_plugin_install'],
+      ['https://catalog.test/stats', 'open_github'],
+      ['https://catalog.test/stats', 'search_no_results'],
+      ['https://catalog.test/stats', 'sort_change', { props: { sort: 'stars-desc' } }],
+      ['https://catalog.test/stats', 'filter_change', { props: { filter: '7days' } }],
+    ])
+    expect(attrs.get('data-page-location')).toBe('https://catalog.test/?utm_source=campaign')
+  })
 
-      expect(trackEvent('copy_plugin_install')).toBe(false)
-      expect(saEventMock).not.toHaveBeenCalled()
-    })
+  it('bounds the pending queue and rejects unknown metadata', () => {
+    const { calls, ready } = setup()
+    trackCopyPluginInstall()
+    for (let i = 0; i < 25; i++) trackEvent('open_github')
+    ready()
+    flushPendingEvents()
+    expect(calls).toHaveLength(25)
+    expect(calls.every((row) => row[1] === 'open_github')).toBe(true)
+    trackEvent('sort_change', { sort: 'private value' })
+    trackEvent('search_no_results', { filter: 'all' })
+    expect(calls.slice(-2)).toEqual([
+      ['https://catalog.test/browse/2', 'sort_change'],
+      ['https://catalog.test/browse/2', 'search_no_results'],
+    ])
+  })
 
-    it('calls sa_event without metadata when omitted', () => {
-      const saEventMock = vi.fn()
-      Object.defineProperty(globalThis, 'navigator', {
-        value: { globalPrivacyControl: false },
-        configurable: true,
-        writable: true,
-      })
-      Object.defineProperty(globalThis, 'window', {
-        value: { sa_event: saEventMock },
-        configurable: true,
-        writable: true,
-      })
-
-      expect(trackEvent('open_github')).toBe(true)
-      expect(saEventMock).toHaveBeenCalledWith('open_github')
-    })
-
-    it('calls sa_event with metadata when provided', () => {
-      const saEventMock = vi.fn()
-      Object.defineProperty(globalThis, 'navigator', {
-        value: { globalPrivacyControl: false },
-        configurable: true,
-        writable: true,
-      })
-      Object.defineProperty(globalThis, 'window', {
-        value: { sa_event: saEventMock },
-        configurable: true,
-        writable: true,
-      })
-
-      expect(trackEvent('sort_change', { sort: 'stars-desc' })).toBe(true)
-      expect(saEventMock).toHaveBeenCalledWith('sort_change', { sort: 'stars-desc' })
-    })
-
-    it('buffers an early event until the analytics script is ready', () => {
-      Object.defineProperty(globalThis, 'navigator', { value: { doNotTrack: '0' }, configurable: true })
-      Object.defineProperty(globalThis, 'window', { value: {}, configurable: true })
-      expect(trackEvent('copy_plugin_install')).toBe(false)
-
-      const saEvent = vi.fn()
-      Object.defineProperty(globalThis, 'window', { value: { sa_event: saEvent }, configurable: true })
-      flushPendingEvents()
-      expect(saEvent).toHaveBeenCalledWith('copy_plugin_install', undefined)
-    })
-
-    it('does not send events when window DNT is enabled independently', () => {
-      const saEvent = vi.fn()
-      Object.defineProperty(globalThis, 'navigator', { value: { doNotTrack: '0' }, configurable: true })
-      Object.defineProperty(globalThis, 'window', { value: { doNotTrack: '1', sa_event: saEvent }, configurable: true })
-      expect(isPrivacyRestricted()).toBe(true)
-      expect(trackEvent('copy_marketplace_add')).toBe(false)
-      flushPendingEvents()
-      expect(saEvent).not.toHaveBeenCalled()
-    })
-    it('handles sa_event throwing an error without crashing', () => {
-      const saEventMock = vi.fn().mockImplementation(() => {
-        throw new Error('Script error')
-      })
-      Object.defineProperty(globalThis, 'navigator', {
-        value: { globalPrivacyControl: false },
-        configurable: true,
-        writable: true,
-      })
-      Object.defineProperty(globalThis, 'window', {
-        value: { sa_event: saEventMock },
-        configurable: true,
-        writable: true,
-      })
-
-      expect(trackEvent('search_no_results')).toBe(false)
-    })
-
-    it('convenience helper functions work as expected', () => {
-      const saEventMock = vi.fn()
-      Object.defineProperty(globalThis, 'navigator', {
-        value: { globalPrivacyControl: false },
-        configurable: true,
-        writable: true,
-      })
-      Object.defineProperty(globalThis, 'window', {
-        value: { sa_event: saEventMock },
-        configurable: true,
-        writable: true,
-      })
-
-      expect(trackCopyPluginInstall()).toBe(true)
-      expect(saEventMock).toHaveBeenCalledWith('copy_plugin_install')
-
-      expect(trackEvent('sort_change', { sort: 'forks-desc' })).toBe(true)
-      expect(saEventMock).toHaveBeenCalledWith('sort_change', { sort: 'forks-desc' })
-    })
+  it('does not send in preview, after opt-out or with a sensitive referrer; tracker failures do not break actions', () => {
+    const { calls, attrs, nav, doc, win, ready } = setup()
+    trackCopyPluginInstall()
+    nav.globalPrivacyControl = true
+    ready()
+    flushPendingEvents()
+    nav.globalPrivacyControl = false
+    flushPendingEvents()
+    nav.doNotTrack = '1'
+    expect(trackCopyPluginInstall()).toBe(false)
+    nav.doNotTrack = '0'
+    doc.referrer = 'https://other.test/?token=private'
+    expect(trackCopyPluginInstall()).toBe(false)
+    doc.referrer = ''
+    doc.documentElement.hasAttribute = () => false
+    expect(trackCopyPluginInstall()).toBe(false)
+    expect(calls).toHaveLength(0)
+    doc.documentElement.hasAttribute = () => true
+    win.AhrefsAnalytics = {
+      sendEvent: () => {
+        throw new Error('blocked')
+      },
+    }
+    expect(trackCopyPluginInstall()).toBe(false)
+    expect(attrs.get('data-page-location')).toBe('https://catalog.test/?utm_source=campaign')
   })
 })
