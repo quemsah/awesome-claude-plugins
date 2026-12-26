@@ -1,8 +1,8 @@
 import process from 'node:process'
 import type { Metadata, Viewport } from 'next'
 import Link from 'next/link'
+import { AhrefsAnalytics } from '../components/common/AhrefsAnalytics.tsx'
 import { Header } from '../components/common/Header.tsx'
-import { SimpleAnalytics } from '../components/common/SimpleAnalytics.tsx'
 import { WebMcp } from '../components/common/WebMcp.tsx'
 import { WebVitals } from '../components/common/WebVitals.tsx'
 import { shouldLoadAnalytics } from '../lib/analytics.ts'
@@ -104,7 +104,6 @@ export default function RootLayout({
   return (
     <html lang="en-US" suppressHydrationWarning>
       <body className="min-h-dvh">
-        {analyticsEnabled ? <link crossOrigin="anonymous" href="https://scripts.simpleanalyticscdn.com" rel="preconnect" /> : null}
         {/* The repository page fetches marketplace.json from this origin after hydration, so the hint follows the same GITHUB_RAW_URL override as connect-src. */}
         <link crossOrigin="anonymous" href={GITHUB_RAW_URL} rel="preconnect" />
         <Providers>
@@ -121,7 +120,7 @@ export default function RootLayout({
             </Link>
           </footer>
         </Providers>
-        <SimpleAnalytics enabled={analyticsEnabled} />
+        <AhrefsAnalytics enabled={analyticsEnabled} />
         <WebVitals />
         <WebMcp />
       </body>

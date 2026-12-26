@@ -4,7 +4,6 @@ import { GitFork, Star } from 'lucide-react'
 import Link from 'next/link'
 import { useCallback, useMemo, useState } from 'react'
 import { useCopyFeedback } from '../../hooks/useCopyFeedback.ts'
-import { trackEvent } from '../../lib/analytics.ts'
 import { getMarketplaceAddCommand } from '../../lib/installCommand.ts'
 import { isArchivedRepo } from '../../lib/repoMetadata.ts'
 import { getGitHubOwnerUrl, getGitHubRepoPath, getGitHubRepoUrl } from '../../lib/repositoryIdentity.ts'
@@ -44,7 +43,6 @@ function RepoCardHeading({ repo, isHovered }: { repo: Repo; isHovered: boolean }
         <a
           aria-label={`View ${repo.owner}/${repo.repo_name} on GitHub`}
           href={getGitHubRepoUrl(repo.owner ?? '', repo.repo_name ?? '')}
-          onClick={() => trackEvent('open_github')}
           rel="noopener noreferrer"
           target="_blank"
         >
@@ -56,7 +54,6 @@ function RepoCardHeading({ repo, isHovered }: { repo: Repo; isHovered: boolean }
         <a
           className="hover:text-primary underline-offset-4 hover:underline"
           href={getGitHubOwnerUrl(repo.owner ?? '')}
-          onClick={() => trackEvent('open_github')}
           rel="noopener noreferrer"
           target="_blank"
         >
@@ -161,9 +158,7 @@ export function RepoCard({ repo, className }: RepoCardProps) {
   const handleCopyClick = useCallback(async () => {
     if (!marketplaceCommand) return
 
-    if (await copy(marketplaceCommand, 'Unable to copy the marketplace command. Select and copy it manually.')) {
-      trackEvent('copy_marketplace_add')
-    }
+    await copy(marketplaceCommand, 'Unable to copy the marketplace command. Select and copy it manually.')
   }, [copy, marketplaceCommand])
 
   return (

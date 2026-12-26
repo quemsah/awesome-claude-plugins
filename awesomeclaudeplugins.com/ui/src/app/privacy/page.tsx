@@ -33,50 +33,13 @@ export default function PrivacyPage() {
               We use{' '}
               <a
                 className="hover:text-foreground underline-offset-4 hover:underline"
-                href="https://www.simpleanalytics.com/privacy"
+                href="https://ahrefs.com/legal/privacy-policy"
                 rel="noopener noreferrer"
                 target="_blank"
               >
-                Simple Analytics
-              </a>{' '}
-              and{' '}
-              <a href="https://ahrefs.com/legal/privacy-policy" rel="noopener noreferrer" target="_blank">
                 Ahrefs Web Analytics
               </a>{' '}
-              for website analytics.
-            </p>
-            <p className="mt-3">
-              To measure feature utility and improve discovery, we collect anonymous functional events without any personally identifiable
-              information (PII):
-            </p>
-            <ul className="mt-2 list-disc space-y-1 pl-5">
-              <li>
-                <code className="bg-muted text-foreground rounded px-1.5 py-0.5 font-mono text-xs">copy_marketplace_add</code>: recorded
-                when copying a marketplace addition command.
-              </li>
-              <li>
-                <code className="bg-muted text-foreground rounded px-1.5 py-0.5 font-mono text-xs">copy_plugin_install</code>: recorded when
-                copying a plugin install command.
-              </li>
-              <li>
-                <code className="bg-muted text-foreground rounded px-1.5 py-0.5 font-mono text-xs">open_github</code>: recorded when
-                clicking GitHub links, including repository and owner-profile links.
-              </li>
-              <li>
-                <code className="bg-muted text-foreground rounded px-1.5 py-0.5 font-mono text-xs">search_no_results</code>: recorded when a
-                search yields 0 results (search query terms are never collected).
-              </li>
-              <li>
-                <code className="bg-muted text-foreground rounded px-1.5 py-0.5 font-mono text-xs">sort_change</code>: recorded when
-                selecting a catalog sort option.
-              </li>
-              <li>
-                <code className="bg-muted text-foreground rounded px-1.5 py-0.5 font-mono text-xs">filter_change</code>: recorded when
-                selecting a time range or filter option.
-              </li>
-            </ul>
-            <p className="mt-3">
-              These events never include personal details, search terms, query parameters, IP addresses, or visitor identifiers.
+              for pageview statistics.
             </p>
           </section>
           <section>

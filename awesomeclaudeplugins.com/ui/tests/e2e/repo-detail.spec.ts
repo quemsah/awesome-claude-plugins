@@ -90,11 +90,6 @@ test('loads a standalone root plugin without suggesting marketplace installation
 
 test('repo detail page refreshes repository and marketplace data in the browser', { tag: '@cross-browser-smoke' }, async ({ page }) => {
   await mockClipboard(page)
-  await page.addInitScript(() => {
-    window.sa_event = (event) => {
-      if (event === 'copy_plugin_install') window.sessionStorage.setItem('lastPluginInstallEvent', event)
-    }
-  })
   await page.goto('/ykdojo/claude-code-tips')
 
   await expect(page.getByRole('heading', { name: 'claude-code-tips' })).toBeVisible()
@@ -130,7 +125,6 @@ test('repo detail page refreshes repository and marketplace data in the browser'
   )
   await plugin.getByRole('button', { name: 'Copy installation command' }).click()
   await expect.poll(() => copiedText(page)).toBe('/plugin install example-plugin --marketplace ykdojo/claude-code-tips')
-  await expect.poll(() => page.evaluate(() => window.sessionStorage.getItem('lastPluginInstallEvent'))).toBe('copy_plugin_install')
 })
 
 test('repo detail page uses the official plugin and marketplace names for install commands', async ({ page }) => {
@@ -358,11 +352,6 @@ test('unrecognized multi-segment paths render a generic 404', async ({ page }) =
 
 test('repo detail page provides one-step plugin installation for external marketplaces', async ({ page }) => {
   await mockClipboard(page)
-  await page.addInitScript(() => {
-    window.sa_event = (event) => {
-      if (event === 'copy_plugin_install') window.sessionStorage.setItem('lastPluginInstallEvent', event)
-    }
-  })
   await page.goto('/ykdojo/claude-code-tips')
 
   const plugin = page.locator('article').filter({ has: page.getByRole('heading', { name: 'Example Plugin@1.2.3' }) })
@@ -375,7 +364,6 @@ test('repo detail page provides one-step plugin installation for external market
 
   await plugin.getByRole('button', { name: 'Copy installation command' }).click()
   await expect.poll(() => copiedText(page)).toBe(command)
-  await expect.poll(() => page.evaluate(() => window.sessionStorage.getItem('lastPluginInstallEvent'))).toBe('copy_plugin_install')
 })
 
 test('repo detail disables installation for plugin IDs unsupported by Claude Code', async ({ page }) => {
