@@ -2,7 +2,7 @@
 
 import { usePathname } from 'next/navigation'
 import { useEffect, useRef, useState } from 'react'
-import { isPrivacyRestricted } from '../../lib/analytics.ts'
+import { flushPendingEvents, isPrivacyRestricted } from '../../lib/analytics.ts'
 
 const sensitiveReferrerPattern = /[?#]/u
 
@@ -30,7 +30,10 @@ export function AhrefsAnalytics({ enabled }: AhrefsAnalyticsProps) {
     script.setAttribute('data-no-form-submit', '')
     script.setAttribute('data-no-link-click', '')
     script.setAttribute('data-no-pageview-auto', '')
-    script.onload = () => setAhrefsReady(true)
+    script.onload = () => {
+      flushPendingEvents()
+      setAhrefsReady(true)
+    }
     script.onerror = () => script.remove()
     document.head.append(script)
   }, [mayLoad])

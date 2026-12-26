@@ -102,7 +102,7 @@ export default function RootLayout({
   const analyticsEnabled = shouldLoadAnalytics(process.env.RAILWAY_ENVIRONMENT_NAME)
 
   return (
-    <html lang="en-US" suppressHydrationWarning>
+    <html data-ahrefs-enabled={analyticsEnabled ? '' : undefined} lang="en-US" suppressHydrationWarning>
       <body className="min-h-dvh">
         {/* The repository page fetches marketplace.json from this origin after hydration, so the hint follows the same GITHUB_RAW_URL override as connect-src. */}
         <link crossOrigin="anonymous" href={GITHUB_RAW_URL} rel="preconnect" />

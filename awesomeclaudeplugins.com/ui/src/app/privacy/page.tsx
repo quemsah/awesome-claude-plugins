@@ -39,7 +39,8 @@ export default function PrivacyPage() {
               >
                 Ahrefs Web Analytics
               </a>{' '}
-              for pageview statistics.
+              for pageviews, command copies, GitHub clicks, empty searches, sort choices and time-range changes. We do not send your search
+              terms.
             </p>
           </section>
           <section>

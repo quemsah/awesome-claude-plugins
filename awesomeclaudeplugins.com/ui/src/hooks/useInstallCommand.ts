@@ -1,3 +1,4 @@
+import { trackCopyPluginInstall } from '../lib/analytics.ts'
 import { getDirectPluginInstallCommand, getPluginInstallCommand, isPluginInstallCommandVerified } from '../lib/installCommand.ts'
 import { useCopyFeedback } from './useCopyFeedback.ts'
 
@@ -37,7 +38,9 @@ export function useInstallCommand(options: UseInstallCommandOptions) {
 
   const handleCopyClick = async () => {
     if (!(installCommand && isVerified)) return
-    await copy(installCommand, 'Unable to copy the install command. Select and copy it manually.')
+    if (await copy(installCommand, 'Unable to copy the install command. Select and copy it manually.')) {
+      trackCopyPluginInstall()
+    }
   }
 
   return { copyError, handleCopyClick, installCommand, isCopied, isVerified, isDirectInstall: Boolean(directCommand) }
