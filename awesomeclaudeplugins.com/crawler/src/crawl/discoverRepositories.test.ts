@@ -1,5 +1,5 @@
 import { Database } from 'bun:sqlite'
-import { afterEach, expect, it } from 'bun:test'
+import { afterEach, expect, it, spyOn } from 'bun:test'
 import { sqlitePragma } from '@awesome-claude-plugins/catalog-snapshot/sqlitePragma'
 import { requiredTestValue } from '../../test/helpers/assertions.js'
 import { GitHubClient, GitHubFatalError, type GitHubReader, GitHubTemporaryError, type RepositorySearchPage } from '../github/client.js'
@@ -74,6 +74,7 @@ function checkpoint(db: Database, queryId = firstQuery.queryId, key = 'pushed:20
 
 it('prioritizes pushed work, paginates, and deduplicates public candidates across query families', async () => {
   const db = database()
+  const prepare = spyOn(db, 'prepare')
   const calls: Array<[string, number]> = []
   const result = await discoverRepositories(
     db,
@@ -105,6 +106,11 @@ it('prioritizes pushed work, paginates, and deduplicates public candidates acros
   expect(calls.findIndex(([query]) => query === firstCreated)).toBe(repositorySearchQueries.length + 1)
   expect(calls).toHaveLength(20)
   expect(result).toMatchObject({ pagesFetched: 20, uniqueCandidates: 2, newUrls: 2, existingUrls: 0, state: 'incomplete' })
+  // Only the writer prepares an ID lookup; repeated hits reuse its returned ID.
+  expect(
+    prepare.mock.calls.filter(([sql]) => sql === 'SELECT id FROM repositories WHERE html_url = ? COLLATE NOCASE ORDER BY id LIMIT 1'),
+  ).toHaveLength(1)
+  prepare.mockRestore()
   expect(db.prepare('SELECT html_url, plugins_count FROM repositories ORDER BY id').all()).toEqual([
     { html_url: 'https://github.com/example/catalog', plugins_count: null },
     { html_url: 'https://github.com/example/another', plugins_count: null },
@@ -1273,6 +1279,37 @@ it('does not rediscover unchanged marketplace 404 rejections but retries after a
   expect(second.uniqueCandidates).toBe(1)
   expect(db.prepare('SELECT COUNT(*) AS n FROM repositories').get()).toEqual({ n: 1 })
   expect(db.prepare('SELECT COUNT(*) AS n FROM rejected_repository_candidates').get()).toEqual({ n: 0 })
+})
+
+it('uses the 90-day rejection TTL only for candidates without a valid pushed_at', async () => {
+  const db = database()
+  const expiredAt = '2026-07-01T00:00:00Z'
+  recordRejectedCandidate(db, 'https://github.com/example/missing', 'node-missing', expiredAt)
+  recordRejectedCandidate(db, 'https://github.com/example/invalid', 'node-invalid', expiredAt)
+  recordRejectedCandidate(db, 'https://github.com/example/unchanged', 'node-unchanged', expiredAt)
+  recordRejectedCandidate(db, 'https://github.com/example/recent', 'node-recent', '2026-10-15T00:00:00Z')
+  const candidates = [
+    item('missing'),
+    item('invalid', { pushed_at: 'not-a-timestamp' }),
+    item('unchanged', { pushed_at: '2026-06-30T00:00:00Z' }),
+    item('recent'),
+  ]
+  const result = await discoverRepositories(
+    db,
+    reader(async (query) => (query === firstPushed ? page(candidates) : page())),
+    'run',
+    undefined,
+    () => at,
+  )
+  expect(result).toMatchObject({ uniqueCandidates: 2, newUrls: 2 })
+  expect(db.prepare('SELECT html_url FROM repositories ORDER BY html_url').all()).toEqual([
+    { html_url: 'https://github.com/example/invalid' },
+    { html_url: 'https://github.com/example/missing' },
+  ])
+  expect(db.prepare('SELECT html_url FROM rejected_repository_candidates ORDER BY html_url').all()).toEqual([
+    { html_url: 'https://github.com/example/recent' },
+    { html_url: 'https://github.com/example/unchanged' },
+  ])
 })
 
 it('replays exact disjoint expired windows only when explicitly enabled and clears verified leaves individually', async () => {

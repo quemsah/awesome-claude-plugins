@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import type { Plugin } from '../../app/types/plugin.type.ts'
-import { getMarketplaceName, getStandalonePluginForDisplay, MarketplacePluginsSchema } from '../../app/types/plugin.type.ts'
+import { getMarketplaceName, getStandalonePluginForDisplay, parseMarketplacePlugins } from '../../app/types/plugin.type.ts'
 import { BackToRepositoriesLink } from '../../components/repo/BackToRepositoriesLink.tsx'
 import { PluginCard } from '../../components/repo/PluginCard.tsx'
 import { RepoInfoCard } from '../../components/repo/RepoInfoCard.tsx'
@@ -110,14 +110,11 @@ export function RepoPageClient({
         setPlugins([getStandalonePluginForDisplay(result.manifest)])
         return
       }
-      const parsed = MarketplacePluginsSchema.safeParse(result.manifest)
-      if (!parsed.success) {
-        setPluginsStatus('error')
-        setPluginsError('Marketplace manifest contains invalid data.')
-        return
-      }
-      setPlugins(parsed.data.plugins)
-      setInvalidPluginCount(parsed.data.invalidPluginCount)
+      // `loadRepositoryManifest` already validated the marketplace root contract; only the
+      // individual plugin entries remain to classify for display.
+      const parsed = parseMarketplacePlugins(result.manifest)
+      setPlugins(parsed.plugins)
+      setInvalidPluginCount(parsed.invalidPluginCount)
       setMarketplaceName(getMarketplaceName(result.manifest))
     }
 

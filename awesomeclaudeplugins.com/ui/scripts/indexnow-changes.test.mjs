@@ -2,9 +2,12 @@
 
 import { test } from 'bun:test'
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { calculateCatalogFingerprint } from '@awesome-claude-plugins/catalog-snapshot/fingerprint'
 import { buildCatalogRecords, diffCatalogRecords, fingerprintCatalog } from './indexnow-changes.mjs'
 
 const site = 'https://awesomeclaudeplugins.com'
+const NON_ARRAY_PATTERN = /Catalog snapshot must be an array/
 const repo = (owner, repoName, pluginsCount = 1, description = 'unchanged') => ({
   owner,
   repo_name: repoName,
@@ -43,9 +46,20 @@ test('submits formerly indexable, deleted and recased URLs as retired', () => {
 test('fingerprints depend on catalog data and not object identity', () => {
   const data = [repo('a', 'same')]
   assert.equal(fingerprintCatalog(data), fingerprintCatalog(JSON.parse(JSON.stringify(data))))
+  assert.equal(fingerprintCatalog(data), calculateCatalogFingerprint(data))
   assert.notEqual(fingerprintCatalog(data), fingerprintCatalog([repo('a', 'same', 4)]))
   assert.deepEqual(diffCatalogRecords(buildCatalogRecords(data, site), buildCatalogRecords(data, site)), {
     changedUrls: [],
     retiredUrls: [],
   })
+})
+
+test('preserves persisted per-record baseline fingerprints', () => {
+  const record = repo('a', 'same')
+  const expected = createHash('sha256').update(JSON.stringify(record)).digest('hex')
+  assert.equal(buildCatalogRecords([record], site).get('a/same').fingerprint, expected)
+})
+
+test('rejects non-array catalog snapshots', () => {
+  assert.throws(() => buildCatalogRecords({}, site), NON_ARRAY_PATTERN)
 })

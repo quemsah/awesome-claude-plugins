@@ -2,6 +2,7 @@ import type { EnrichmentCounts } from '../crawl/enrich.js'
 import type { HealthCheckSummary } from '../crawl/healthCheck.js'
 import type { FetchTransport } from '../fetch.js'
 import type { GitHubRateBuckets } from '../github/rateBudget.js'
+import { isAbort, record, retryAfter } from '../guards.js'
 import { ShutdownError, sleepWithShutdown, throwIfShutdown } from '../shutdown.js'
 
 export type TelegramProgressBreakdown = {
@@ -81,23 +82,6 @@ const deadlineMs = 30_000
 const maxRetryDelayMs = 120_000
 const shaPattern = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i
 const failureCategoryPattern = /^[a-z][a-z0-9_-]{0,63}$/
-
-function record(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
-}
-
-function isAbort(error: unknown): boolean {
-  return error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError')
-}
-
-function retryAfterHeader(headers: Headers, now: number): number | null {
-  const raw = headers.get('Retry-After')
-  if (raw === null) return null
-  const seconds = Number(raw)
-  if (raw.trim() !== '' && Number.isFinite(seconds) && seconds >= 0) return Math.ceil(seconds * 1000)
-  const date = Date.parse(raw)
-  return Number.isNaN(date) ? null : Math.max(0, date - now)
-}
 
 function retryAfterJson(value: unknown): number | null {
   if (!record(value) || !record(value.parameters)) return null
@@ -289,7 +273,7 @@ export class TelegramNotifier {
     }
     const status = response.status
     if (attempt === maxAttempts - 1) throw new TelegramNotificationError('rate_limited', status)
-    const delay = Math.max(retryAfterJson(payload) ?? 0, retryAfterHeader(response.headers, this.#clock.now()) ?? 0, 1000)
+    const delay = Math.max(retryAfterJson(payload) ?? 0, retryAfter(response.headers, this.#clock.now()) ?? 0, 1000)
     if (delay > maxRetryDelayMs) throw new TelegramNotificationError('rate_limited', status)
     await this.#clock.sleep(delay, this.#signal)
   }

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 import { requiredTestValue } from '../../test/helpers/assertions.js'
+import { ShutdownError } from '../shutdown.js'
 import { RateBudget } from './rateBudget.js'
 
 function virtualClock() {
@@ -19,6 +20,78 @@ function virtualClock() {
 }
 
 describe('RateBudget', () => {
+  it('adapts slowly after complete pages and increases spacing on secondary limits', async () => {
+    const clock = virtualClock()
+    const budget = new RateBudget(clock, undefined, {}, { mode: 'adaptive', spacingMs: 10_000 })
+    await budget.acquire('code_search')
+    budget.codeSearchLimited(true, 60_000, 1)
+    await budget.acquire('code_search')
+    expect(clock.time).toBe(60_000)
+    budget.codeSearchPage(false)
+    await budget.acquire('code_search')
+    expect(clock.time).toBe(71_500)
+    for (let i = 0; i < 19; i++) budget.codeSearchPage(false)
+    await budget.acquire('code_search')
+    expect(clock.time).toBe(82_500)
+  })
+
+  it('retains shared cooldowns and primary reservations when switching profiles', async () => {
+    const clock = virtualClock()
+    const budget = new RateBudget(clock, undefined, {}, { mode: 'adaptive', spacingMs: 10_000 })
+    await budget.acquire('code_search')
+    budget.codeSearchLimited(true, 90_000, 1)
+    budget.setCodeSearchPacing({ mode: 'fixed', spacingMs: 6_200 })
+    await budget.acquire('repo_search')
+    expect(clock.time).toBe(90_000)
+    await budget.acquire('code_search')
+    expect(clock.time).toBe(90_000)
+    await budget.acquire('code_search')
+    expect(clock.time).toBe(96_200)
+  })
+
+  it('bounds adaptive spacing and preserves the rolling quota', async () => {
+    const clock = virtualClock()
+    const budget = new RateBudget(clock, undefined, {}, { mode: 'adaptive', spacingMs: 6_200 })
+    for (let i = 0; i < 500; i++) budget.codeSearchPage(false)
+    const sent: number[] = []
+    for (let i = 0; i < 25; i++) {
+      await budget.acquire('code_search')
+      sent.push(clock.time)
+    }
+    for (let i = 10; i < sent.length; i++)
+      expect(requiredTestValue(sent[i]) - requiredTestValue(sent[i - 10])).toBeGreaterThanOrEqual(60_000)
+    for (let i = 0; i < 30; i++) budget.codeSearchLimited(true, 60_000, 1)
+    await budget.acquire('code_search')
+    const afterCooldown = clock.time
+    await budget.acquire('code_search')
+    expect(clock.time - afterCooldown).toBe(20_000)
+    expect(() => budget.setCodeSearchPacing({ mode: 'fixed', spacingMs: 0 })).toThrow()
+  })
+
+  it('does not reserve another request after aborting an adaptive cooldown', async () => {
+    let time = 0
+    const shutdown = new AbortController()
+    const events: Array<{ request?: boolean; waitMs?: number; codeSearchBlockedWaitMs?: number }> = []
+    const budget = new RateBudget(
+      {
+        now: () => time,
+        sleep: async () => {
+          time += 1500
+          shutdown.abort()
+          throw new ShutdownError()
+        },
+      },
+      (event) => events.push(event),
+      {},
+      { mode: 'adaptive', spacingMs: 10000 },
+    )
+    await budget.acquire('code_search', shutdown.signal)
+    budget.codeSearchLimited(true, 60_000, 1)
+    await expect(budget.acquire('code_search', shutdown.signal)).rejects.toBeInstanceOf(ShutdownError)
+    expect(events.filter((event) => event.request)).toHaveLength(1)
+    expect(events.filter((event) => event.waitMs !== undefined)).toMatchObject([{ waitMs: 1500, codeSearchBlockedWaitMs: 1500 }])
+  })
+
   it('paces repository searches independently from code searches', async () => {
     const clock = virtualClock()
     const budget = new RateBudget(clock)

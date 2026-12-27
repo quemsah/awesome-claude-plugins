@@ -2,6 +2,7 @@
 import type { GitHubRepository } from '../schemas/github.schema.ts'
 import { getRepoBreadcrumbs } from './breadcrumbs.ts'
 import { BASE_URL } from './constants.ts'
+import { buildBreadcrumbList } from './jsonLd.ts'
 import { getGitHubRepoPath } from './repositoryIdentity.ts'
 
 /** GitHub reports owners as User or Organization; an unrecorded type stays untyped rather than guessed. */
@@ -11,16 +12,7 @@ export function getRepoStructuredData(repo: GitHubRepository, description = repo
   const canonicalUrl = `${BASE_URL}/${getGitHubRepoPath(repo.owner.login, repo.name)}`
   const authorType = repo.owner.type === null ? undefined : AUTHOR_TYPES[repo.owner.type]
 
-  const breadcrumb = {
-    '@context': 'https://schema.org',
-    '@type': 'BreadcrumbList',
-    itemListElement: getRepoBreadcrumbs(repo).map((item, index) => ({
-      '@type': 'ListItem',
-      position: index + 1,
-      name: item.name,
-      item: item.url,
-    })),
-  }
+  const breadcrumb = buildBreadcrumbList(getRepoBreadcrumbs(repo))
 
   const softwareSourceCode = {
     '@context': 'https://schema.org',

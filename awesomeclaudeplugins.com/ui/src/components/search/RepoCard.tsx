@@ -2,9 +2,9 @@
 
 import { GitFork, Star } from 'lucide-react'
 import Link from 'next/link'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
+import { useCopyFeedback } from '../../hooks/useCopyFeedback.ts'
 import { trackEvent } from '../../lib/analytics.ts'
-import { copyText } from '../../lib/clipboard.ts'
 import { getMarketplaceAddCommand } from '../../lib/installCommand.ts'
 import { isArchivedRepo } from '../../lib/repoMetadata.ts'
 import { getGitHubOwnerUrl, getGitHubRepoPath, getGitHubRepoUrl } from '../../lib/repositoryIdentity.ts'
@@ -144,22 +144,11 @@ function RepoCardCopyCommand({
 /** Render a repository preview with GitHub links derived from validated catalog identity. */
 export function RepoCard({ repo, className }: RepoCardProps) {
   const [isHovered, setIsHovered] = useState(false)
-  const [isCopied, setIsCopied] = useState(false)
-  const [copyError, setCopyError] = useState<string | null>(null)
-  const resetTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
-  const isMounted = useRef(true)
+  const { copy, copyError, isCopied } = useCopyFeedback()
   const marketplaceCommand = useMemo(
     () => (repo.manifest_kind === 'standalone-plugin' ? null : getMarketplaceAddCommand(repo.owner, repo.repo_name)),
     [repo.owner, repo.repo_name, repo.manifest_kind]
   )
-
-  useEffect(() => {
-    isMounted.current = true
-    return () => {
-      isMounted.current = false
-      clearTimeout(resetTimer.current)
-    }
-  }, [])
 
   const handleMouseEnter = useCallback(() => {
     setIsHovered(true)
@@ -172,21 +161,10 @@ export function RepoCard({ repo, className }: RepoCardProps) {
   const handleCopyClick = useCallback(async () => {
     if (!marketplaceCommand) return
 
-    const copied = await copyText(marketplaceCommand)
-    if (!isMounted.current) return
-
-    if (copied) {
-      setCopyError(null)
-      setIsCopied(true)
+    if (await copy(marketplaceCommand, 'Unable to copy the marketplace command. Select and copy it manually.')) {
       trackEvent('copy_marketplace_add')
-      // Restart rather than stack: a second copy while the first countdown runs would otherwise be
-      // cut short by the older timer, dropping the confirmation before its two seconds are up.
-      clearTimeout(resetTimer.current)
-      resetTimer.current = setTimeout(() => setIsCopied(false), 2_000)
-    } else {
-      setCopyError('Unable to copy the marketplace command. Select and copy it manually.')
     }
-  }, [marketplaceCommand])
+  }, [copy, marketplaceCommand])
 
   return (
     <Card

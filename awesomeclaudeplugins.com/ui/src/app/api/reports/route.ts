@@ -1,16 +1,14 @@
 import { NextResponse } from 'next/server'
-import { getRateLimitKey, RateLimiter } from '../../../lib/rateLimit.ts'
-import { readBoundedBody } from '../../../lib/readBoundedBody.ts'
+import { createTelemetryIngest, isRecord } from '../../../lib/telemetryIngest.ts'
 import { toRouteTemplate } from '../../../lib/webVitalsPath.ts'
 
-const MAX_REPORTS_PER_MINUTE = 30
 const MAX_BODY_BYTES = 16_384
 const MAX_REPORTS_PER_REQUEST = 10
 const MAX_FIELD_LENGTH = 128
 const BLOCKED_SCHEME_PATTERN = /^[a-z][a-z0-9+.-]{0,31}:?$/i
 const TRAILING_SCHEME_COLON_PATTERN = /:$/
 const EXTENSION_SCHEMES = new Set(['chrome-extension', 'moz-extension', 'safari-web-extension', 'ms-browser-extension'])
-const rateLimiter = new RateLimiter(10_000, MAX_REPORTS_PER_MINUTE, 60_000)
+const ingestReport = createTelemetryIngest(MAX_BODY_BYTES)
 
 type NormalizedReport = {
   blockedUri: unknown
@@ -20,21 +18,12 @@ type NormalizedReport = {
 }
 
 export async function POST(request: Request) {
-  if (rateLimiter.isRateLimited(getRateLimitKey(request.headers))) {
-    return new NextResponse(null, { status: 429, headers: { 'Retry-After': '60' } })
+  const ingested = await ingestReport(request)
+  if (!ingested.ok) {
+    return ingested.response
   }
 
-  const declaredLength = Number.parseInt(request.headers.get('content-length') ?? '', 10)
-  if (Number.isSafeInteger(declaredLength) && declaredLength > MAX_BODY_BYTES) {
-    return new NextResponse(null, { status: 413 })
-  }
-
-  const body = await readBoundedBody(request, MAX_BODY_BYTES)
-  if (body === null) {
-    return new NextResponse(null, { status: 413 })
-  }
-
-  const payload = parseJson(body)
+  const payload = ingested.payload
   // Keep the first reports from oversized batches without unbounded normalization or logging.
   const reports = Array.isArray(payload) ? payload.slice(0, MAX_REPORTS_PER_REQUEST) : [payload]
   const seen = new Set<string>()
@@ -73,17 +62,6 @@ export async function POST(request: Request) {
   return new NextResponse(null, { status: 204 })
 }
 
-function parseJson(body: string): unknown {
-  try {
-    return JSON.parse(body)
-  } catch (error) {
-    if (error instanceof SyntaxError) {
-      return null
-    }
-    throw error
-  }
-}
-
 /**
  * Accepts both the legacy `report-uri` payload (`{ "csp-report": { ... } }`) and the Reporting API
  * payload (`[{ type: 'csp-violation', body: { documentURL, effectiveDirective } }]`) that
@@ -115,10 +93,6 @@ function normalizeReport(value: unknown): NormalizedReport | null {
   }
 
   return null
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }
 
 function sanitize(value: unknown): string | null {

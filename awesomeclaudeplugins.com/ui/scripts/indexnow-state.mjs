@@ -1,5 +1,19 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { closeSync, existsSync, openSync, readFileSync, readSync } from 'node:fs'
 import { openSqliteDatabase } from '@awesome-claude-plugins/catalog-snapshot/sqliteDatabase'
+
+const SQLITE_HEADER = Buffer.from('SQLite format 3\0', 'binary')
+
+/** Reads only the fixed-size SQLite header so binary baselines are never loaded as UTF-8. */
+export function hasSqliteHeader(filePath) {
+  const fd = openSync(filePath, 'r')
+  try {
+    const header = Buffer.alloc(SQLITE_HEADER.length)
+    const bytesRead = readSync(fd, header, 0, header.length, 0)
+    return bytesRead === SQLITE_HEADER.length && header.equals(SQLITE_HEADER)
+  } finally {
+    closeSync(fd)
+  }
+}
 
 /** Pure, testable IndexNow state persistence and network submission helpers. */
 export function deserializeBaseline(json) {
@@ -48,21 +62,17 @@ export function loadBaseline(filePathOrDb) {
     if (!existsSync(filePathOrDb)) {
       throw new Error(`Baseline file does not exist: ${filePathOrDb}`)
     }
-    // Check if it's a legacy JSON file
-    try {
-      const head = readFileSync(filePathOrDb, { encoding: 'utf8', flag: 'r' })
-      if (head.trimStart().startsWith('{')) {
-        return deserializeBaseline(head)
+    // Legacy JSON baselines are small; binary SQLite files are detected by their magic header only.
+    if (!hasSqliteHeader(filePathOrDb)) {
+      const text = readFileSync(filePathOrDb, 'utf8')
+      if (text.trimStart().startsWith('{')) {
+        return deserializeBaseline(text)
       }
-    } catch (err) {
-      if (err instanceof SyntaxError) throw err
-      // If reading as text threw something else, might be binary SQLite
     }
   }
 
   const db = typeof filePathOrDb === 'string' ? openSqliteDatabase(filePathOrDb, { readonly: true }) : filePathOrDb
   try {
-    initSqliteBaseline(db)
     const rows = db.prepare('SELECT key, url, fingerprint FROM records').all()
     const records = new Map()
     for (const row of rows) {

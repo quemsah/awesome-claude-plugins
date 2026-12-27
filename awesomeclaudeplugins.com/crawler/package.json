@@ -29,7 +29,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.6",
-    "@octokit/openapi-types": "^29.0.1",
+    "@octokit/openapi-types": "^30.0.0",
     "typescript": "^6.0.3"
   }
 }

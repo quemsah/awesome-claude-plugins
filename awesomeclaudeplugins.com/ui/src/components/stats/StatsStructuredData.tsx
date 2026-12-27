@@ -1,7 +1,7 @@
-/** biome-ignore-all lint/security/noDangerouslySetInnerHtml: <Used to inject ld+json> */
 import { getStatsBreadcrumbs } from '../../lib/breadcrumbs.ts'
 import { BASE_URL } from '../../lib/constants.ts'
-import { serializeJsonLd } from '../../lib/jsonLd.ts'
+import { buildBreadcrumbList } from '../../lib/jsonLd.ts'
+import { JsonLdScript } from '../common/JsonLdScript.tsx'
 
 interface StatsStructuredDataProps {
   startDate?: string
@@ -39,21 +39,10 @@ export default function StatsStructuredData({ startDate, endDate }: StatsStructu
     },
   }
 
-  const breadcrumb = {
-    '@context': 'https://schema.org',
-    '@type': 'BreadcrumbList',
-    itemListElement: getStatsBreadcrumbs().map((item, index) => ({
-      '@type': 'ListItem',
-      position: index + 1,
-      name: item.name,
-      item: item.url,
-    })),
-  }
-
   return (
     <>
-      <script dangerouslySetInnerHTML={{ __html: serializeJsonLd(structuredData) }} type="application/ld+json" />
-      <script dangerouslySetInnerHTML={{ __html: serializeJsonLd(breadcrumb) }} type="application/ld+json" />
+      <JsonLdScript data={structuredData} />
+      <JsonLdScript data={buildBreadcrumbList(getStatsBreadcrumbs())} />
     </>
   )
 }

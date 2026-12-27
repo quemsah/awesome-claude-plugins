@@ -4,11 +4,11 @@
 
 Increase successful GitHub Code Search pages per wall-clock hour by reducing secondary rate-limit responses and avoidable retry waits. Optimize effective throughput, not the raw attempted-request rate. Keep a single authorized crawler identity and respect GitHub guidance.
 
-This is a planning-only draft. Implement and validate the changes on this branch before requesting review.
+Implementation is available behind a fixed-by-default configuration. Live throughput validation is required before adaptive pacing is enabled in production.
 
 ## Production evidence (2026-12-19)
 
-The crawler spent about 11h 26m on its full run. Code Search made 2,634 HTTP requests / 2,373 successful pages; all 261 recorded Code Search retries were attributed to secondary rate limiting. Its accumulated rate-budget wait was 27,786,742 ms (7h 43m), including 15,798,063 ms (4h 23m) of recorded retry wait. These are accumulated timing counters, not an additive estimate of wall-clock savings. End-of-run remaining core and GraphQL budgets were 4,870 requests and 4,968 points respectively; this does not prove they were never constrained during the run, but increasing their primary quota is not the first priority for Code Search.
+The crawler spent about 11h 26m on its full run. Code Search made 2,634 HTTP requests / 2,373 logical page attempts; all 261 recorded Code Search retries were attributed to secondary rate limiting. Its accumulated rate-budget wait was 27,786,742 ms (7h 43m), including 15,798,063 ms (4h 23m) of recorded retry wait. These are accumulated timing counters, not an additive estimate of wall-clock savings. End-of-run remaining core and GraphQL budgets were 4,870 requests and 4,968 points respectively; this does not prove they were never constrained during the run, but increasing their primary quota is not the first priority for Code Search.
 
 Current `crawler/src/github/rateBudget.ts` enforces 10 Code Search requests per 60 seconds with a fixed 6,200 ms minimum spacing, plus existing response-based defer logic. `crawler/src/github/client.ts` already detects secondary limits, processes Retry-After, applies exponential backoff and implements a Code Search circuit breaker.
 
@@ -28,12 +28,21 @@ Official guidance: [Search API rate limits](https://docs.github.com/en/rest/sear
 
 ## Acceptance criteria and validation
 
-- [ ] Fake-clock tests verify the 10/60-second cap, configurable spacing, adaptation after success/throttle, sufficient cooldown, Retry-After handling, primary reset, bounded retries, circuit-open behavior and abort/shutdown.
-- [ ] The retry and wait telemetry can distinguish ordinary pacing from throttling without misleading double-counting; all existing limiter and client tests continue to pass.
-- [ ] Use deterministic replay/simulation for development. Produce a controlled experiment plan with baseline and candidate pacing profiles, identical or normalized workload, results tables and stop conditions. Never intentionally hammer the API to find its abuse threshold.
+- [x] Fake-clock tests verify the 10/60-second cap, configurable spacing, adaptation after success/throttle, sufficient cooldown, Retry-After handling, primary reset, bounded retries, circuit-open behavior and abort/shutdown.
+- [x] The retry and wait telemetry can distinguish ordinary pacing from throttling without misleading double-counting; all existing limiter and client tests continue to pass.
+- [x] Use deterministic replay/simulation for development. Produce a controlled experiment plan with baseline and candidate pacing profiles, identical or normalized workload, results tables and stop conditions. Never intentionally hammer the API to find its abuse threshold.
 - [ ] A controlled, authorized rollout demonstrates fewer secondary limits and/or higher successful pages per hour without sacrificing coverage. If not demonstrated, retain the original or safer strategy and report the inconclusive result.
-- [ ] Run crawler lint, typecheck, unit tests (especially `github/rateBudget.test.ts`, `github/client.test.ts`, discovery and run-crawl tests), and relevant integration/fixture tests. No production config changes or deployments without explicit approval.
+- [x] Run crawler lint, typecheck, unit tests (especially `github/rateBudget.test.ts`, `github/client.test.ts`, discovery and run-crawl tests), and relevant integration/fixture tests. No production config changes or deployments without explicit approval.
 
 ## Rollback and scope
 
-Switch back to the original conservative fixed-spacing policy while continuing to honor all primary and secondary limits. The goal is compliant, reliable throughput, not evasion of GitHub protections. The draft's only change is the planning document.
+Switch back to the original conservative fixed-spacing policy while continuing to honor all primary and secondary limits. The goal is compliant, reliable throughput, not evasion of GitHub protections. The implementation preserves the original fixed spacing as the default.
+
+## Implementation and benchmark
+
+- The default remains `CODE_SEARCH_PACING=fixed` with `CODE_SEARCH_INTERVAL_MS=6200`. Opt in to adaptive mode explicitly. It begins at 10,000 ms unless overridden, increases by 1,500 ms on secondary limits and decreases by 500 ms after 20 complete responses. Spacing stays between 6,200 and 20,000 ms. Primary quotas, circuit breaker, and Retry-After deadlines still apply. Repeated secondary limits in adaptive mode require at least 60/120 seconds of cooldown, and a Code Search secondary cooldown is shared across authenticated API buckets.
+- The Code Search rate summary now counts successfully parsed pages, incomplete pages, primary/secondary limit responses and HTTP 403/429 counts (including exhausted retries), effective spacing, and separate blocked vs local pacing waits. Retry wait is an additional diagnostic counter overlapping the blocked wait and is not additive.
+- Run a bounded, discovery-only benchmark from the crawler directory using `bun scripts/benchmark-code-search.ts`, with `GITHUB_READ_TOKEN`, `CODE_SEARCH_BENCHMARK_PAGES` (default 240, maximum 500 per profile), and `CODE_SEARCH_BENCHMARK_DEADLINE_UTC` (required, within four hours). Use an isolated Railway service in the same region and ensure the production crawler is idle until the benchmark finishes. No database or publication credentials are needed. The fixed baseline collects query/page pairs from all three discovery families, and the adaptive profile replays those same pairs with the same client and quota state. The benchmark stops on a circuit break or deadline. Inspect `benchmark.phase_completed` in the logs for throughput, throttle counts, incomplete/failed pages and returned candidates.
+- Compare complete pages per hour, secondary responses per HTTP request, failed/incomplete pages, and candidate counts. This sample measures pacing, not full index coverage. GitHub results can change between profiles; confirm the selected profile on a complete crawl before changing the default. Roll back by unsetting the pacing variables or selecting the fixed 6,200 ms interval.
+
+Local validation (2026-12-27): crawler lint, typecheck, 957 unit tests and 4 integration tests passed. The live comparison and full-crawl validation remain pending.

@@ -1,7 +1,6 @@
-/** biome-ignore-all lint/security/noDangerouslySetInnerHtml: <Used to inject ld+json> */
-import { serializeJsonLd } from '../../lib/jsonLd.ts'
 import { getRepoStructuredData } from '../../lib/repoStructuredData.ts'
 import type { GitHubRepository } from '../../schemas/github.schema.ts'
+import { JsonLdScript } from '../common/JsonLdScript.tsx'
 
 interface RepoStructuredDataProps {
   description?: string
@@ -12,7 +11,7 @@ export default function RepoStructuredData({ description, repo }: RepoStructured
   return (
     <>
       {getRepoStructuredData(repo, description).map((node) => (
-        <script dangerouslySetInnerHTML={{ __html: serializeJsonLd(node) }} key={String(node['@type'])} type="application/ld+json" />
+        <JsonLdScript data={node} key={String(node['@type'])} />
       ))}
     </>
   )

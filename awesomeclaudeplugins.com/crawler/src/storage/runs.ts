@@ -1,6 +1,9 @@
 import type { Database } from 'bun:sqlite'
 import type { DiscoveryQueryFamily } from '../github/searchFamilies.js'
 import { assertValidStatsDraft, type StatsRecord } from '../output/statsDraft.js'
+import { LAST_PUBLISHED_AT_SETTING, LAST_PUBLISHED_RUN_ID_SETTING, setSetting } from './settings.js'
+
+export { getSetting, setSetting } from './settings.js'
 
 export type RunStatus = 'running' | 'completed' | 'failed' | 'published'
 export type RunPhase = 'startup' | 'discovery' | 'enrichment' | 'finalize'
@@ -74,6 +77,10 @@ export function getPublicationLease(db: Database): { run_id: string; owner: stri
     (db.prepare('SELECT run_id, owner FROM publication_lease WHERE slot = 1').get() as { run_id: string; owner: string } | undefined) ??
     null
   )
+}
+
+export function hasPublicationLease(db: Database): boolean {
+  return Boolean(db.prepare('SELECT 1 FROM publication_lease LIMIT 1').get())
 }
 
 export function claimPublicationLease(db: Database, runId: string, owner: string, recover = false): void {
@@ -247,12 +254,19 @@ export function listRunErrors(db: Database, runId: string): RunErrorRow[] {
   return db.prepare('SELECT * FROM run_errors WHERE run_id = ? ORDER BY id').all(runId) as RunErrorRow[]
 }
 
-export function getSetting(db: Database, key: string): string | null {
-  return (db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value: string } | undefined)?.value ?? null
+export function listTerminalRunIds(db: Database): string[] {
+  const rows = db.prepare("SELECT run_id FROM runs WHERE status IN ('failed', 'published') AND pending_commit_sha IS NULL").all() as Array<{
+    run_id: string
+  }>
+  return rows.map(({ run_id: runId }) => runId)
 }
 
-export function setSetting(db: Database, key: string, value: string): void {
-  db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, value)
+export function listStats(db: Database): StatsRecord[] {
+  return db.prepare('SELECT id, date, size FROM stats ORDER BY id').all() as StatsRecord[]
+}
+
+export function getRunStats(db: Database, runId: string): StatsRecord | null {
+  return (db.prepare('SELECT id, date, size FROM stats WHERE run_id = ?').get(runId) as StatsRecord | undefined) ?? null
 }
 
 export function setPendingCommit(db: Database, runId: string, sha: string, previousSha: string | null = null): boolean {
@@ -334,8 +348,8 @@ export function markPublished(db: Database, runId: string, publication: Publicat
       UPDATE runs SET status = 'published', published_at = ?, commit_sha = ?, pending_commit_sha = NULL
       WHERE run_id = ?
     `).run(publication.publishedAt, publication.commitSha, runId)
-    setSetting(db, 'last_published_run_id', runId)
-    setSetting(db, 'last_published_at', publication.publishedAt)
+    setSetting(db, LAST_PUBLISHED_RUN_ID_SETTING, runId)
+    setSetting(db, LAST_PUBLISHED_AT_SETTING, publication.publishedAt)
     if (owner) releasePublicationLease(db, runId, owner)
     return true
   })()

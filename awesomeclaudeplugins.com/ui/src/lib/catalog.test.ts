@@ -1,10 +1,10 @@
 /** biome-ignore-all lint/style/useNamingConvention: Test assertion mirrors catalog field names. */
 
 import { describe, expect, it } from 'bun:test'
-import { compareCatalogRepos, getCanonicalCatalogRepos } from '../test/catalogReference.ts'
+import { compareCatalogRepos } from '../test/catalogReference.ts'
 import { type CatalogRepo, searchCatalogRepos } from './catalog.ts'
-import { createCatalogSearchIndex } from './fuzzySearch.ts'
 import { isArchivedRepo } from './repoMetadata.ts'
+import { getSqliteReader } from './sqliteCatalogStore.ts'
 
 function repoKey(repo: CatalogRepo) {
   return `${repo.owner}/${repo.repo_name}`
@@ -12,8 +12,8 @@ function repoKey(repo: CatalogRepo) {
 
 function relevanceScores(query: string) {
   return new Map(
-    createCatalogSearchIndex(getCanonicalCatalogRepos())
-      .search(query, 'stars-desc', 0, 500)
+    getSqliteReader()
+      .searchRepos(query, { sort: 'stars-desc', page: 0, pageSize: 500 })
       .matches.map((result) => [repoKey(result.item), result.score ?? Number.POSITIVE_INFINITY])
   )
 }

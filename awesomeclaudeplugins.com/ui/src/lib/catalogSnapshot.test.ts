@@ -7,6 +7,7 @@ import { type SnapshotManifest, SnapshotMismatchError } from '@awesome-claude-pl
 import { buildPublicCatalog } from '@awesome-claude-plugins/catalog-snapshot/build'
 import fixtureRepos from '../../tests/e2e/fixtures/standalone-repos.json' with { type: 'json' }
 import { GET as getCatalogVersion } from '../app/api/catalog-version/route.ts'
+import { GET as getLlmsText } from '../app/llms.txt/route.ts'
 import { setEnvironment } from '../test/environment.ts'
 import { findCatalogRepo, getCatalogCanonicalCount } from './catalog.ts'
 import { sqliteCloseCatalog } from './sqliteCatalogStore.ts'
@@ -47,6 +48,12 @@ it('reads the configured Catalog Snapshot and serves its version', async () => {
   expect(findCatalogRepo('ACME/CAPSULE')?.manifest_kind).toBe('standalone-plugin')
   expect(findCatalogRepo('unrelated/capsule')).toBeUndefined()
   expect(await getCatalogVersion().json()).toEqual({ sha256: manifest.catalogFingerprint, snapshotId: manifest.snapshotId })
+})
+
+it('does not report a catalog update date in llms.txt without statistics', async () => {
+  writeFileSync(manifestPath, JSON.stringify(manifest))
+
+  expect(await getLlmsText().text()).toContain('- Last catalog update: unknown')
 })
 
 it('requires a manifest in production and accepts a local Catalog Snapshot without one', () => {

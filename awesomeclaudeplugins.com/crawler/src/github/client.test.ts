@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'bun:test'
 import { requiredTestValue } from '../../test/helpers/assertions.js'
-import { GitHubClient, GitHubFatalError, GitHubTemporaryError } from './client.js'
+import { GitHubClient, GitHubFatalError, GitHubTemporaryError, parseManifestContent } from './client.js'
+import { parseStandalonePlugin } from './standalonePlugin.js'
 
 const repo = {
   html_url: 'https://github.com/acme/catalog',
@@ -52,6 +53,41 @@ it('classifies an invalid standalone manifest as permanent content error', async
     failure: 'invalid-manifest',
     retryable: false,
   })
+})
+
+it('keeps plugin classification and invalid ETags when parseStandalonePlugin is wrapped', () => {
+  const wrapped = (value: unknown) => parseStandalonePlugin(value)
+  expect(parseManifestContent('plugin', wrapped, '{bad', 'W/"bad"')).toEqual({
+    kind: 'invalid-content',
+    etag: 'W/"bad"',
+    failure: 'invalid-json',
+    reason: 'Invalid plugin JSON',
+  })
+  expect(parseManifestContent('plugin', wrapped, JSON.stringify({ description: 'missing name' }), 'W/"bad"')).toMatchObject({
+    kind: 'invalid-content',
+    etag: 'W/"bad"',
+    failure: 'invalid-manifest',
+  })
+  expect(
+    parseManifestContent(
+      'plugin',
+      () => {
+        throw new Error('unexpected parser failure')
+      },
+      '{}',
+      null,
+    ),
+  ).toEqual({ kind: 'parser-failure', reason: 'Plugin parser failure' })
+  expect(
+    parseManifestContent(
+      'marketplace',
+      () => {
+        throw new Error('unexpected parser failure')
+      },
+      '{}',
+      'W/"marketplace"',
+    ),
+  ).toEqual({ kind: 'parser-failure', reason: 'Marketplace parser failure' })
 })
 const page = {
   total_count: 1,
@@ -195,6 +231,30 @@ describe('GitHubClient', () => {
     expect(requiredTestValue(test.requests[0]).url).toBe(requiredTestValue(test.requests[1]).url)
     expect(test.requests.map(({ time }) => time)).toEqual([0, 60_000])
     expect(test.logs).toContainEqual({ bucket: 'code_search', retryReason: 'secondary_rate_limit', retryWaitMs: 60_000 })
+  })
+
+  it('honors repeated adaptive secondary limits and counts final throttled responses', async () => {
+    const limited = () => Response.json({ message: 'secondary rate limit' }, { status: 429, headers: { 'retry-after': '75' } })
+    const test = harness([limited(), limited(), Response.json(page)])
+    test.client.setCodeSearchPacing({ mode: 'adaptive', spacingMs: 10_000 })
+    await expect(test.client.searchCode('marketplace.json', 1)).rejects.toBeInstanceOf(GitHubTemporaryError)
+    await test.client.searchCode('marketplace.json', 2)
+    expect(test.requests.map(({ time }) => time)).toEqual([0, 75_000, 195_000])
+    expect(test.logs.filter((event) => typeof event === 'object' && event !== null && 'codeSearchSecondary' in event)).toHaveLength(2)
+    expect(test.logs).toContainEqual({ bucket: 'code_search', codeSearchPage: 'complete', codeSearchSpacingMs: 13_000 })
+  })
+
+  it('classifies a Code Search 429 with an exhausted primary quota and waits for reset', async () => {
+    const limited = new Response('', { status: 429, headers: { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '120' } })
+    const test = harness([limited, Response.json(page)])
+    await test.client.searchCode('marketplace.json', 1)
+    expect(test.requests.map(({ time }) => time)).toEqual([0, 121_000])
+    expect(test.logs).toContainEqual({
+      bucket: 'code_search',
+      codeSearchPrimary: true,
+      codeSearchLimitStatus: 429,
+      codeSearchSpacingMs: 6_200,
+    })
   })
 
   it('marks a page temporary after the second secondary limit, preserving the cooldown for the next page', async () => {

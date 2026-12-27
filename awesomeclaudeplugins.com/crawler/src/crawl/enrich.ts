@@ -1,4 +1,4 @@
-import type { Database, SQLQueryBindings, Statement } from 'bun:sqlite'
+import type { Database } from 'bun:sqlite'
 import type { GitHubGraphQLMarketplaceBlob } from '../github/client.js'
 import { GitHubFatalError, type GitHubGraphQLRepo, type GitHubReader, type GitHubRepo, type RepoResult } from '../github/client.js'
 import { isValidGitHubPathSegment, parseGitHubOwnerUrl } from '../github/identifiers.js'
@@ -15,16 +15,16 @@ import { STANDALONE_PLUGIN_PARSER_VERSION } from '../github/standalonePlugin.js'
 import type { Log } from '../logging.js'
 import { recordRejectedCandidate } from '../storage/rejectedCandidates.js'
 import {
-  clearRepositoryBlocked,
-  deleteById,
+  createEnrichmentPersistence,
   deleteCanonicalRows,
   type EnrichmentFields,
+  type EnrichmentPersistence,
+  findDuplicateRepositoryId,
+  findDuplicateRepositoryRow,
   getRepositoryById,
   markRepositoryBlocked,
-  prepareEnrichedUpdate,
   type RepositoryRow,
   rebindCanonicalUrl,
-  updateEnriched,
 } from '../storage/repositories.js'
 import { prepareRunErrorWriter, recordRunError, runWhileActive } from '../storage/runs.js'
 import { type EnrichmentProgress, type EnrichmentQueueCounts, runEnrichmentQueues } from './enrichmentQueues.js'
@@ -44,53 +44,21 @@ export type EnrichmentCounts = EnrichmentQueueCounts & {
 export const MAX_PENDING_CANDIDATES_PER_RUN = 3000
 export const MAX_READY_REFRESH_CANDIDATES_PER_RUN = 10000
 
-type EnrichmentWriteBatch = {
+type EnrichmentWriteBatch = EnrichmentPersistence & {
   operations: Array<() => void>
   recordError: ReturnType<typeof prepareRunErrorWriter>
-  updateEnriched: ReturnType<typeof prepareEnrichedUpdate>
-  deleteRepository: Statement<unknown, SQLQueryBindings[]>
-  clearMarketplaceFailure: Statement<unknown, SQLQueryBindings[]>
-  clearMarketplaceEtag: Statement<unknown, SQLQueryBindings[]>
-  setMarketplaceFailure: Statement<unknown, SQLQueryBindings[]>
-  clearRepositoryIdentity: Statement<unknown, SQLQueryBindings[]>
-  markBlocked: Statement<unknown, SQLQueryBindings[]>
 }
 
 function createEnrichmentWriteBatch(db: Database): EnrichmentWriteBatch {
   return {
+    ...createEnrichmentPersistence(db),
     operations: [],
     recordError: prepareRunErrorWriter(db),
-    updateEnriched: prepareEnrichedUpdate(db),
-    deleteRepository: db.prepare('DELETE FROM repositories WHERE id = ?'),
-    clearMarketplaceFailure: db.prepare(
-      'UPDATE repositories SET marketplace_failed_oid = NULL, marketplace_failed_parser_version = NULL WHERE id = ?',
-    ),
-    clearMarketplaceEtag: db.prepare('UPDATE repositories SET marketplace_etag = NULL WHERE id = ?'),
-    setMarketplaceFailure: db.prepare(
-      'UPDATE repositories SET marketplace_failed_oid = ?, marketplace_failed_parser_version = ? WHERE id = ?',
-    ),
-    clearRepositoryIdentity: db.prepare(`
-      UPDATE repositories SET
-        owner = NULL,
-        owner_url = NULL,
-        repo_name = NULL,
-        github_node_id = COALESCE(?, github_node_id),
-        repository_etag = COALESCE(?, repository_etag),
-        updatedAt = ?
-      WHERE id = ?
-    `),
-    markBlocked: db.prepare(`
-      UPDATE repositories SET
-        blocked_at = ?,
-        blocked_reason = ?,
-        repository_etag = NULL,
-        marketplace_etag = NULL,
-        plugin_manifest_etag = NULL,
-        last_health_check_at = COALESCE(last_health_check_at, ?),
-        updatedAt = ?
-      WHERE id = ? OR (html_url = ? COLLATE NOCASE OR (github_node_id IS NOT NULL AND github_node_id = ?))
-    `),
   }
+}
+
+function repositoryPersistence(db: Database, writes?: EnrichmentWriteBatch): EnrichmentPersistence {
+  return writes ?? createEnrichmentPersistence(db)
 }
 
 function persistEnrichmentWrite(db: Database, runId: string, batch: EnrichmentWriteBatch | undefined, operation: () => void): void {
@@ -180,13 +148,15 @@ function recordProblem(
   log?: Log,
   details: Record<string, unknown> = {},
   writes?: EnrichmentWriteBatch,
+  target?: Pick<EnrichmentTarget, 'id'>,
 ): void {
+  const repositoryId = () => target?.id ?? row.id
   persistEnrichmentWrite(db, runId, writes, () => {
     const record = writes ? writes.recordError : (error: Parameters<typeof recordRunError>[1]) => recordRunError(db, error)
     record({
       run_id: runId,
       phase: 'enrich',
-      repository_id: row.id,
+      repository_id: repositoryId(),
       error_type: errorType,
       retry_count: retryCount,
       occurred_at: now(),
@@ -195,6 +165,7 @@ function recordProblem(
   if (warning) counts.warnings++
   if (previouslyReady) counts.unchangedOnError++
   else counts.newIncomplete++
+  const id = repositoryId()
   const identity = parseRepositoryUrl(row.html_url ?? '')
   const repository = identity ? `${identity.owner}/${identity.repo}` : [row.owner, row.repo_name].filter(Boolean).join('/') || null
   const request = errorType.startsWith('marketplace_')
@@ -206,9 +177,9 @@ function recordProblem(
     phase: 'enrichment',
     category: errorType,
     runId,
-    message: `${errorType} for ${repository ?? `repository id ${row.id}`}`,
+    message: `${errorType} for ${repository ?? `repository id ${id}`}`,
     repository,
-    repositoryId: row.id,
+    repositoryId: id,
     repositoryUrl: row.html_url,
     request,
     retryCount,
@@ -270,8 +241,9 @@ function handleBlockedRepository(
     writes,
   )
   persistEnrichmentWrite(db, runId, writes, () => {
-    if (writes) writes.markBlocked.run(at, reason, at, at, row.id, row.html_url ?? '', row.github_node_id ?? null)
-    else markRepositoryBlocked(db, row.id, reason, at, at)
+    if (writes) {
+      writes.markBlocked(row.id, row.html_url, row.github_node_id, reason, at, at)
+    } else markRepositoryBlocked(db, row.id, reason, at, at)
   })
   counts.conclusive++
   return null
@@ -340,22 +312,11 @@ function persistEnrichmentUpdates(
   writes?: EnrichmentWriteBatch,
   clearMarketplaceEtag = false,
 ): void {
-  if (writes) writes.updateEnriched(repositoryId, fields, at)
-  else updateEnriched(db, repositoryId, fields, at)
-  clearRepositoryBlocked(db, repositoryId)
-  if (writes) writes.clearMarketplaceFailure.run(repositoryId)
-  else
-    db.prepare('UPDATE repositories SET marketplace_failed_oid = NULL, marketplace_failed_parser_version = NULL WHERE id = ?').run(
-      repositoryId,
-    )
-  db.prepare(`
-    UPDATE repositories SET plugin_manifest_failed_etag = NULL, plugin_manifest_failed_parser_version = NULL,
-      plugin_manifest_failed_checked_at = NULL WHERE id = ?
-  `).run(repositoryId)
-  if (clearMarketplaceEtag) {
-    if (writes) writes.clearMarketplaceEtag.run(repositoryId)
-    else db.prepare('UPDATE repositories SET marketplace_etag = NULL WHERE id = ?').run(repositoryId)
-  }
+  const persistence = repositoryPersistence(db, writes)
+  persistence.updateEnriched(repositoryId, fields, at)
+  persistence.clearMarketplaceFailure(repositoryId)
+  persistence.clearPluginManifestFailure(repositoryId)
+  if (clearMarketplaceEtag) persistence.clearMarketplaceEtag(repositoryId)
 }
 
 function persistEnrichment(
@@ -382,14 +343,10 @@ function persistEnrichment(
   }
 
   if (!writes) return runWhileActive(db, runId, persist)
-  const duplicate = loaded.moved
-    ? (db
-        .prepare('SELECT id FROM repositories WHERE html_url = ? COLLATE NOCASE AND id != ? ORDER BY id LIMIT 1')
-        .get(loaded.canonical.htmlUrl, row.id) as { id: number } | null)
-    : null
+  const duplicate = loaded.moved ? findDuplicateRepositoryId(db, loaded.canonical.htmlUrl, row.id) : null
   const result = {
-    id: duplicate ? Math.min(row.id, duplicate.id) : row.id,
-    removedId: duplicate ? Math.max(row.id, duplicate.id) : null,
+    id: duplicate !== null ? Math.min(row.id, duplicate) : row.id,
+    removedId: duplicate !== null ? Math.max(row.id, duplicate) : null,
     ready: loaded.ready,
   }
   writes.operations.push(persist)
@@ -411,19 +368,12 @@ function removeLoadedRepository(
     // Keep this record when deletion succeeds, including in the GraphQL write batch.
     recordRejectedCandidate(db, loaded.canonical.htmlUrl, loaded.githubNodeId ?? row.github_node_id, now())
     if (loaded.moved) return deleteCanonicalRows(db, row.id, loaded.canonical.htmlUrl)
-    if (writes) writes.deleteRepository.run(row.id)
-    else deleteById(db, row.id)
+    repositoryPersistence(db, writes).deleteRepository(row.id)
     return null
   }
   let removedId: number | null
   if (writes) {
-    removedId = loaded.moved
-      ? ((
-          db
-            .prepare('SELECT id FROM repositories WHERE html_url = ? COLLATE NOCASE AND id != ? ORDER BY id LIMIT 1')
-            .get(loaded.canonical.htmlUrl, row.id) as { id: number } | null
-        )?.id ?? null)
-      : null
+    removedId = loaded.moved ? findDuplicateRepositoryId(db, loaded.canonical.htmlUrl, row.id) : null
     writes.operations.push(() => {
       remove()
     })
@@ -594,31 +544,15 @@ function persistRepositoryMetadataOnManifestError(
   at: string,
   writes?: EnrichmentWriteBatch,
 ): EnrichmentTarget {
-  const lookupDuplicate = () =>
-    loaded.moved
-      ? (db
-          .prepare('SELECT * FROM repositories WHERE html_url = ? COLLATE NOCASE AND id != ? ORDER BY id LIMIT 1')
-          .get(loaded.canonical.htmlUrl, row.id) as RepositoryRow | null)
-      : null
+  const lookupDuplicate = () => (loaded.moved ? findDuplicateRepositoryRow(db, loaded.canonical.htmlUrl, row.id) : null)
   const persist = (): EnrichmentTarget => {
     const duplicate = lookupDuplicate()
     const preserved = duplicate && marketplaceStateScore(duplicate) > marketplaceStateScore(row) ? duplicate : row
     const rebound = loaded.moved ? rebindCanonicalUrl(db, row.id, loaded.canonical.htmlUrl, at) : { id: row.id, removedId: null }
     if (!getRepositoryById(db, rebound.id)) throw new Error('Canonical repository disappeared during metadata update')
+    const persistence = repositoryPersistence(db, writes)
     if (!loaded.ready) {
-      if (writes) writes.clearRepositoryIdentity.run(loaded.githubNodeId, loaded.repositoryEtag, at, rebound.id)
-      else {
-        db.prepare(`
-          UPDATE repositories SET
-            owner = NULL,
-            owner_url = NULL,
-            repo_name = NULL,
-            github_node_id = COALESCE(?, github_node_id),
-            repository_etag = COALESCE(?, repository_etag),
-            updatedAt = ?
-          WHERE id = ?
-        `).run(loaded.githubNodeId, loaded.repositoryEtag, at, rebound.id)
-      }
+      persistence.clearRepositoryIdentity(rebound.id, loaded.githubNodeId, loaded.repositoryEtag, at)
     } else {
       const license = licenseFromGitHub(loaded.data)
       const pluginManifestEtag = preserved.plugin_manifest_etag
@@ -645,8 +579,7 @@ function persistRepositoryMetadataOnManifestError(
         marketplace_etag: preserved.marketplace_etag,
         marketplace_parser_version: preserved.marketplace_parser_version,
       }
-      if (writes) writes.updateEnriched(rebound.id, fields, at)
-      else updateEnriched(db, rebound.id, fields, at)
+      persistence.updateEnriched(rebound.id, fields, at)
     }
     return { id: rebound.id, removedId: rebound.removedId, ready: loaded.ready }
   }
@@ -692,15 +625,10 @@ function recordInvalidMarketplace(
   writes?: EnrichmentWriteBatch,
 ): null {
   const target = persistRepositoryMetadataOnManifestError(db, runId, row, loaded, removedIds, now(), writes)
-  if (identity.cacheOid) {
+  const cacheOid = identity.cacheOid
+  if (cacheOid) {
     persistEnrichmentWrite(db, runId, writes, () => {
-      if (writes) writes.setMarketplaceFailure.run(identity.cacheOid, MARKETPLACE_INVALID_CONTENT_CACHE_VERSION, target.id)
-      else
-        db.prepare('UPDATE repositories SET marketplace_failed_oid = ?, marketplace_failed_parser_version = ? WHERE id = ?').run(
-          identity.cacheOid,
-          MARKETPLACE_INVALID_CONTENT_CACHE_VERSION,
-          target.id,
-        )
+      repositoryPersistence(db, writes).setMarketplaceFailure(target.id, cacheOid, MARKETPLACE_INVALID_CONTENT_CACHE_VERSION)
     })
   }
   recordProblem(
@@ -741,13 +669,7 @@ function recordKnownInvalidMarketplace(
   const target = persistRepositoryMetadataOnManifestError(db, runId, row, loaded, removedIds, now(), writes)
   if (failedOid) {
     persistEnrichmentWrite(db, runId, writes, () => {
-      if (writes) writes.setMarketplaceFailure.run(failedOid, MARKETPLACE_INVALID_CONTENT_CACHE_VERSION, target.id)
-      else
-        db.prepare('UPDATE repositories SET marketplace_failed_oid = ?, marketplace_failed_parser_version = ? WHERE id = ?').run(
-          failedOid,
-          MARKETPLACE_INVALID_CONTENT_CACHE_VERSION,
-          target.id,
-        )
+      repositoryPersistence(db, writes).setMarketplaceFailure(target.id, failedOid, MARKETPLACE_INVALID_CONTENT_CACHE_VERSION)
     })
   }
   counts.knownInvalidSkipped = (counts.knownInvalidSkipped ?? 0) + 1
@@ -903,6 +825,7 @@ function recordPluginManifestProblem(
   now: () => string,
   log?: Log,
   writes?: EnrichmentWriteBatch,
+  target?: Pick<EnrichmentTarget, 'id'>,
 ) {
   const category = result.kind === 'invalid-content' ? standalonePluginFailureCategory(result.failure) : 'plugin_manifest_temporary_error'
   const reason = result.kind === 'not-modified' ? 'Unexpected plugin 304 without usable cache' : (result as { reason?: string }).reason
@@ -922,6 +845,7 @@ function recordPluginManifestProblem(
       reason,
     },
     writes,
+    target,
   )
 }
 
@@ -934,11 +858,7 @@ function persistInvalidStandalone(
   writes?: EnrichmentWriteBatch,
 ): void {
   persistEnrichmentWrite(db, runId, writes, () => {
-    db.prepare(`
-      UPDATE repositories SET plugin_manifest_failed_etag = ?, plugin_manifest_failed_parser_version = ?,
-        plugin_manifest_failed_checked_at = ?, marketplace_failed_oid = NULL, marketplace_failed_parser_version = NULL
-      WHERE id = ?
-    `).run(etag, STANDALONE_PLUGIN_PARSER_VERSION, at, target.id)
+    repositoryPersistence(db, writes).persistInvalidStandaloneManifest(target.id, etag, STANDALONE_PLUGIN_PARSER_VERSION, at)
   })
 }
 
@@ -984,22 +904,18 @@ function recordStandaloneFailure(
     return
   }
   let problemRow = row
+  let problemTarget: Pick<EnrichmentTarget, 'id'> | undefined
   if (result.kind === 'invalid-content') {
     const at = now()
     const target = loaded.moved ? persistRepositoryMetadataOnManifestError(db, runId, row, loaded, removedIds, at, writes) : row
     persistInvalidStandalone(db, runId, target, result.etag ?? null, at, writes)
     if (loaded.moved) {
+      problemRow = { ...row, html_url: loaded.canonical.htmlUrl }
       // A prior rebind in the same GraphQL batch can change the target before the error insert runs.
-      problemRow = {
-        ...row,
-        html_url: loaded.canonical.htmlUrl,
-        get id() {
-          return target.id
-        },
-      }
+      problemTarget = target
     }
   }
-  recordPluginManifestProblem(db, runId, problemRow, loaded, result, counts, now, log, writes)
+  recordPluginManifestProblem(db, runId, problemRow, loaded, result, counts, now, log, writes, problemTarget)
 }
 
 async function loadStandalonePlugin(
@@ -1037,27 +953,36 @@ async function loadStandalonePlugin(
   return null
 }
 
-async function loadLegacyMarketplace(
-  db: Database,
+type MarketplaceRestResult = RepoResult<{ plugins: unknown[] }>
+
+type MarketplaceRestContext = {
+  db: Database
+  reader: GitHubReader
+  runId: string
+  row: RepositoryRow
+  loaded: LoadedRepository
+  counts: EnrichmentCounts
+  removedIds: Set<number>
+  now: () => string
+  policy: RestAttemptPolicy
+  log: Log | undefined
+  writes: EnrichmentWriteBatch | undefined
+  marketplaceOid: string | undefined
+  contentOid: string | null | undefined
+}
+
+async function requestMarketplace(
   reader: GitHubReader,
+  log: Log | undefined,
   runId: string,
   row: RepositoryRow,
   loaded: LoadedRepository,
-  counts: EnrichmentCounts,
-  removedIds: Set<number>,
-  now: () => string,
+  etag: string | undefined,
   policy: RestAttemptPolicy,
-  log?: Log,
-  writes?: EnrichmentWriteBatch,
-): Promise<MarketplaceState | null | RetryLater> {
-  const cachedSummaryValid = parsePluginSummariesJson(row.plugins_json) !== null
-  const etag =
-    row.marketplace_failed_oid === null && cachedSummaryValid && row.marketplace_parser_version === MARKETPLACE_PARSER_VERSION
-      ? (row.marketplace_etag ?? undefined)
-      : undefined
-  let result: RepoResult<{ plugins: unknown[] }>
+  fatalMarketplaceOid?: string,
+): Promise<MarketplaceRestResult> {
   try {
-    result = await reader.getMarketplace(loaded.owner, loaded.repo, etag, { maxAttempts: policy.maxAttempts })
+    return await reader.getMarketplace(loaded.owner, loaded.repo, etag, { maxAttempts: policy.maxAttempts })
   } catch (error) {
     if (error instanceof GitHubFatalError) {
       log?.({
@@ -1073,10 +998,23 @@ async function loadLegacyMarketplace(
         request: `GET /repos/${loaded.owner}/${loaded.repo}/contents/.claude-plugin/marketplace.json`,
         status: error.status,
         reason: error.message,
+        ...(fatalMarketplaceOid === undefined ? {} : { marketplaceOid: fatalMarketplaceOid }),
       })
     }
     throw error
   }
+}
+
+async function handleMarketplaceRequestResult(
+  context: MarketplaceRestContext,
+  result: MarketplaceRestResult,
+  handlers: {
+    onNotModified: (result: Extract<MarketplaceRestResult, { kind: 'not-modified' }>) => MarketplaceState | null
+    onFound: (result: Extract<MarketplaceRestResult, { kind: 'found' }>) => MarketplaceState
+  },
+): Promise<MarketplaceState | null | RetryLater> {
+  const { db, reader, runId, row, loaded, counts, removedIds, now, policy, log, writes } = context
+  const request = `GET /repos/${loaded.owner}/${loaded.repo}/contents/.claude-plugin/marketplace.json`
   if (result.kind === 'not-found') {
     return loadStandalonePlugin(db, reader, runId, row, loaded, counts, removedIds, now, policy, log, writes)
   }
@@ -1099,11 +1037,12 @@ async function loadLegacyMarketplace(
       totalRetryCount(result, policy),
       log,
       {
-        request: `GET /repos/${loaded.owner}/${loaded.repo}/contents/.claude-plugin/marketplace.json`,
+        request,
         status: result.status,
         reason: result.reason,
         failureReason: result.failureReason,
         retryable: result.retryable,
+        ...(context.marketplaceOid === undefined ? {} : { marketplaceOid: context.marketplaceOid }),
       },
       writes,
     )
@@ -1121,22 +1060,68 @@ async function loadLegacyMarketplace(
       result.reason,
       result.status,
       totalRetryCount(result, policy),
-      { cacheOid: null, marketplaceOid: null, contentOid: null },
-      `GET /repos/${loaded.owner}/${loaded.repo}/contents/.claude-plugin/marketplace.json`,
+      {
+        cacheOid: null,
+        marketplaceOid: context.marketplaceOid ?? null,
+        contentOid: context.contentOid ?? null,
+      },
+      request,
       now,
       log,
       writes,
     )
   }
-  if (result.kind === 'not-modified') {
-    return finishNotModifiedLegacyMarketplace(db, runId, row, loaded, counts, result.etag, cachedSummaryValid, now, log, writes)
-  }
-  return {
-    pluginsCount: result.data.plugins.length,
-    pluginsJson: serializePluginSummaries(result.data.plugins),
-    marketplaceOid: row.marketplace_oid,
-    marketplaceEtag: result.etag ?? row.marketplace_etag,
-  }
+  if (result.kind === 'not-modified') return handlers.onNotModified(result)
+  return handlers.onFound(result)
+}
+
+async function loadLegacyMarketplace(
+  db: Database,
+  reader: GitHubReader,
+  runId: string,
+  row: RepositoryRow,
+  loaded: LoadedRepository,
+  counts: EnrichmentCounts,
+  removedIds: Set<number>,
+  now: () => string,
+  policy: RestAttemptPolicy,
+  log?: Log,
+  writes?: EnrichmentWriteBatch,
+): Promise<MarketplaceState | null | RetryLater> {
+  const cachedSummaryValid = parsePluginSummariesJson(row.plugins_json) !== null
+  const etag =
+    row.marketplace_failed_oid === null && cachedSummaryValid && row.marketplace_parser_version === MARKETPLACE_PARSER_VERSION
+      ? (row.marketplace_etag ?? undefined)
+      : undefined
+  const result = await requestMarketplace(reader, log, runId, row, loaded, etag, policy)
+  return handleMarketplaceRequestResult(
+    {
+      db,
+      reader,
+      runId,
+      row,
+      loaded,
+      counts,
+      removedIds,
+      now,
+      policy,
+      log,
+      writes,
+      marketplaceOid: undefined,
+      contentOid: undefined,
+    },
+    result,
+    {
+      onNotModified: (notModified) =>
+        finishNotModifiedLegacyMarketplace(db, runId, row, loaded, counts, notModified.etag, cachedSummaryValid, now, log, writes),
+      onFound: (found) => ({
+        pluginsCount: found.data.plugins.length,
+        pluginsJson: serializePluginSummaries(found.data.plugins),
+        marketplaceOid: row.marketplace_oid,
+        marketplaceEtag: found.etag ?? row.marketplace_etag,
+      }),
+    },
+  )
 }
 
 function acceptGraphQLNotModified(
@@ -1315,115 +1300,59 @@ async function loadGraphQLMarketplaceViaRest(
   const authoritativeMarketplaceOid = blob?.oid ?? currentMarketplaceOid
   const changedOid = row.marketplace_oid !== authoritativeMarketplaceOid
   const etag = marketplaceRequestEtag(row, authoritativeMarketplaceOid, changedOid)
-  let result: RepoResult<{ plugins: unknown[] }>
-  try {
-    result = await reader.getMarketplace(loaded.owner, loaded.repo, etag, { maxAttempts: policy.maxAttempts })
-  } catch (error) {
-    if (error instanceof GitHubFatalError) {
-      log?.({
-        level: 'error',
-        event: 'crawl.request_failed',
-        phase: 'enrichment',
-        category: 'github_fatal_error',
-        runId,
-        message: `Marketplace request failed for ${loaded.owner}/${loaded.repo}`,
-        repository: `${loaded.owner}/${loaded.repo}`,
-        repositoryId: row.id,
-        repositoryUrl: row.html_url,
-        request: `GET /repos/${loaded.owner}/${loaded.repo}/contents/.claude-plugin/marketplace.json`,
-        status: error.status,
-        reason: error.message,
-        marketplaceOid: authoritativeMarketplaceOid,
-      })
-    }
-    throw error
-  }
-  if (result.kind === 'not-found') {
-    return loadStandalonePlugin(db, reader, runId, row, loaded, counts, removedIds, now, policy, log, writes)
-  }
-  if (result.kind === 'repository-blocked') {
-    handleBlockedRepository(db, runId, row, loaded.canonical, result, counts, loaded.ready, now, log, writes)
-    return null
-  }
-  if (result.kind === 'temporary-error') {
-    const deferred = deferTransient(result, policy)
-    if (deferred) return deferred
-    recordProblem(
+  const result = await requestMarketplace(reader, log, runId, row, loaded, etag, policy, authoritativeMarketplaceOid)
+  return handleMarketplaceRequestResult(
+    {
       db,
+      reader,
       runId,
-      counts,
-      row,
-      temporaryCategory('marketplace', result),
-      loaded.ready,
-      false,
-      now,
-      totalRetryCount(result, policy),
-      log,
-      {
-        request: `GET /repos/${loaded.owner}/${loaded.repo}/contents/.claude-plugin/marketplace.json`,
-        status: result.status,
-        reason: result.reason,
-        failureReason: result.failureReason,
-        retryable: result.retryable,
-        marketplaceOid: currentMarketplaceOid,
-      },
-      writes,
-    )
-    return null
-  }
-  if (result.kind === 'invalid-content') {
-    return recordInvalidMarketplace(
-      db,
-      runId,
-      counts,
       row,
       loaded,
+      counts,
       removedIds,
-      result.failure,
-      result.reason,
-      result.status,
-      totalRetryCount(result, policy),
-      { cacheOid: null, marketplaceOid: currentMarketplaceOid, contentOid: blob?.oid ?? null },
-      `GET /repos/${loaded.owner}/${loaded.repo}/contents/.claude-plugin/marketplace.json`,
       now,
+      policy,
       log,
       writes,
-    )
-  }
-
-  const marketplaceEtag = result.etag ?? row.marketplace_etag
-  if (result.kind === 'not-modified') {
-    if (parsePluginSummariesJson(row.plugins_json) === null) {
-      recordProblem(
-        db,
-        runId,
-        counts,
-        row,
-        'marketplace_not_modified_without_valid_summary',
-        loaded.ready,
-        false,
-        now,
-        0,
-        undefined,
-        {},
-        writes,
-      )
-      return null
-    }
-    if (!acceptGraphQLNotModified(db, runId, row, loaded, changedOid, counts, now, log, writes)) return null
-    return {
-      pluginsCount: row.plugins_count,
-      pluginsJson: row.plugins_json,
-      marketplaceOid: authoritativeMarketplaceOid,
-      marketplaceEtag,
-    }
-  }
-  return {
-    pluginsCount: result.data.plugins.length,
-    pluginsJson: serializePluginSummaries(result.data.plugins),
-    marketplaceOid: null,
-    marketplaceEtag,
-  }
+      marketplaceOid: currentMarketplaceOid,
+      contentOid: blob?.oid ?? null,
+    },
+    result,
+    {
+      onNotModified: (notModified) => {
+        if (parsePluginSummariesJson(row.plugins_json) === null) {
+          recordProblem(
+            db,
+            runId,
+            counts,
+            row,
+            'marketplace_not_modified_without_valid_summary',
+            loaded.ready,
+            false,
+            now,
+            0,
+            undefined,
+            {},
+            writes,
+          )
+          return null
+        }
+        if (!acceptGraphQLNotModified(db, runId, row, loaded, changedOid, counts, now, log, writes)) return null
+        return {
+          pluginsCount: row.plugins_count,
+          pluginsJson: row.plugins_json,
+          marketplaceOid: authoritativeMarketplaceOid,
+          marketplaceEtag: notModified.etag ?? row.marketplace_etag,
+        }
+      },
+      onFound: (found) => ({
+        pluginsCount: found.data.plugins.length,
+        pluginsJson: serializePluginSummaries(found.data.plugins),
+        marketplaceOid: null,
+        marketplaceEtag: found.etag ?? row.marketplace_etag,
+      }),
+    },
+  )
 }
 
 async function loadGraphQLMarketplace(
@@ -1583,12 +1512,33 @@ function removeMissingRepository(
     outcome: 'repository_removed',
   })
   persistEnrichmentWrite(db, runId, writes, () => {
-    if (writes) writes.deleteRepository.run(row.id)
-    else deleteById(db, row.id)
+    repositoryPersistence(db, writes).deleteRepository(row.id)
   })
   counts.deleted404++
   counts.conclusive++
   return null
+}
+
+type LoadedRepositoryDetails = Pick<LoadedRepository, 'owner' | 'repo' | 'ownerUrl' | 'githubNodeId' | 'marketplaceOid' | 'repositoryEtag'>
+
+function loadRepositoryWithCanonicalIdentity(
+  db: Database,
+  row: RepositoryRow,
+  data: GitHubRepo,
+  baseReady: boolean,
+  details: (canonical: CanonicalIdentity, moved: boolean) => LoadedRepositoryDetails,
+): LoadedRepository | null {
+  const canonical = canonicalIdentity(data)
+  if (!canonical) return null
+  const moved = canonical.htmlUrl !== row.html_url
+  const duplicate = moved ? findDuplicateRepositoryRow(db, canonical.htmlUrl, row.id) : null
+  return {
+    data,
+    canonical,
+    moved,
+    ready: baseReady || (duplicate !== null && wasReady(duplicate)),
+    ...details(canonical, moved),
+  }
 }
 
 function buildLoadedRepository(
@@ -1598,26 +1548,14 @@ function buildLoadedRepository(
   previouslyReady: boolean,
   result: Extract<RepoResult<GitHubRepo>, { kind: 'found' }>,
 ): LoadedRepository | null {
-  const canonical = canonicalIdentity(result.data)
-  if (!canonical) return null
-  const moved = canonical.htmlUrl !== row.html_url
-  const duplicate = moved
-    ? (db
-        .prepare('SELECT * FROM repositories WHERE html_url = ? COLLATE NOCASE AND id != ? ORDER BY id LIMIT 1')
-        .get(canonical.htmlUrl, row.id) as RepositoryRow | null)
-    : null
-  return {
-    data: result.data,
-    canonical,
-    moved,
-    ready: previouslyReady || (duplicate !== null && wasReady(duplicate)),
+  return loadRepositoryWithCanonicalIdentity(db, row, result.data, previouslyReady, (canonical, moved) => ({
     owner: moved ? canonical.owner : identity.owner,
     repo: moved ? canonical.repo : identity.repo,
     ownerUrl: moved ? canonical.ownerUrl : `https://github.com/${identity.owner}`,
     githubNodeId: result.data.node_id ?? row.github_node_id,
     marketplaceOid: row.marketplace_oid,
     repositoryEtag: result.etag ?? row.repository_etag,
-  }
+  }))
 }
 
 async function loadRepository(
@@ -1739,8 +1677,7 @@ async function enrichOne(
       })
     }
     persistEnrichmentWrite(db, runId, writes, () => {
-      if (writes) writes.deleteRepository.run(row.id)
-      else deleteById(db, row.id)
+      repositoryPersistence(db, writes).deleteRepository(row.id)
     })
     counts.deletedBlankUrl++
     return
@@ -1817,26 +1754,14 @@ async function enrichOne(
 }
 
 function loadGraphQLRepository(db: Database, row: RepositoryRow, data: GitHubGraphQLRepo): LoadedRepository | null {
-  const canonical = canonicalIdentity(data)
-  if (!canonical) return null
-  const moved = canonical.htmlUrl !== row.html_url
-  const duplicate = moved
-    ? (db
-        .prepare('SELECT * FROM repositories WHERE html_url = ? COLLATE NOCASE AND id != ? ORDER BY id LIMIT 1')
-        .get(canonical.htmlUrl, row.id) as RepositoryRow | null)
-    : null
-  return {
-    data,
-    canonical,
-    moved,
-    ready: wasReady(row) || (duplicate !== null && wasReady(duplicate)),
+  return loadRepositoryWithCanonicalIdentity(db, row, data, wasReady(row), (canonical) => ({
     owner: canonical.owner,
     repo: canonical.repo,
     ownerUrl: canonical.ownerUrl,
     githubNodeId: row.github_node_id,
     marketplaceOid: data.marketplace_oid,
     repositoryEtag: row.repository_etag,
-  }
+  }))
 }
 
 async function enrichGraphQLOne(
@@ -1876,8 +1801,7 @@ async function enrichGraphQLOne(
       outcome: 'repository_removed',
     })
     persistEnrichmentWrite(db, runId, writes, () => {
-      if (writes) writes.deleteRepository.run(row.id)
-      else deleteById(db, row.id)
+      repositoryPersistence(db, writes).deleteRepository(row.id)
     })
     counts.deleted404++
     counts.conclusive++

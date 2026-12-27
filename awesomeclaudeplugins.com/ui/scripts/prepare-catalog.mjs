@@ -1,48 +1,21 @@
 import { createHash, randomUUID } from 'node:crypto'
-import {
-  closeSync,
-  createReadStream,
-  createWriteStream,
-  existsSync,
-  mkdirSync,
-  openSync,
-  readFileSync,
-  readSync,
-  renameSync,
-  statSync,
-  unlinkSync,
-  writeFileSync,
-} from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
-import { Readable, Transform } from 'node:stream'
-import { pipeline } from 'node:stream/promises'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { pathToFileURL } from 'node:url'
 import { buildPublicCatalog, GENERATOR_VERSION, SCHEMA_VERSION } from '@awesome-claude-plugins/catalog-snapshot/build'
 import { calculateCatalogFingerprint } from '@awesome-claude-plugins/catalog-snapshot/fingerprint'
+import { hashFileSha256Sync } from '@awesome-claude-plugins/catalog-snapshot/hash'
 import {
   findReleasePointerMismatch,
   validateReleasePointer as validateReleasePointerForSchema,
 } from '@awesome-claude-plugins/catalog-snapshot/releasePointer'
 import { openSqliteDatabase } from '@awesome-claude-plugins/catalog-snapshot/sqliteDatabase'
 import { sqlitePragma } from '@awesome-claude-plugins/catalog-snapshot/sqlitePragma'
+import { buildCatalogAssetUrl, downloadVerifiedReleaseArtifact } from './release-artifact.mjs'
+
+export { validateDownloadUrl } from './release-artifact.mjs'
 
 const SHA256_HEX = /^[a-f0-9]{64}$/
-
-function hashFileSha256(filePath) {
-  const hash = createHash('sha256')
-  const fd = openSync(filePath, 'r')
-  try {
-    const chunk = Buffer.allocUnsafe(64 * 1024)
-    while (true) {
-      const length = readSync(fd, chunk, 0, chunk.length, null)
-      if (length === 0) break
-      hash.update(chunk.subarray(0, length))
-    }
-    return hash.digest('hex')
-  } finally {
-    closeSync(fd)
-  }
-}
 
 export function validateReleasePointer(pointer) {
   return validateReleasePointerForSchema(pointer, SCHEMA_VERSION)
@@ -60,7 +33,7 @@ function verifyExistingManifest(outputPath, manifestPath, snapshotId) {
   if (!SHA256_HEX.test(manifest.artifactSha256 ?? '')) {
     throw new Error(`Existing catalog manifest lacks a valid SHA-256: ${manifestPath}`)
   }
-  if (hashFileSha256(outputPath) !== manifest.artifactSha256) {
+  if (hashFileSha256Sync(outputPath) !== manifest.artifactSha256) {
     throw new Error(`Existing catalog artifact differs from its published SHA-256: ${outputPath}`)
   }
 }
@@ -78,154 +51,16 @@ function calculateSnapshotIdentity(repos, stats, schemaVersion, generatorVersion
   return hasher.digest('hex').slice(0, 16)
 }
 
-const MAX_ARTIFACT_BYTE_SIZE = 500 * 1024 * 1024 // 500 MB
-const DOWNLOAD_TIMEOUT_MS = 300_000 // 300 seconds
-
-const DEFAULT_ALLOWED_HOSTS = new Set([
-  'github.com',
-  'api.github.com',
-  'objects.githubusercontent.com',
-  'release-assets.githubusercontent.com',
-  'raw.githubusercontent.com',
-])
-
-export function validateDownloadUrl(urlStr) {
-  let parsed
-  try {
-    parsed = new URL(urlStr)
-  } catch (err) {
-    throw new Error(`Invalid download URL: "${urlStr}"`, { cause: err })
-  }
-
-  const isTest = process.env.NODE_ENV === 'test'
-  if (parsed.protocol === 'file:') {
-    if (!isTest) {
-      throw new Error(`Insecure download protocol "${parsed.protocol}": file URLs are only allowed in test environments`)
-    }
-    return parsed
-  }
-
-  if (parsed.protocol !== 'https:') {
-    throw new Error(`Insecure download protocol "${parsed.protocol}": expected HTTPS`)
-  }
-
-  const customAllowed = process.env.CATALOG_ALLOWED_HOSTS
-    ? process.env.CATALOG_ALLOWED_HOSTS.split(',').map((h) => h.trim().toLowerCase())
-    : []
-  const allowed = new Set([...DEFAULT_ALLOWED_HOSTS, ...customAllowed])
-  if (isTest) {
-    allowed.add('localhost')
-    allowed.add('127.0.0.1')
-  }
-
-  const hostname = parsed.hostname.toLowerCase()
-  const isAllowed = allowed.has(hostname) || hostname.endsWith('.githubusercontent.com') || hostname.endsWith('.github.com')
-
-  if (!isAllowed) {
-    throw new Error(`Disallowed catalog download host: "${parsed.hostname}". Allowed hosts: ${[...allowed].join(', ')}`)
-  }
-
-  return parsed
-}
-
-async function fetchWithSafeRedirects(initialUrl, maxRedirects = 5) {
-  let currentUrl = initialUrl
-  let redirects = 0
-
-  while (true) {
-    const currentParsed = validateDownloadUrl(currentUrl)
-    if (currentParsed.protocol === 'file:') {
-      const filePath = fileURLToPath(currentUrl)
-      return {
-        body: Readable.toWeb(createReadStream(filePath)),
-        status: 200,
-        ok: true,
-        headers: new Headers({ 'content-length': String(statSync(filePath).size) }),
-      }
-    }
-
-    const timeoutSignal = AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS)
-    const response = await fetch(currentUrl, {
-      method: 'GET',
-      redirect: 'manual',
-      signal: timeoutSignal,
-    })
-
-    if (response.status >= 300 && response.status < 400) {
-      const location = response.headers.get('location')
-      if (!location) {
-        throw new Error(`Redirect from ${currentUrl} returned status ${response.status} without Location header`)
-      }
-      redirects++
-      if (redirects > maxRedirects) {
-        throw new Error(`Too many redirects downloading artifact from ${initialUrl} (max ${maxRedirects})`)
-      }
-      const nextUrl = new URL(location, currentUrl).toString()
-      validateDownloadUrl(nextUrl)
-      currentUrl = nextUrl
-      continue
-    }
-
-    if (!response.ok) {
-      throw new Error(`Failed to download catalog artifact from ${currentUrl}: ${response.status} ${response.statusText}`)
-    }
-
-    return response
-  }
-}
-
 async function downloadSqliteArtifact(pointer, outputPath) {
   const repo = process.env.GITHUB_REPOSITORY || 'quemsah/awesome-claude-plugins'
-  const downloadUrl =
-    pointer.artifactUrl ||
-    process.env.CATALOG_SQLITE_URL ||
-    `https://github.com/${repo}/releases/download/catalog-${pointer.snapshotId}/catalog.sqlite`
-
-  validateDownloadUrl(downloadUrl)
-  console.log(`[prepare-catalog] Downloading SQLite snapshot artifact from ${downloadUrl}...`)
-
-  mkdirSync(dirname(outputPath), { recursive: true })
-  const tmpPath = `${outputPath}.download.${process.pid}.${Date.now()}`
-
-  try {
-    const response = await fetchWithSafeRedirects(downloadUrl)
-    const contentLength = Number(response.headers.get('content-length'))
-    if (Number.isFinite(contentLength) && contentLength > MAX_ARTIFACT_BYTE_SIZE) {
-      throw new Error(`Artifact size ${contentLength} bytes exceeds limit of ${MAX_ARTIFACT_BYTE_SIZE} bytes`)
-    }
-    let streamedBytes = 0
-    const sizeLimitTransform = new Transform({
-      transform(chunk, _encoding, callback) {
-        streamedBytes += chunk.length
-        if (streamedBytes > MAX_ARTIFACT_BYTE_SIZE) {
-          callback(new Error(`Downloaded artifact exceeds maximum allowed size of ${MAX_ARTIFACT_BYTE_SIZE} bytes during streaming`))
-        } else {
-          callback(null, chunk)
-        }
-      },
-    })
-    const fileStream = createWriteStream(tmpPath)
-    await pipeline(Readable.fromWeb(response.body), sizeLimitTransform, fileStream)
-
-    const stat = statSync(tmpPath)
-    if (stat.size > MAX_ARTIFACT_BYTE_SIZE) {
-      throw new Error(`Downloaded artifact exceeds maximum allowed size of ${MAX_ARTIFACT_BYTE_SIZE} bytes`)
-    }
-
-    const downloadedSha = hashFileSha256(tmpPath)
-    if (downloadedSha !== pointer.artifactSha256) {
-      throw new Error(`Downloaded artifact SHA-256 mismatch: got ${downloadedSha}, expected ${pointer.artifactSha256}`)
-    }
-
-    renameSync(tmpPath, outputPath)
-    console.log(`[prepare-catalog] Successfully downloaded and verified artifact (SHA: ${downloadedSha})`)
-  } finally {
-    if (existsSync(tmpPath)) {
-      try {
-        unlinkSync(tmpPath)
-      } catch {}
-    }
-  }
+  const downloadUrl = pointer.artifactUrl || process.env.CATALOG_SQLITE_URL || buildCatalogAssetUrl(repo, pointer.snapshotId)
+  const downloadedSha = await downloadVerifiedReleaseArtifact({
+    artifactUrl: downloadUrl,
+    outputPath,
+    expectedSha256: pointer.artifactSha256,
+    logPrefix: '[prepare-catalog]',
+  })
+  console.log(`[prepare-catalog] Successfully downloaded and verified artifact (SHA: ${downloadedSha})`)
 }
 
 function readMetadataFromSqlite(outputPath) {
@@ -266,7 +101,7 @@ export function verifySqliteArtifact(outputPath, manifestPath, pointer, { writeM
   const startTime = Date.now()
   console.log(`[prepare-catalog] Validating existing SQLite catalog snapshot at ${outputPath}...`)
 
-  const sha256 = hashFileSha256(outputPath)
+  const sha256 = hashFileSha256Sync(outputPath)
   if (pointer && sha256 !== pointer.artifactSha256) {
     throw new Error(`Artifact SHA-256 mismatch with pointer: expected ${pointer.artifactSha256}, got ${sha256}`)
   }

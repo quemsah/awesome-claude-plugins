@@ -1,56 +1,11 @@
-import type { Repo } from '../schemas/repo.schema.ts'
-import type { StatsItem } from '../schemas/stats.schema.ts'
 import { BASE_URL, SOURCE_REPOSITORY_URL } from './constants.ts'
-import { renderCatalogApiContract } from './discovery.ts'
+import { renderCatalogApiContract, renderCatalogResourceLinks } from './discovery.ts'
 
 export interface CatalogSummary {
   repoCount: number
   pluginRepositoryCount: number
   pluginCount: number
   updatedAt: string | null
-}
-
-/**
- * Builds published catalog totals from repository records, defensively collapsing case-only
- * duplicates so a raw catalog input cannot overstate the number of canonical repository paths.
- */
-export function getCatalogSummary(repos: readonly Repo[], stats: readonly StatsItem[]): CatalogSummary {
-  const seenRepositoryPaths = new Set<string>()
-  const safeRepos = (Array.isArray(repos) ? repos : [])
-    .filter((repo): repo is Repo => repo != null)
-    .filter((repo): repo is Repo => repo.owner != null && repo.repo_name != null)
-    .filter((repo) => {
-      const repositoryPath = `${repo.owner}/${repo.repo_name}`.toLowerCase()
-      if (seenRepositoryPaths.has(repositoryPath)) {
-        return false
-      }
-      seenRepositoryPaths.add(repositoryPath)
-      return true
-    })
-  const safeStats = (Array.isArray(stats) ? stats : []).filter((stat): stat is StatsItem => stat != null)
-
-  let latestStat: StatsItem | undefined
-  let latestDateValue: number = 0
-
-  for (const stat of safeStats) {
-    const parsed = Date.parse(stat.date)
-    if (!Number.isNaN(parsed) && parsed > latestDateValue) {
-      latestDateValue = parsed
-      latestStat = stat
-    }
-  }
-
-  const latestDate = latestStat?.date
-
-  return {
-    repoCount: safeRepos.length,
-    pluginRepositoryCount: safeRepos.filter((repo): repo is Repo => Number.isFinite(repo.plugins_count)).length,
-    pluginCount: safeRepos.reduce((total, repo) => {
-      const count = repo.plugins_count
-      return total + (typeof count === 'number' && Number.isFinite(count) ? count : 0)
-    }, 0),
-    updatedAt: typeof latestDate === 'string' && !Number.isNaN(Date.parse(latestDate)) ? latestDate : null,
-  }
 }
 
 export function buildLlmsText(summary: CatalogSummary): string {
@@ -71,9 +26,9 @@ This website provides a generated catalog of GitHub repositories related to Clau
 
 ## Current Catalog Snapshot
 
-- Repositories indexed: ${formatPlainNumber(summary.repoCount)}
-- Repositories with plugin counts: ${formatPlainNumber(summary.pluginRepositoryCount)}
-- Plugin entries reported by catalog data: ${formatPlainNumber(summary.pluginCount)}
+- Repositories indexed: ${summary.repoCount}
+- Repositories with plugin counts: ${summary.pluginRepositoryCount}
+- Plugin entries reported by catalog data: ${summary.pluginCount}
 - Last catalog update: ${updatedDate}
 
 ## Website Features
@@ -90,11 +45,9 @@ This website provides a generated catalog of GitHub repositories related to Clau
 - [Catalog Browse Pages](${BASE_URL}/browse/2): Crawlable pagination for the full catalog.
 - [Statistics](${BASE_URL}/stats): Historical repository-count charts.
 - [About](${BASE_URL}/about): Project purpose and discovery workflow.
-- [Sitemap](${BASE_URL}/sitemap.xml): Indexable canonical repository URLs and static pages.
-- [Catalog feed](${BASE_URL}/feed.json): Latest catalog snapshot.
-- [Web App Manifest](${BASE_URL}/manifest.webmanifest): Installable-web-app metadata.
 - [API Catalog](${BASE_URL}/.well-known/api-catalog): Machine-readable discovery links.
 - [Security contact](${BASE_URL}/.well-known/security.txt): Where to report security issues.
+${renderCatalogResourceLinks()}
 
 ## Catalog API
 
@@ -138,8 +91,4 @@ The catalog and statistics are generated from checked-in snapshot data. Their up
 ## Optional Resources
 
 - [Claude AI Documentation](https://www.anthropic.com/claude): Official Claude AI documentation`
-}
-
-function formatPlainNumber(value: number): string {
-  return String(value)
 }

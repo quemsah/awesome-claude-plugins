@@ -1,10 +1,8 @@
-/** biome-ignore-all lint/security/noDangerouslySetInnerHtml: <Used to inject ld+json> */
-
 import { BASE_URL } from '../../lib/constants.ts'
 import { HOME_PAGE_DESCRIPTION } from '../../lib/homePageMetadata.ts'
-import { serializeJsonLd } from '../../lib/jsonLd.ts'
 import { getRepoCanonicalPath } from '../../lib/repositoryIdentity.ts'
 import type { Repo } from '../../schemas/repo.schema.ts'
+import { JsonLdScript } from '../common/JsonLdScript.tsx'
 
 interface StructuredDataProps {
   repos: readonly Repo[]
@@ -33,8 +31,8 @@ export default function StructuredData({ repos }: StructuredDataProps) {
 
   return (
     <>
-      <script dangerouslySetInnerHTML={{ __html: serializeJsonLd(structuredData) }} type="application/ld+json" />
-      <script dangerouslySetInnerHTML={{ __html: serializeJsonLd(itemList) }} type="application/ld+json" />
+      <JsonLdScript data={structuredData} />
+      <JsonLdScript data={itemList} />
     </>
   )
 }

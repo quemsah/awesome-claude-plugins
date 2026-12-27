@@ -1,30 +1,20 @@
 import { PublishedRepoSchema } from '@awesome-claude-plugins/catalog-contract'
+import { nonnegativeInteger, record } from '../guards.js'
+import { isValidUtcTimestamp } from './statsDraft.js'
 
 type Issue = { path: string; message: string }
 type SnapshotOptions = { expectedSize?: number; requireLatestSize?: boolean }
 type ContractIssue = { code: string; keys?: string[]; path: (string | number)[]; message: string }
 
-const repoKeys = [
-  'stargazers_count',
-  'forks_count',
-  'subscribers_count',
-  'description',
-  'owner',
-  'repo_name',
-  'plugins_count',
-  'catalog_updated_at',
-  'plugins',
-  'id',
-] as const
+const repoKeys = Object.keys((PublishedRepoSchema as unknown as { shape: Record<string, unknown> }).shape)
 const optionalRepoKeys = ['pushed_at', 'catalog_added_at', 'license', 'archived', 'manifest_kind'] as const
 const statsKeys = ['id', 'date', 'size'] as const
-const utcDate = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/
 
 function safePath(path: string): string {
   if (path === 'expectedSize') return path
   const prefix = /^(repos|stats)(?:\[\d+\])?/.exec(path)?.[0] ?? 'snapshot'
   const field = path.slice(prefix.length)
-  const allowed = prefix.startsWith('repos') ? [...repoKeys, ...optionalRepoKeys] : statsKeys
+  const allowed = prefix.startsWith('repos') ? repoKeys : statsKeys
   return field.startsWith('.') && allowed.some((key) => field === `.${key}`) ? path : prefix
 }
 
@@ -44,10 +34,6 @@ export class SnapshotValidationError extends Error {
   }
 }
 
-function record(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
-}
-
 function keys(value: Record<string, unknown>, expected: readonly string[], path: string, issues: Issue[]): void {
   for (const key of expected) {
     if (!(key in value)) issues.push({ path: `${path}.${key}`, message: 'required field is missing' })
@@ -55,10 +41,6 @@ function keys(value: Record<string, unknown>, expected: readonly string[], path:
   for (const key of Object.keys(value)) {
     if (!expected.includes(key)) issues.push({ path: `${path}.${key}`, message: 'unexpected public field' })
   }
-}
-
-function nonnegativeInteger(value: unknown): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 }
 
 function count(value: unknown, path: string, issues: Issue[], nullable = false): void {
@@ -180,7 +162,7 @@ function validateStats(value: unknown, issues: Issue[]): number | undefined {
       issues.push({ path: `${path}.id`, message: 'must be a positive unique id in ascending order' })
     } else previousId = item.id
     const date = item.date
-    if (typeof date !== 'string' || !utcDate.test(date) || Number.isNaN(Date.parse(date)) || new Date(date).toISOString() !== date) {
+    if (!isValidUtcTimestamp(date)) {
       issues.push({ path: `${path}.date`, message: 'must be a valid ISO UTC timestamp' })
     }
     count(item.size, `${path}.size`, issues)

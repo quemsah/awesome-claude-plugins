@@ -1,21 +1,29 @@
 import { sleepWithShutdown, throwIfShutdown } from '../shutdown.js'
 
+export const CODE_SEARCH_MIN_SPACING_MS = 6_200
+export const CODE_SEARCH_MAX_SPACING_MS = 20_000
+export const CODE_SEARCH_ADAPTIVE_START_MS = 10_000
+export type CodeSearchPacing = { mode: 'fixed' | 'adaptive'; spacingMs: number }
+
 export type RateResource = 'code_search' | 'repo_search' | 'core' | 'graphql'
 
-export type GitHubRetryReason =
-  | 'network'
-  | 'body_read'
-  | 'server_5xx'
-  | 'primary_rate_limit'
-  | 'secondary_rate_limit'
-  | 'invalid_json'
-  | 'invalid_manifest'
-  | 'parser_internal'
-  | 'invalid_response'
-  | 'http_error'
-  | 'unexpected_304'
-  | 'graphql_timeout'
-  | 'graphql_invalid_response'
+export const GITHUB_RETRY_REASONS = [
+  'network',
+  'body_read',
+  'server_5xx',
+  'primary_rate_limit',
+  'secondary_rate_limit',
+  'invalid_json',
+  'invalid_manifest',
+  'parser_internal',
+  'invalid_response',
+  'http_error',
+  'unexpected_304',
+  'graphql_timeout',
+  'graphql_invalid_response',
+] as const
+
+export type GitHubRetryReason = (typeof GITHUB_RETRY_REASONS)[number]
 
 export type Clock = {
   now: () => number
@@ -34,6 +42,13 @@ export type RateLog = (event: {
   latencyMs?: number
   retryReason?: GitHubRetryReason
   retryWaitMs?: number
+  codeSearchSpacingMs?: number
+  codeSearchPage?: 'complete' | 'incomplete'
+  codeSearchSecondary?: true
+  codeSearchPrimary?: true
+  codeSearchLimitStatus?: 403 | 429
+  codeSearchBlockedWaitMs?: number
+  codeSearchPacingWaitMs?: number
 }) => void
 export type RetryReasonCounts = Partial<Record<GitHubRetryReason, number>>
 type RateBucketSummary = {
@@ -45,7 +60,17 @@ type RateBucketSummary = {
   retryReasons?: RetryReasonCounts
 }
 export type GitHubRateBuckets = {
-  code_search: RateBucketSummary
+  code_search: RateBucketSummary & {
+    lastSpacingMs?: number
+    successfulPages?: number
+    incompletePages?: number
+    secondaryResponses?: number
+    primaryResponses?: number
+    http403?: number
+    http429?: number
+    blockedWaitMs?: number
+    pacingWaitMs?: number
+  }
   repo_search?: RateBucketSummary
   core: RateBucketSummary
   graphql?: RateBucketSummary & {
@@ -63,7 +88,7 @@ export type GraphQLRateObservation = { cost: number; remaining: number; resetAt:
 
 const rules: Record<RateResource, { limit: number; windowMs: number; spacingMs: number }> = {
   repo_search: { limit: 30, windowMs: 60_000, spacingMs: 2_000 },
-  code_search: { limit: 10, windowMs: 60_000, spacingMs: 6_200 },
+  code_search: { limit: 10, windowMs: 60_000, spacingMs: CODE_SEARCH_MIN_SPACING_MS },
   core: { limit: 5_000, windowMs: 3_600_000, spacingMs: 750 },
   graphql: { limit: 5_000, windowMs: 3_600_000, spacingMs: 750 },
 }
@@ -91,6 +116,8 @@ export class RateBudget {
   private readonly sent: Record<RateResource, number[]> = { repo_search: [], code_search: [], core: [], graphql: [] }
   private readonly blockedUntil: Record<RateResource, number> = { repo_search: 0, code_search: 0, core: 0, graphql: 0 }
   private readonly lastSent: Record<RateResource, number | null> = { repo_search: null, code_search: null, core: null, graphql: null }
+  private codeSearchPacing?: CodeSearchPacing
+  private codeSearchSuccessStreak = 0
   private graphqlQuota: { limit: number; remaining: number; resetAt: number; lastCost: number } | null = null
   private readonly reservations: Record<RateResource, Promise<void>> = {
     repo_search: Promise.resolve(),
@@ -103,7 +130,63 @@ export class RateBudget {
     private readonly clock: Clock = systemClock,
     private readonly log?: RateLog,
     private readonly pacingMs: Partial<Record<RateResource, number>> = {},
-  ) {}
+    codeSearchPacing?: CodeSearchPacing,
+  ) {
+    if (codeSearchPacing) this.setCodeSearchPacing(codeSearchPacing)
+  }
+
+  /** Change only the strategy, retaining reservations, primary quotas, and outstanding cooldowns. */
+  setCodeSearchPacing(pacing: CodeSearchPacing): void {
+    if (
+      !['fixed', 'adaptive'].includes(pacing.mode) ||
+      !Number.isInteger(pacing.spacingMs) ||
+      pacing.spacingMs < CODE_SEARCH_MIN_SPACING_MS ||
+      pacing.spacingMs > CODE_SEARCH_MAX_SPACING_MS
+    )
+      throw new RangeError('Invalid Code Search pacing')
+    this.codeSearchPacing = { ...pacing }
+    this.codeSearchSuccessStreak = 0
+    this.log?.({ bucket: 'code_search', codeSearchSpacingMs: pacing.spacingMs })
+  }
+
+  codeSearchPage(incomplete: boolean): void {
+    const pacing = this.codeSearchPacing
+    if (pacing?.mode === 'adaptive') {
+      if (incomplete) this.codeSearchSuccessStreak = 0
+      else if (++this.codeSearchSuccessStreak >= 20) {
+        pacing.spacingMs = Math.max(CODE_SEARCH_MIN_SPACING_MS, pacing.spacingMs - 500)
+        this.codeSearchSuccessStreak = 0
+      }
+    }
+    this.log?.({
+      bucket: 'code_search',
+      codeSearchPage: incomplete ? 'incomplete' : 'complete',
+      codeSearchSpacingMs: pacing?.spacingMs ?? this.pacingMs.code_search ?? CODE_SEARCH_MIN_SPACING_MS,
+    })
+  }
+
+  /** Secondary limits may be global to the credential. Never switch buckets to avoid them. */
+  codeSearchLimited(secondary: boolean, delayMs: number, consecutive: number, status?: 403 | 429): void {
+    this.codeSearchSuccessStreak = 0
+    const pacing = this.codeSearchPacing
+    if (secondary && pacing?.mode === 'adaptive') {
+      pacing.spacingMs = Math.min(CODE_SEARCH_MAX_SPACING_MS, pacing.spacingMs + 1_500)
+      delayMs = Math.max(delayMs, 60_000 * 2 ** (consecutive - 1))
+    }
+    if (secondary) {
+      for (const resource of Object.keys(rules) as RateResource[]) this.defer(resource, delayMs)
+    } else this.defer('code_search', delayMs)
+    this.log?.({
+      bucket: 'code_search',
+      ...(secondary ? { codeSearchSecondary: true } : { codeSearchPrimary: true }),
+      ...(status === undefined ? {} : { codeSearchLimitStatus: status }),
+      codeSearchSpacingMs: pacing?.spacingMs ?? this.pacingMs.code_search ?? CODE_SEARCH_MIN_SPACING_MS,
+    })
+  }
+
+  private spacing(bucket: RateResource): number {
+    return (bucket === 'code_search' ? this.codeSearchPacing?.spacingMs : undefined) ?? this.pacingMs[bucket] ?? rules[bucket].spacingMs
+  }
 
   private graphQLQuotaDeadline(bucket: RateResource, now: number): number {
     if (bucket !== 'graphql' || this.graphqlQuota === null) return now
@@ -129,7 +212,7 @@ export class RateBudget {
 
         const deadline = Math.max(
           this.blockedUntil[bucket],
-          this.lastSent[bucket] === null ? now : this.lastSent[bucket] + (this.pacingMs[bucket] ?? rule.spacingMs),
+          this.lastSent[bucket] === null ? now : this.lastSent[bucket] + this.spacing(bucket),
           recent.length >= rule.limit && oldestSentAt !== undefined ? oldestSentAt + rule.windowMs : now,
           this.graphQLQuotaDeadline(bucket, now),
         )
@@ -141,8 +224,19 @@ export class RateBudget {
           return
         }
         const waitMs = deadline - now
-        this.log?.({ bucket, waitMs })
-        await this.clock.sleep(waitMs, signal)
+        if (bucket === 'code_search') {
+          const blockedWait = Math.max(0, Math.min(waitMs, this.blockedUntil[bucket] - now))
+          try {
+            await this.clock.sleep(waitMs, signal)
+          } finally {
+            const elapsed = Math.max(0, Math.min(waitMs, this.clock.now() - now))
+            const blocked = Math.min(elapsed, blockedWait)
+            this.log?.({ bucket, waitMs: elapsed, codeSearchBlockedWaitMs: blocked, codeSearchPacingWaitMs: elapsed - blocked })
+          }
+        } else {
+          this.log?.({ bucket, waitMs })
+          await this.clock.sleep(waitMs, signal)
+        }
       }
     })
     this.reservations[bucket] = reservation.catch(() => {})

@@ -3,10 +3,10 @@ import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { runCli } from '../src/cli.js'
 import { openDatabase } from '../src/storage/db.js'
-import { populateFixture } from '../src/storage/fixtureDb.js'
 import { inspectProgress } from '../src/storage/progress.js'
 import { upsertDiscovery } from '../src/storage/repositories.js'
 import { advanceRunPhase, beginRun, recordRunError, setSetting, startRunPhase } from '../src/storage/runs.js'
+import { populateFixture } from './helpers/fixtureDb.js'
 
 const scratch: string[] = []
 
@@ -85,6 +85,17 @@ describe('crawl progress inspection', () => {
     db.close(true)
   })
 
+  it('does not read catalog payloads to count repositories', () => {
+    const db = openDatabase(databasePath())
+    populateFixture(db)
+    const expected = inspectProgress(db)
+    // These expressions fail if SQLite is asked to return either unused column.
+    db.exec(`CREATE TEMP VIEW repositories AS
+      SELECT json('unread') AS plugins_json, json('unread') AS description, r.* FROM main.repositories r`)
+    expect(inspectProgress(db)).toEqual(expected)
+    db.close(true)
+  })
+
   it('exposes persisted retry cost and known-invalid skips for the active run', () => {
     const db = openDatabase(databasePath())
     populateFixture(db)
@@ -122,6 +133,22 @@ describe('crawl progress inspection', () => {
         },
       },
     })
+    db.close(true)
+  })
+
+  it('rejects malformed persisted rate buckets instead of forwarding invalid shapes', () => {
+    const db = openDatabase(databasePath())
+    populateFixture(db)
+    beginRun(db, 'current-run', '2026-09-24T08:34:58.000Z')
+    for (const raw of [
+      'not json',
+      'null',
+      JSON.stringify({ code_search: {}, core: {} }),
+      JSON.stringify({ code_search: { requests: -1 }, core: {} }),
+    ]) {
+      setSetting(db, 'run_rate_metrics_current-run', raw)
+      expect(inspectProgress(db).github?.rateBuckets).toBeNull()
+    }
     db.close(true)
   })
 

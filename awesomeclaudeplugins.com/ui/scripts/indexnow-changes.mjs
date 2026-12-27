@@ -1,12 +1,20 @@
 import { createHash } from 'node:crypto'
+import { calculateCatalogFingerprint } from '@awesome-claude-plugins/catalog-snapshot/fingerprint'
 import { openPublicCatalog } from '@awesome-claude-plugins/catalog-snapshot/read'
 
 export function fingerprintCatalog(repos) {
-  return createHash('sha256').update(JSON.stringify(repos)).digest('hex')
+  return calculateCatalogFingerprint(repos)
 }
 
-export function buildCatalogRecords(repos, siteUrl) {
-  if (!Array.isArray(repos)) throw new Error('Catalog snapshot must be an array.')
+/**
+ * Per-record fingerprints are persisted in IndexNow baselines, so keep the historical
+ * SHA-256(JSON.stringify(record)) byte format to preserve existing baselines.
+ */
+function fingerprintCatalogRecord(record) {
+  return createHash('sha256').update(JSON.stringify(record)).digest('hex')
+}
+
+function buildCatalogRecordsFromIterable(repos, siteUrl) {
   const seenPaths = new Set()
   const records = new Map()
   for (const repo of repos) {
@@ -16,26 +24,19 @@ export function buildCatalogRecords(repos, siteUrl) {
     seenPaths.add(key)
     if (repo.plugins_count === null) continue
     const url = new URL(`/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.repo_name)}`, siteUrl).toString()
-    const fingerprint = fingerprintCatalog(repo)
+    const fingerprint = fingerprintCatalogRecord(repo)
     records.set(key, { fingerprint, url })
   }
   return records
 }
 
+export function buildCatalogRecords(repos, siteUrl) {
+  if (!Array.isArray(repos)) throw new Error('Catalog snapshot must be an array.')
+  return buildCatalogRecordsFromIterable(repos, siteUrl)
+}
+
 export function buildCatalogRecordsFromReader(reader, siteUrl) {
-  const seenPaths = new Set()
-  const records = new Map()
-  for (const repo of reader.iteratePublishedRecords()) {
-    if (typeof repo?.owner !== 'string' || typeof repo.repo_name !== 'string') continue
-    const key = `${repo.owner}/${repo.repo_name}`.toLowerCase()
-    if (seenPaths.has(key)) continue
-    seenPaths.add(key)
-    if (repo.plugins_count === null) continue
-    const url = new URL(`/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.repo_name)}`, siteUrl).toString()
-    const fingerprint = fingerprintCatalog(repo)
-    records.set(key, { fingerprint, url })
-  }
-  return records
+  return buildCatalogRecordsFromIterable(reader.iteratePublishedRecords(), siteUrl)
 }
 
 export function buildCatalogRecordsFromSqlite(catalogPath, siteUrl, expected = {}) {

@@ -10,12 +10,9 @@ import {
   rollingPushedWindow,
   splitDateWindow,
 } from '../github/repositorySearchQueries.js'
-import { parseRepositoryUrl } from '../github/repositoryUrl.js'
 import type { Log } from '../logging.js'
-import { recordDiscoveryCandidate } from '../storage/discoveryCandidates.js'
 import { recordDiscoverySourceOutcome } from '../storage/discoverySources.js'
-import { isUnchangedRejectedCandidate } from '../storage/rejectedCandidates.js'
-import { createDiscoveryWriter, isBlockedRepositoryCandidate } from '../storage/repositories.js'
+import { createDiscoveryWriter } from '../storage/repositories.js'
 import {
   clearVerifiedExpiredGap,
   ensureRepositorySearchPartition,
@@ -323,6 +320,8 @@ function createSearchReporter(context: SearchContext) {
   return { warnings, emitPartition, finish }
 }
 
+import { createDiscoveryCandidateIngestor } from './discoveryCandidateIngestion.js'
+
 type SearchReporter = ReturnType<typeof createSearchReporter>
 
 function recordFetchedCandidates(
@@ -331,22 +330,30 @@ function recordFetchedCandidates(
   result: RepositorySearchPage,
   candidates: Set<number>,
 ): void {
+  const ingest = createDiscoveryCandidateIngestor({
+    db,
+    runId,
+    source: 'repo_search',
+    queryId: query.queryId,
+    now,
+    writeDiscovery,
+    countedUrls,
+  })
   for (const item of result.items) {
-    if (item.private || !parseRepositoryUrl(item.html_url)) continue
-    if (isBlockedRepositoryCandidate(db, item.html_url, item.node_id, now())) continue
-    if (isUnchangedRejectedCandidate(db, item.html_url, item.node_id, item.pushed_at)) continue
-    const key = item.html_url.toLowerCase()
-    let id = countedUrls.get(key)
-    if (id === undefined) {
-      const written = writeDiscovery(item.html_url, item.description, now(), item.node_id)
-      id = written.id
-      countedUrls.set(key, id)
+    const outcome = ingest({
+      url: item.html_url,
+      description: item.description,
+      private: item.private,
+      githubNodeId: item.node_id,
+      pushedAt: item.pushed_at,
+    })
+    if (outcome.status !== 'recorded') continue
+    if (outcome.counted) {
       summary.uniqueCandidates++
-      if (written.existing) summary.existingUrls++
+      if (outcome.existing) summary.existingUrls++
       else summary.newUrls++
     }
-    candidates.add(id)
-    recordDiscoveryCandidate(db, runId, id, 'repo_search', query.queryId)
+    candidates.add(outcome.id)
   }
 }
 

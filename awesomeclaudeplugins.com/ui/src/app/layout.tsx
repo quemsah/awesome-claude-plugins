@@ -1,15 +1,15 @@
 import process from 'node:process'
 import type { Metadata, Viewport } from 'next'
 import Link from 'next/link'
+import { AhrefsAnalytics } from '../components/common/AhrefsAnalytics.tsx'
 import { Header } from '../components/common/Header.tsx'
-import { SimpleAnalytics } from '../components/common/SimpleAnalytics.tsx'
 import { WebMcp } from '../components/common/WebMcp.tsx'
 import { WebVitals } from '../components/common/WebVitals.tsx'
 import { shouldLoadAnalytics } from '../lib/analytics.ts'
 import { getCatalogCanonicalCount } from '../lib/catalog.ts'
 import { BASE_URL, DEFAULT_OG_IMAGE } from '../lib/constants.ts'
 import { GITHUB_RAW_URL } from '../lib/github.ts'
-import { withSiteAlternates } from '../lib/metadata.ts'
+import { SITE_LOCALE, SITE_NAME, withSiteAlternates } from '../lib/metadata.ts'
 import { Providers } from '../providers/providers.tsx'
 import './globals.css'
 
@@ -23,8 +23,8 @@ export function generateMetadata(): Metadata {
   return {
     metadataBase: new URL(BASE_URL),
     title: {
-      default: 'Awesome Claude Plugins',
-      template: '%s | Awesome Claude Plugins',
+      default: SITE_NAME,
+      template: `%s | ${SITE_NAME}`,
     },
     description,
     authors: [{ name: 'Awesome Claude Plugins Team', url: BASE_URL }],
@@ -48,23 +48,23 @@ export function generateMetadata(): Metadata {
     manifest: '/manifest.webmanifest',
     openGraph: {
       type: 'website',
-      locale: 'en_US',
+      locale: SITE_LOCALE,
       url: BASE_URL,
-      title: 'Awesome Claude Plugins',
+      title: SITE_NAME,
       description,
-      siteName: 'Awesome Claude Plugins',
+      siteName: SITE_NAME,
       images: [
         {
           url: DEFAULT_OG_IMAGE,
           width: 1200,
           height: 630,
-          alt: 'Awesome Claude Plugins',
+          alt: SITE_NAME,
         },
       ],
     },
     twitter: {
       card: 'summary_large_image',
-      title: 'Awesome Claude Plugins',
+      title: SITE_NAME,
       description,
       images: [DEFAULT_OG_IMAGE],
     },
@@ -102,9 +102,8 @@ export default function RootLayout({
   const analyticsEnabled = shouldLoadAnalytics(process.env.RAILWAY_ENVIRONMENT_NAME)
 
   return (
-    <html lang="en-US" suppressHydrationWarning>
+    <html data-ahrefs-enabled={analyticsEnabled ? '' : undefined} lang="en-US" suppressHydrationWarning>
       <body className="min-h-dvh">
-        {analyticsEnabled ? <link crossOrigin="anonymous" href="https://scripts.simpleanalyticscdn.com" rel="preconnect" /> : null}
         {/* The repository page fetches marketplace.json from this origin after hydration, so the hint follows the same GITHUB_RAW_URL override as connect-src. */}
         <link crossOrigin="anonymous" href={GITHUB_RAW_URL} rel="preconnect" />
         <Providers>
@@ -121,7 +120,7 @@ export default function RootLayout({
             </Link>
           </footer>
         </Providers>
-        <SimpleAnalytics enabled={analyticsEnabled} />
+        <AhrefsAnalytics enabled={analyticsEnabled} />
         <WebVitals />
         <WebMcp />
       </body>

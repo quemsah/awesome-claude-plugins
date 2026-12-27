@@ -1,5 +1,6 @@
 import type { MetadataRoute } from 'next'
 import { getSitemapShard, getSitemapShardCount } from '../../../lib/sitemap.ts'
+import { escapeXml, xmlResponse } from '../../../lib/xml.ts'
 
 export const dynamic = 'force-static'
 
@@ -7,10 +8,6 @@ const SITEMAP_ID_PATTERN = /^\d+$/
 
 type RouteContext = {
   params: Promise<{ id: string }>
-}
-
-function escapeXml(value: string): string {
-  return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&apos;')
 }
 
 function formatLastModified(value: MetadataRoute.Sitemap[number]['lastModified']): string {
@@ -31,10 +28,5 @@ export async function GET(_request: Request, { params }: RouteContext) {
     .join('\n')
   const content = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${entries}\n</urlset>\n`
 
-  return new Response(content, {
-    headers: {
-      'Content-Type': 'application/xml; charset=utf-8',
-      'Cache-Control': 'public, max-age=3600',
-    },
-  })
+  return xmlResponse(content)
 }

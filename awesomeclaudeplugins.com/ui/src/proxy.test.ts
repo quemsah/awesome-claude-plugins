@@ -1,15 +1,19 @@
 import { afterAll, describe, expect, it } from 'bun:test'
 import { NextRequest } from 'next/server'
 
-import { closeMarkdownPathDatabase, REPO_PAGES_ENDING_IN_MD } from './lib/markdownPaths.ts'
+import { closeMarkdownPathDatabase } from './lib/markdownPaths.ts'
+import { getSqliteReader } from './lib/sqliteCatalogStore.ts'
 import { proxy } from './proxy.ts'
 
 const ORIGIN = 'https://awesomeclaudeplugins.com'
 
 function firstRepoPageEndingInMd(): string {
-  const repoPath = REPO_PAGES_ENDING_IN_MD.at(0)
-  if (!repoPath) throw new Error('Expected at least one repository page ending in .md')
-  return repoPath
+  for (const record of getSqliteReader().iteratePublishedRecords()) {
+    if (record.owner && record.repo_name?.toLowerCase().endsWith('.md')) {
+      return `${record.owner}/${record.repo_name}`
+    }
+  }
+  throw new Error('Expected at least one repository page ending in .md')
 }
 
 afterAll(closeMarkdownPathDatabase)

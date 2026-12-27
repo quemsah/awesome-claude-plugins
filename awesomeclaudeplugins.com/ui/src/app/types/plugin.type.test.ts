@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'bun:test'
-import { getMarketplaceDescription, getMarketplaceName, MarketplacePluginsSchema } from './plugin.type.ts'
+import {
+  getMarketplaceDescription,
+  getMarketplaceName,
+  MarketplacePluginsSchema,
+  PluginSchema,
+  parseMarketplacePlugins,
+} from './plugin.type.ts'
 
 describe('MarketplacePluginsSchema', () => {
   it('reads supported plugin fields for display', () => {
@@ -351,6 +357,32 @@ describe('MarketplacePluginsSchema', () => {
       expect(result.data.issues.filter((issue) => issue.path[2] === 'id')).toHaveLength(1)
       expect(result.data.issues.some((issue) => issue.path[2] === 'description')).toBe(true)
     }
+  })
+
+  it('parses plugin entries from a root that was already validated by the shared parser', () => {
+    expect(parseMarketplacePlugins(null)).toEqual({ plugins: [], invalidPluginCount: 0, issues: [] })
+    expect(parseMarketplacePlugins({ plugins: 'not-an-array' })).toEqual({ plugins: [], invalidPluginCount: 0, issues: [] })
+    expect(
+      parseMarketplacePlugins({
+        name: 'catalog',
+        owner: { name: 'Maintainer' },
+        plugins: [{ name: 'valid-plugin', source: './plugins/valid' }],
+      }).plugins.map((plugin) => plugin.name)
+    ).toEqual(['valid-plugin'])
+  })
+
+  it('rejects plugin entries without any display metadata and accepts component-only entries', () => {
+    const empty = PluginSchema.safeParse({})
+    expect(empty.success).toBe(false)
+    if (!empty.success)
+      expect(empty.error.issues.some((issue) => issue.message === 'Manifest entry does not contain plugin metadata')).toBe(true)
+
+    for (const commands of ['./commands/run.md', ['./commands/run.md'], { deploy: './commands/deploy.md' }]) {
+      expect(PluginSchema.safeParse({ commands }).success).toBe(true)
+    }
+    expect(PluginSchema.safeParse({ agents: ['./agents/review.md'] }).success).toBe(true)
+    expect(PluginSchema.safeParse({ mcpServers: './mcp.json' }).success).toBe(true)
+    expect(PluginSchema.safeParse({ commands: {} }).success).toBe(false)
   })
 })
 
