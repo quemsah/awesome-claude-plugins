@@ -1,6 +1,6 @@
 import { ImageResponse } from 'next/og'
 import { findCatalogRepo } from '../../../../lib/catalog.ts'
-import { sanitizeOgDescription } from '../../../../lib/ogText.ts'
+import { renderOgDescription } from '../../../../lib/ogText.ts'
 import { getRepoPageMetadata } from '../../../../lib/repoPageMetadata.ts'
 
 export const runtime = 'nodejs'
@@ -19,6 +19,10 @@ export async function GET(_: Request, { params }: RouteContext) {
 
   const { title, description } = getRepoPageMetadata(catalogRepo)
 
+  return renderOgDescription(description, (text) => renderRepoImage(title, text))
+}
+
+function renderRepoImage(title: string, description: string) {
   return new ImageResponse(
     <div
       style={{
@@ -35,9 +39,7 @@ export async function GET(_: Request, { params }: RouteContext) {
     >
       <div style={{ color: '#b8b8b8', fontSize: 32 }}>Awesome Claude Plugins</div>
       <div style={{ fontSize: 64, fontWeight: 700, marginTop: 28, textAlign: 'center' }}>{title}</div>
-      <div style={{ color: '#d0d0d0', fontSize: 28, marginTop: 28, textAlign: 'center' }}>
-        {sanitizeOgDescription(description).slice(0, 220) || 'Claude Code plugin repository'}
-      </div>
+      <div style={{ color: '#d0d0d0', fontSize: 28, marginTop: 28, textAlign: 'center' }}>{description}</div>
     </div>,
     {
       height: 630,
